@@ -51,8 +51,11 @@ export class SessionGuard implements CanActivate {
     const token = req.cookies?.[SESSION_COOKIE] as string | undefined;
     if (token) {
       const s = await this.prisma.session.findUnique({ where: { tokenHash: sha256(token) }, include: { user: true } });
-      if (s && s.expiresAt > new Date()) {
+      if (s && s.expiresAt > new Date() && !s.user.deletedAt) {
         const u = s.user;
+        // cập nhật "lần cuối dùng" tối đa mỗi 5 phút để không ghi DB mỗi yêu cầu
+        if (Date.now() - s.lastSeenAt.getTime() > 300_000) void this.prisma.session.update({ where: { id: s.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
+        (req as any).sessionId = s.id;
         req.user = { id: u.id, email: u.email, fullName: u.fullName, role: u.role, orgId: u.orgId };
       }
     }

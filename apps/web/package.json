@@ -8,10 +8,14 @@
     "start": "next start -p 3000"
   },
   "dependencies": {
+    "@fontsource/be-vietnam-pro": "5.3.1",
+    "@lms/ui": "workspace:*",
     "hls.js": "^1.7.5",
+    "lucide-react": "1.94.0",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@types/node": "^20",

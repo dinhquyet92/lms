@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -13,11 +14,18 @@ import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.set('trust proxy', 'loopback');
+  app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback'); // chỉ tin X-Forwarded-For từ proxy nội bộ
   app.use(helmet());
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.enableShutdownHooks();
+  // Tài liệu OpenAPI: /docs (giao diện) và /docs-json (đặc tả). Khi chạy thật chỉ mở trong mạng nội bộ.
+  if (process.env.OPENAPI !== 'off') {
+    const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('LMS API').setVersion('0.2')
+      .setDescription('API nền tảng LMS bán khóa học. Phiên đăng nhập bằng cookie lms_sid; mọi yêu cầu ghi cần header x-lms-csrf: 1.')
+      .addCookieAuth('lms_sid').build());
+    SwaggerModule.setup('docs', app, doc);
+  }
   await app.listen(process.env.PORT ?? 4000, process.env.HOST ?? '127.0.0.1');
 }
 await bootstrap();

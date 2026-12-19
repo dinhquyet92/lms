@@ -1,31 +1,133 @@
-import { Controller, Get } from '@nestjs/common';
-import { Roles } from '../../common/auth.js';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
+import { CurrentUser, Roles, type AuthUser } from '../../common/auth.js';
+import { AuditService } from '../../common/audit.service.js';
+import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
+
+class RoleDto {
+  @IsIn(['LEARNER', 'INSTRUCTOR', 'ADMIN', 'ACCOUNTANT', 'ORG_MANAGER']) role: 'LEARNER' | 'INSTRUCTOR' | 'ADMIN' | 'ACCOUNTANT' | 'ORG_MANAGER';
+}
+class ReplyDto {
+  @IsString() @MinLength(2) @MaxLength(4000) body: string;
+}
+
+const vnDay = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
 
 @Controller('admin')
 export class AdminController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService) {}
 
   @Roles('ACCOUNTANT', 'INSTRUCTOR') @Get('dashboard')
   async dashboard() {
-    const [learners, paid, pendingTransfers, projects, enrollments, revenue] = await Promise.all([
-      this.prisma.user.count({ where: { role: 'LEARNER' } }),
+    const since = new Date(Date.now() - 29 * 86400_000);
+    const [learners, paid, pendingTransfers, projects, enrollments, revenue, recentPaid, unanswered, mediaProcessing, openRequests, lastRecon, topCourses] = await Promise.all([
+      this.prisma.user.count({ where: { role: 'LEARNER', deletedAt: null } }),
       this.prisma.order.count({ where: { status: 'PAID' } }),
       this.prisma.order.count({ where: { status: 'PENDING', method: 'BANK_TRANSFER' } }),
       this.prisma.project.count({ where: { status: 'ACTIVE' } }),
       this.prisma.enrollment.groupBy({ by: ['source'], _count: true, where: { revokedAt: null } }),
       this.prisma.order.aggregate({ _sum: { totalVnd: true }, where: { status: 'PAID' } }),
+      this.prisma.order.findMany({ where: { status: 'PAID', paidAt: { gte: since } }, select: { paidAt: true, totalVnd: true } }),
+      this.prisma.discussion.findMany({ where: { parentId: null }, select: { id: true } }),
+      this.prisma.mediaAsset.count({ where: { status: { in: ['UPLOADED', 'PROCESSING'] } } }),
+      this.prisma.dataRequest.count({ where: { status: 'OPEN' } }),
+      this.prisma.reconciliationRun.findFirst({ orderBy: { createdAt: 'desc' } }),
+      this.prisma.enrollment.groupBy({ by: ['courseId'], _count: true, where: { revokedAt: null }, orderBy: { _count: { courseId: 'desc' } }, take: 5 }),
     ]);
+    const replied = new Set((await this.prisma.discussion.findMany({ where: { parentId: { in: unanswered.map((d) => d.id) }, isStaff: true }, select: { parentId: true } })).map((r) => r.parentId));
+    const days: { day: string; revenueVnd: number; orders: number }[] = [];
+    for (let i = 29; i >= 0; i--) days.push({ day: vnDay(new Date(Date.now() - i * 86400_000)), revenueVnd: 0, orders: 0 });
+    for (const o of recentPaid) {
+      const d = days.find((x) => x.day === vnDay(o.paidAt!));
+      if (d) { d.revenueVnd += Number(o.totalVnd); d.orders++; }
+    }
+    const titles = await this.prisma.course.findMany({ where: { id: { in: topCourses.map((t) => t.courseId) } }, select: { id: true, title: true } });
     return {
       learners, paidOrders: paid, pendingTransfers, activeProjects: projects,
-      revenueVnd: revenue._sum.totalVnd ?? 0n,
+      revenueVnd: revenue._sum.totalVnd ?? 0n, revenue30d: days,
       enrollmentsBySource: Object.fromEntries(enrollments.map((e) => [e.source, e._count])),
+      unansweredQuestions: unanswered.filter((d) => !replied.has(d.id)).length, mediaProcessing, openDataRequests: openRequests,
+      lastReconciliation: lastRecon ? { forDate: lastRecon.forDate, checked: lastRecon.checked, mismatched: lastRecon.mismatched } : null,
+      topCourses: topCourses.map((t) => ({ title: titles.find((x) => x.id === t.courseId)?.title ?? '', enrollments: t._count })),
     };
   }
 
+  @Roles() @Get('users')
+  async users(@Query('q') q?: string) {
+    const us = await this.prisma.user.findMany({
+      where: { deletedAt: null, ...(q ? { OR: [{ email: { contains: q, mode: 'insensitive' } }, { fullName: { contains: q, mode: 'insensitive' } }] } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 200,
+      include: { org: { select: { name: true } }, _count: { select: { enrollments: true, orders: true, sessions: true } } },
+    });
+    return us.map((u) => ({
+      id: u.id, email: u.email, fullName: u.fullName, role: u.role, org: u.org?.name ?? null, createdAt: u.createdAt,
+      enrollments: u._count.enrollments, orders: u._count.orders, sessions: u._count.sessions, needsPassword: !u.passwordHash,
+    }));
+  }
+
+  @Roles() @Patch('users/:id/role')
+  async setRole(@Param('id') id: string, @Body() dto: RoleDto, @CurrentUser() actor: AuthUser) {
+    if (id === actor.id) throw new BadRequestException('Không tự đổi vai trò của chính mình');
+    await this.prisma.user.update({ where: { id }, data: { role: dto.role } });
+    await this.prisma.session.deleteMany({ where: { userId: id } }); // đổi quyền thì đăng xuất mọi thiết bị
+    await this.audit.log(actor, 'user.role', 'User', id, { role: dto.role });
+    return { ok: true };
+  }
+
+  @Roles() @Get('data-requests')
+  dataRequests() {
+    return this.prisma.dataRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  /**
+   * Xử lý yêu cầu xóa: ẩn danh hóa tài khoản, xóa ghi chú và phiên; giữ đơn hàng, hóa đơn
+   * (nghĩa vụ lưu chứng từ kế toán) nhưng không còn gắn với tên, email thật.
+   */
+  @Roles() @Post('data-requests/:id/complete')
+  async completeDelete(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const r = await this.prisma.dataRequest.findUnique({ where: { id } });
+    if (!r || r.status !== 'OPEN') throw new NotFoundException('Không tìm thấy yêu cầu đang mở');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: r.userId },
+        data: { email: `deleted-${r.userId}@deleted.invalid`, fullName: 'Người dùng đã xóa', passwordHash: null, setupTokenHash: null, deletedAt: new Date() },
+      });
+      await tx.session.deleteMany({ where: { userId: r.userId } });
+      await tx.lessonNote.deleteMany({ where: { userId: r.userId } });
+      await tx.discussion.updateMany({ where: { userId: r.userId }, data: { authorName: 'Người dùng đã xóa' } });
+      await tx.projectMember.updateMany({ where: { userId: r.userId }, data: { email: `deleted-${r.userId}@deleted.invalid`, fullName: '', status: 'REMOVED' } });
+      await tx.dataRequest.update({ where: { id }, data: { status: 'DONE', completedAt: new Date() } });
+      await this.audit.log(actor, 'privacy.delete_done', 'User', r.userId, {}, tx);
+    });
+    return { ok: true };
+  }
+
+  /** Hỏi đáp chờ trả lời, cho giảng viên. */
+  @Roles('INSTRUCTOR') @Get('discussions')
+  async discussions() {
+    const top = await this.prisma.discussion.findMany({ where: { parentId: null }, orderBy: { createdAt: 'desc' }, take: 100 });
+    const replies = await this.prisma.discussion.findMany({ where: { parentId: { in: top.map((t) => t.id) } }, orderBy: { createdAt: 'asc' } });
+    const courses = await this.prisma.course.findMany({ where: { id: { in: [...new Set(top.map((t) => t.courseId))] } }, select: { id: true, title: true, slug: true, versions: true, publishedVersionId: true } });
+    return top.map((t) => {
+      const c = courses.find((x) => x.id === t.courseId);
+      const v: any = c?.versions.find((x) => x.id === c.publishedVersionId)?.content;
+      const lesson = v?.sections.flatMap((s: any) => s.lessons).find((l: any) => l.id === t.lessonId);
+      const rs = replies.filter((r) => r.parentId === t.id);
+      return { ...t, course: c?.title, courseSlug: c?.slug, lesson: lesson?.title ?? '', replies: rs, answered: rs.some((r) => r.isStaff) };
+    });
+  }
+
+  @Roles('INSTRUCTOR') @Post('discussions/:id/reply')
+  async reply(@Param('id') id: string, @Body() dto: ReplyDto, @CurrentUser() u: AuthUser) {
+    const p = await this.prisma.discussion.findUnique({ where: { id } });
+    if (!p || p.parentId) throw new NotFoundException();
+    return this.prisma.discussion.create({ data: { id: newId(), courseId: p.courseId, lessonId: p.lessonId, userId: u.id, authorName: u.fullName, isStaff: true, parentId: id, body: dto.body } });
+  }
+
   @Roles() @Get('audit')
-  audit() {
-    return this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  audit_() {
+    return this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
   }
 
   /** Hộp thư mô phỏng: demo không gửi email thật, worker ghi email vào đây. */

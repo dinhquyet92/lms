@@ -1,79 +1,262 @@
 import {
-  Body, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Query, Res,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Res,
 } from '@nestjs/common';
-import { IsBoolean, IsInt, IsOptional, Min } from 'class-validator';
+import { Throttle } from '@nestjs/throttler';
+import { IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { Response } from 'express';
-import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
 import { CurrentUser, Public, type AuthUser } from '../../common/auth.js';
+import { newId } from '../../common/ids.js';
+import { OutboxService } from '../../common/outbox.service.js';
 import { PrismaService } from '../../common/prisma.service.js';
+import { HB_USERS, hbKey, RedisService } from '../../common/redis.service.js';
+import { storage } from '../../adapters/storage.js';
 import { EnrollmentService } from '../enrollment/enrollment.service.js';
+import { allLessons, type VContent, type VLesson } from '../catalog/version.js';
+import { grade, stripAnswers, type Answers } from '../assessment/grade.js';
+import { checkCompletion } from './completion.js';
 import { signMedia, verifyMedia } from './media-token.js';
 
-class ProgressDto {
+class HeartbeatDto {
+  @IsInt() @Min(0) @Max(86_400) positionSec: number;
+}
+class NoteDto {
+  @IsString() @MinLength(1) @MaxLength(2000) body: string;
   @IsOptional() @IsInt() @Min(0) positionSec?: number;
-  @IsOptional() @IsBoolean() completed?: boolean;
+}
+class PostDto {
+  @IsString() @MinLength(2) @MaxLength(4000) body: string;
+  @IsOptional() @IsUUID() parentId?: string;
+}
+class AnswersDto {
+  @IsOptional() @IsObject() answers?: Answers;
 }
 
-const storageDir = () => resolve(process.env.STORAGE_DIR ?? './storage');
+/** Bộ nhớ đệm nội dung phiên bản (bất biến nên đệm được), dùng cho các lượt tải đoạn video. */
+const versionCache = new Map<string, { at: number; content: VContent }>();
 
 @Controller()
 export class LearningController {
-  constructor(private prisma: PrismaService, private enroll: EnrollmentService) {}
+  constructor(private prisma: PrismaService, private enroll: EnrollmentService, private redis: RedisService, private outbox: OutboxService) {}
 
-  private async courseWithAccess(slug: string, user: AuthUser) {
-    const c = await this.prisma.course.findUnique({
-      where: { slug },
-      include: { sections: { orderBy: { position: 'asc' }, include: { lessons: { orderBy: { position: 'asc' } } } } },
-    });
-    if (!c) throw new NotFoundException('Không tìm thấy khóa học');
-    if (!(await this.enroll.hasAccess(user.id, c.id))) throw new ForbiddenException('Bạn chưa có quyền học khóa này');
-    return c;
+  private async version(versionId: string): Promise<VContent> {
+    const hit = versionCache.get(versionId);
+    if (hit && Date.now() - hit.at < 300_000) return hit.content;
+    const v = await this.prisma.courseVersion.findUniqueOrThrow({ where: { id: versionId } });
+    const content = v.content as unknown as VContent;
+    versionCache.set(versionId, { at: Date.now(), content });
+    return content;
   }
 
-  /** Trang học: mục lục + tiến độ của người học. */
+  /** Mọi truy cập nội dung đi qua đây: khóa đã xuất bản + người dùng có quyền học (chống IDOR). */
+  private async courseWithAccess(slug: string, user: AuthUser) {
+    const c = await this.prisma.course.findUnique({ where: { slug } });
+    if (!c || !c.publishedVersionId) throw new NotFoundException('Không tìm thấy khóa học');
+    if (!(await this.enroll.hasAccess(user.id, c.id))) throw new ForbiddenException('Bạn chưa có quyền học khóa này');
+    return { course: c, content: await this.version(c.publishedVersionId) };
+  }
+
+  private lessonOf(content: VContent, lessonId: string): VLesson {
+    const l = allLessons(content).find((x) => x.id === lessonId);
+    if (!l) throw new NotFoundException('Không tìm thấy bài học');
+    return l;
+  }
+
   @Get('learn/:slug')
   async course(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
-    const c = await this.courseWithAccess(slug, user);
-    const ids = c.sections.flatMap((s) => s.lessons.map((l) => l.id));
-    const prog = await this.prisma.lessonProgress.findMany({ where: { userId: user.id, lessonId: { in: ids } } });
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const ids = allLessons(content).map((l) => l.id);
+    const prog = await this.prisma.lessonProgress.findMany({ where: { userId: user.id, lessonId: { in: ids } }, orderBy: { updatedAt: 'desc' } });
     const done = new Set(prog.filter((p) => p.completedAt).map((p) => p.lessonId));
+    const cert = await this.prisma.certificate.findUnique({ where: { userId_courseId: { userId: user.id, courseId: c.id } } });
     return {
-      id: c.id, slug: c.slug, title: c.title, coverColor: c.coverColor,
-      sections: c.sections.map((s) => ({
+      id: c.id, slug: c.slug, title: c.title, instructor: c.instructor, coverColor: c.coverColor,
+      sections: content.sections.map((s) => ({
         id: s.id, title: s.title,
         lessons: s.lessons.map((l) => ({ id: l.id, title: l.title, kind: l.kind, durationSec: l.durationSec, done: done.has(l.id) })),
       })),
-      completed: done.size, total: ids.length,
+      completed: done.size, total: ids.length, lastLessonId: prog[0]?.lessonId ?? null, certificate: cert ? { code: cert.code } : null,
     };
   }
 
   @Get('learn/:slug/lessons/:lessonId')
   async lesson(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
-    const c = await this.courseWithAccess(slug, user);
-    const l = c.sections.flatMap((s) => s.lessons).find((x) => x.id === lessonId);
-    if (!l) throw new NotFoundException('Không tìm thấy bài học');
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const l = this.lessonOf(content, lessonId);
     const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
+    // Vị trí xem mới nhất có thể còn trong Valkey chưa ghi xuống
+    const hb = await this.redis.hget(hbKey(user.id), lessonId).catch(() => null);
+    await this.prisma.lessonProgress.upsert({
+      where: { userId_lessonId: { userId: user.id, lessonId } }, update: { updatedAt: new Date() }, create: { userId: user.id, lessonId },
+    });
+    let quiz = null;
+    if (l.kind === 'QUIZ' && l.quiz) {
+      const attempts = await this.prisma.attempt.findMany({ where: { userId: user.id, lessonId }, orderBy: { startedAt: 'desc' } });
+      const open = attempts.find((a) => !a.submittedAt && a.deadlineAt > new Date());
+      quiz = {
+        passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts, questionCount: l.quiz.questions.length,
+        used: attempts.filter((a) => a.submittedAt).length, best: Math.max(0, ...attempts.map((a) => a.scorePercent ?? 0)),
+        passed: attempts.some((a) => a.passed), openAttemptId: open?.id ?? null,
+        history: attempts.filter((a) => a.submittedAt).map((a) => ({ id: a.id, scorePercent: a.scorePercent, passed: a.passed, submittedAt: a.submittedAt })),
+      };
+    }
     return {
       id: l.id, title: l.title, kind: l.kind, body: l.body, durationSec: l.durationSec,
-      // URL danh sách phát HLS có chữ ký, hết hạn sau 5 phút
-      playlistUrl: l.mediaKey ? `/api/media/${l.id}/index.m3u8?t=${signMedia(l.id, user.id)}` : null,
-      positionSec: p?.positionSec ?? 0, done: !!p?.completedAt,
+      playlistUrl: l.mediaKey ? `/api/media/${c.id}/${l.id}/master.m3u8?t=${signMedia(c.id, l.id, user.id)}` : null,
+      watermark: user.email,
+      positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, quiz,
     };
   }
 
-  @Post('learn/lessons/:lessonId/progress')
-  async progress(@Param('lessonId') lessonId: string, @Body() dto: ProgressDto, @CurrentUser() user: AuthUser) {
-    const l = await this.prisma.lesson.findUnique({ where: { id: lessonId }, include: { section: true } });
-    if (!l || !(await this.enroll.hasAccess(user.id, l.section.courseId))) throw new ForbiddenException();
-    const completedAt = dto.completed ? new Date() : undefined;
-    await this.prisma.lessonProgress.upsert({
-      where: { userId_lessonId: { userId: user.id, lessonId } },
-      update: { positionSec: dto.positionSec ?? undefined, ...(completedAt ? { completedAt } : {}) },
-      create: { userId: user.id, lessonId, positionSec: dto.positionSec ?? 0, completedAt: completedAt ?? null },
-    });
+  /**
+   * Nhịp tiến độ mỗi 15 giây: ghi vào Valkey, không chạm PostgreSQL.
+   * Worker gộp và ghi xuống theo lô (vấn đề 2 trong thiết kế).
+   */
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('learn/:slug/lessons/:lessonId/heartbeat')
+  async heartbeat(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Body() dto: HeartbeatDto, @CurrentUser() user: AuthUser) {
+    const { content } = await this.courseWithAccess(slug, user);
+    this.lessonOf(content, lessonId);
+    await this.redis.multi().hset(hbKey(user.id), lessonId, String(dto.positionSec)).sadd(HB_USERS, user.id).exec();
     return { ok: true };
   }
+
+  /** Hoàn thành bài (sự kiện quan trọng: ghi thẳng PostgreSQL và kiểm tra cấp chứng chỉ). */
+  @Post('learn/:slug/lessons/:lessonId/complete')
+  async complete(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const l = this.lessonOf(content, lessonId);
+    if (l.kind === 'QUIZ') throw new BadRequestException('Bài kiểm tra hoàn thành khi bạn làm đạt');
+    const completedCourse = await this.prisma.$transaction(async (tx) => {
+      await tx.lessonProgress.upsert({
+        where: { userId_lessonId: { userId: user.id, lessonId } }, update: { completedAt: new Date() },
+        create: { userId: user.id, lessonId, completedAt: new Date() },
+      });
+      return checkCompletion(tx, this.outbox, user.id, c.id);
+    });
+    return { ok: true, completedCourse };
+  }
+
+  // ─── Bài kiểm tra ───
+
+  @Post('learn/:slug/lessons/:lessonId/attempts')
+  async start(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const l = this.lessonOf(content, lessonId);
+    if (l.kind !== 'QUIZ' || !l.quiz) throw new BadRequestException('Bài này không phải bài kiểm tra');
+    const attempts = await this.prisma.attempt.findMany({ where: { userId: user.id, lessonId } });
+    const open = attempts.find((a) => !a.submittedAt && a.deadlineAt > new Date());
+    if (open) return this.attemptView(open); // nhiều tab: tiếp tục lượt đang làm, không tạo lượt mới
+    if (attempts.filter((a) => a.submittedAt || a.deadlineAt <= new Date()).length >= l.quiz.maxAttempts) {
+      throw new ConflictException(`Bạn đã dùng hết ${l.quiz.maxAttempts} lượt làm bài`);
+    }
+    const a = await this.prisma.attempt.create({
+      data: {
+        id: newId(), userId: user.id, lessonId, courseId: c.id, versionId: c.publishedVersionId!,
+        questions: { passPercent: l.quiz.passPercent, items: l.quiz.questions } as any,
+        deadlineAt: new Date(Date.now() + l.quiz.timeLimitSec * 1000),
+      },
+    });
+    return this.attemptView(a);
+  }
+
+  private attemptView(a: any) {
+    const items = a.questions.items;
+    const base = { id: a.id, deadlineAt: a.deadlineAt, serverNow: new Date(), answers: a.answers, submittedAt: a.submittedAt };
+    if (!a.submittedAt) return { ...base, questions: stripAnswers(items) };
+    // Đã nộp: mới trả đáp án đúng và giải thích
+    return { ...base, questions: items, scorePercent: a.scorePercent, passed: a.passed, passPercent: a.questions.passPercent };
+  }
+
+  private async ownAttempt(id: string, user: AuthUser) {
+    const a = await this.prisma.attempt.findUnique({ where: { id } });
+    if (!a || a.userId !== user.id) throw new NotFoundException('Không tìm thấy lượt làm bài');
+    return a;
+  }
+
+  @Get('learn/attempts/:id')
+  async getAttempt(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.attemptView(await this.ownAttempt(id, user));
+  }
+
+  /** Tự lưu câu trả lời. Giờ làm bài tính ở máy chủ: quá hạn thì không nhận nữa. */
+  @Patch('learn/attempts/:id')
+  async save(@Param('id') id: string, @Body() dto: AnswersDto, @CurrentUser() user: AuthUser) {
+    const a = await this.ownAttempt(id, user);
+    if (a.submittedAt) throw new ConflictException('Bài đã nộp');
+    if (a.deadlineAt < new Date()) throw new ConflictException('Đã hết giờ làm bài');
+    await this.prisma.attempt.update({ where: { id }, data: { answers: (dto.answers ?? {}) as any } });
+    return { ok: true };
+  }
+
+  /** Nộp bài lũy đẳng: nộp hai lần trả cùng kết quả. Sau hạn vẫn chấm phần đã lưu. */
+  @Post('learn/attempts/:id/submit')
+  async submit(@Param('id') id: string, @Body() dto: AnswersDto, @CurrentUser() user: AuthUser) {
+    const res = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Attempt" WHERE id = ${id}::uuid FOR UPDATE`;
+      const a = await tx.attempt.findUnique({ where: { id } });
+      if (!a || a.userId !== user.id) throw new NotFoundException('Không tìm thấy lượt làm bài');
+      if (a.submittedAt) return a;
+      const late = a.deadlineAt.getTime() + 5000 < Date.now();
+      const answers = (late || !dto.answers ? a.answers : dto.answers) as Answers;
+      const snap = a.questions as any;
+      const g = grade(snap.items, answers, snap.passPercent);
+      const u = await tx.attempt.update({ where: { id }, data: { answers: answers as any, submittedAt: new Date(), scorePercent: g.scorePercent, passed: g.passed } });
+      if (g.passed) {
+        await tx.lessonProgress.upsert({
+          where: { userId_lessonId: { userId: user.id, lessonId: a.lessonId } }, update: { completedAt: new Date() },
+          create: { userId: user.id, lessonId: a.lessonId, completedAt: new Date() },
+        });
+        await checkCompletion(tx, this.outbox, user.id, a.courseId);
+      }
+      return u;
+    });
+    return this.attemptView(res);
+  }
+
+  // ─── Ghi chú và hỏi đáp ───
+
+  @Get('learn/:slug/lessons/:lessonId/notes')
+  async notes(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    await this.courseWithAccess(slug, user);
+    return this.prisma.lessonNote.findMany({ where: { userId: user.id, lessonId }, orderBy: { createdAt: 'desc' } });
+  }
+
+  @Post('learn/:slug/lessons/:lessonId/notes')
+  async addNote(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Body() dto: NoteDto, @CurrentUser() user: AuthUser) {
+    const { content } = await this.courseWithAccess(slug, user);
+    this.lessonOf(content, lessonId);
+    return this.prisma.lessonNote.create({ data: { id: newId(), userId: user.id, lessonId, body: dto.body, positionSec: dto.positionSec ?? 0 } });
+  }
+
+  @Delete('learn/notes/:id')
+  async deleteNote(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    const r = await this.prisma.lessonNote.deleteMany({ where: { id, userId: user.id } });
+    if (!r.count) throw new NotFoundException();
+    return { ok: true };
+  }
+
+  @Get('learn/:slug/lessons/:lessonId/discussions')
+  async discussions(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    await this.courseWithAccess(slug, user);
+    const all = await this.prisma.discussion.findMany({ where: { lessonId }, orderBy: { createdAt: 'asc' } });
+    return all.filter((d) => !d.parentId).reverse().map((d) => ({ ...d, replies: all.filter((r) => r.parentId === d.id) }));
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('learn/:slug/lessons/:lessonId/discussions')
+  async post(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Body() dto: PostDto, @CurrentUser() user: AuthUser) {
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    this.lessonOf(content, lessonId);
+    if (dto.parentId) {
+      const p = await this.prisma.discussion.findUnique({ where: { id: dto.parentId } });
+      if (!p || p.lessonId !== lessonId || p.parentId) throw new BadRequestException('Không trả lời được câu này');
+    }
+    return this.prisma.discussion.create({
+      data: { id: newId(), courseId: c.id, lessonId, userId: user.id, authorName: user.fullName, isStaff: user.role !== 'LEARNER', parentId: dto.parentId, body: dto.body },
+    });
+  }
+
+  // ─── Khóa của tôi, chứng chỉ ───
 
   @Get('me/courses')
   async myCourses(@CurrentUser() user: AuthUser) {
@@ -85,53 +268,91 @@ export class LearningController {
       if (!e.expiresAt) cur.expiresAt = null;
       byCourse.set(e.courseId, cur);
     }
+    const certs = await this.prisma.certificate.findMany({ where: { userId: user.id } });
     const out = [];
     for (const { course, sources, expiresAt } of byCourse.values()) {
-      const lessons = await this.prisma.lesson.findMany({ where: { section: { courseId: course.id } }, select: { id: true } });
-      const done = await this.prisma.lessonProgress.count({
-        where: { userId: user.id, lessonId: { in: lessons.map((l) => l.id) }, completedAt: { not: null } },
-      });
+      if (!course.publishedVersionId) continue;
+      const lessons = allLessons(await this.version(course.publishedVersionId));
+      const prog = await this.prisma.lessonProgress.findMany({ where: { userId: user.id, lessonId: { in: lessons.map((l) => l.id) } }, orderBy: { updatedAt: 'desc' } });
+      const done = prog.filter((p) => p.completedAt).length;
+      const last = lessons.find((l) => l.id === prog[0]?.lessonId);
       out.push({
-        slug: course.slug, title: course.title, coverColor: course.coverColor, accessMode: course.accessMode,
+        slug: course.slug, title: course.title, instructor: course.instructor, coverColor: course.coverColor, category: course.category, accessMode: course.accessMode,
         sources: [...new Set(sources)], expiresAt, completed: done, total: lessons.length,
+        lastActivity: prog[0]?.updatedAt ?? null, lastLesson: last ? { id: last.id, title: last.title } : null,
+        certificate: certs.find((x) => x.courseId === course.id)?.code ?? null,
       });
     }
-    return out;
+    return out.sort((a, b) => +new Date(b.lastActivity ?? 0) - +new Date(a.lastActivity ?? 0));
+  }
+
+  @Get('me/certificates')
+  async myCerts(@CurrentUser() user: AuthUser) {
+    return (await this.prisma.certificate.findMany({ where: { userId: user.id }, orderBy: { issuedAt: 'desc' } })).map((c) => ({ code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey }));
+  }
+
+  /** Trang xác minh công khai: ai có mã đều kiểm tra được chứng chỉ là thật. */
+  @Public() @Get('certificates/:code')
+  async verify(@Param('code') code: string) {
+    const c = await this.prisma.certificate.findUnique({ where: { code } });
+    if (!c) throw new NotFoundException('Không tìm thấy chứng chỉ với mã này');
+    return { code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey };
+  }
+
+  @Public() @Get('certificates/:code/pdf')
+  async pdf(@Param('code') code: string, @Res() res: Response) {
+    const c = await this.prisma.certificate.findUnique({ where: { code } });
+    if (!c?.pdfKey) throw new NotFoundException('Chứng chỉ đang được tạo, thử lại sau ít phút');
+    res.type('application/pdf').setHeader('Content-Disposition', `inline; filename="chung-chi-${code}.pdf"`);
+    (await storage().get(c.pdfKey)).pipe(res);
   }
 
   // ─── Media HLS (AES-128) ───
   // Danh sách phát và đoạn video: chỉ cần chữ ký trong URL (giống CDN).
   // Khóa giải mã: kiểm tra lại cả phiên đăng nhập và quyền học.
 
-  @Public() @Get('media/:lessonId/index.m3u8')
-  async playlist(@Param('lessonId') lessonId: string, @Query('t') t: string, @Res() res: Response) {
-    const v = verifyMedia(lessonId, t ?? '');
-    const l = v && (await this.prisma.lesson.findUnique({ where: { id: lessonId } }));
-    if (!v || !l?.mediaKey) throw new ForbiddenException('URL hết hạn hoặc không hợp lệ');
-    let m3u8 = await readFile(join(storageDir(), l.mediaKey, 'index.m3u8'), 'utf8');
+  private async mediaKeyFor(courseId: string, lessonId: string, t: string) {
+    const v = verifyMedia(courseId, lessonId, t ?? '');
+    if (!v) throw new ForbiddenException('URL hết hạn hoặc không hợp lệ');
+    const c = await this.prisma.course.findUnique({ where: { id: courseId } });
+    if (!c?.publishedVersionId) throw new NotFoundException();
+    const l = allLessons(await this.version(c.publishedVersionId)).find((x) => x.id === lessonId);
+    if (!l?.mediaKey) throw new NotFoundException();
+    return { mediaKey: l.mediaKey, userId: v.userId, courseId };
+  }
+
+  @Public() @Get('media/:courseId/:lessonId/master.m3u8')
+  async master(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Query('t') t: string, @Res() res: Response) {
+    const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
     const q = `?t=${encodeURIComponent(t)}`;
-    m3u8 = m3u8
-      .replace(/URI="[^"]*"/, `URI="/api/media/${lessonId}/key${q}"`)
-      .replace(/^(seg_\d+\.ts)$/gm, `/api/media/${lessonId}/$1${q}`);
-    res.type('application/vnd.apple.mpegurl').setHeader('Cache-Control', 'private, no-store').send(m3u8);
+    const m = (await storage().getBuffer(`${mediaKey}/master.m3u8`)).toString('utf8')
+      .replace(/^(v\d+)\/index\.m3u8$/gm, `/api/media/${courseId}/${lessonId}/$1/index.m3u8${q}`);
+    res.type('application/vnd.apple.mpegurl').setHeader('Cache-Control', 'private, no-store').send(m);
   }
 
-  @Get('media/:lessonId/key')
-  async key(@Param('lessonId') lessonId: string, @Query('t') t: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
-    const v = verifyMedia(lessonId, t ?? '');
-    const l = await this.prisma.lesson.findUnique({ where: { id: lessonId }, include: { section: true } });
-    if (!v || v.userId !== user.id || !l?.mediaKey) throw new ForbiddenException();
-    if (!(await this.enroll.hasAccess(user.id, l.section.courseId))) throw new ForbiddenException();
-    const key = await readFile(join(storageDir(), l.mediaKey, 'enc.key'));
-    res.type('application/octet-stream').setHeader('Cache-Control', 'private, no-store').send(key);
+  @Get('media/:courseId/:lessonId/key')
+  async key(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Query('t') t: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const { mediaKey, userId } = await this.mediaKeyFor(courseId, lessonId, t);
+    if (userId !== user.id || !(await this.enroll.hasAccess(user.id, courseId))) throw new ForbiddenException();
+    res.type('application/octet-stream').setHeader('Cache-Control', 'private, no-store').send(await storage().getBuffer(`${mediaKey}/enc.key`));
   }
 
-  @Public() @Get('media/:lessonId/:seg')
-  async segment(@Param('lessonId') lessonId: string, @Param('seg') seg: string, @Query('t') t: string, @Res() res: Response) {
-    if (!/^seg_\d+\.ts$/.test(seg)) throw new NotFoundException();
-    const v = verifyMedia(lessonId, t ?? '');
-    const l = v && (await this.prisma.lesson.findUnique({ where: { id: lessonId } }));
-    if (!v || !l?.mediaKey) throw new ForbiddenException();
-    res.type('video/mp2t').sendFile(join(storageDir(), l.mediaKey, seg));
+  @Public() @Get('media/:courseId/:lessonId/:variant/index.m3u8')
+  async variant(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Param('variant') variant: string, @Query('t') t: string, @Res() res: Response) {
+    if (!/^v\d+$/.test(variant)) throw new NotFoundException();
+    const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
+    const q = `?t=${encodeURIComponent(t)}`;
+    const m = (await storage().getBuffer(`${mediaKey}/${variant}/index.m3u8`)).toString('utf8')
+      .replace(/URI="[^"]*"/, `URI="/api/media/${courseId}/${lessonId}/key${q}"`)
+      .replace(/^(seg_\d+\.ts)$/gm, `/api/media/${courseId}/${lessonId}/${variant}/$1${q}`);
+    res.type('application/vnd.apple.mpegurl').setHeader('Cache-Control', 'private, no-store').send(m);
+  }
+
+  @Public() @Get('media/:courseId/:lessonId/:variant/:seg')
+  async segment(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Param('variant') variant: string, @Param('seg') seg: string, @Query('t') t: string, @Res() res: Response) {
+    if (!/^v\d+$/.test(variant) || !/^seg_\d+\.ts$/.test(seg)) throw new NotFoundException();
+    const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
+    res.type('video/mp2t').setHeader('Cache-Control', 'private, max-age=600');
+    (await storage().get(`${mediaKey}/${variant}/${seg}`)).pipe(res);
   }
 }

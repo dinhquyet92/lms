@@ -257,7 +257,7 @@ export class ProjectsService {
         create: { id: newId(), projectId: p.id, email: user.email, fullName: user.fullName, userId: user.id, status: 'ACTIVE', joinedVia: 'code', activatedAt: new Date() },
       });
       await this.grantProject(tx, p, user.id, 'ACTIVATION_CODE');
-      const courses = await tx.course.findMany({ where: { id: { in: p.courses.map((x) => x.courseId) } }, select: { title: true, slug: true } });
+      const courses = await tx.course.findMany({ where: { id: { in: p.courses.map((x) => x.courseId) } }, select: { title: true, slug: true, coverColor: true } });
       return { ok: true, project: p.name, endsAt: p.endsAt, courses };
     });
   }
@@ -281,9 +281,11 @@ export class ProjectsService {
   /** Báo cáo tiến độ nhóm: chỉ người học của dự án này. */
   async report(user: AuthUser, projectId: string) {
     const p = await this.assertCanView(user, projectId);
-    const courses = await this.prisma.projectCourse.findMany({
-      where: { projectId },
-      include: { course: { include: { sections: { include: { lessons: { select: { id: true } } } } } } },
+    const pcs = await this.prisma.projectCourse.findMany({ where: { projectId }, include: { course: { include: { versions: true } } } });
+    // Tính theo phiên bản đang bán của từng khóa
+    const courses = pcs.map((pc) => {
+      const v: any = pc.course.versions.find((x) => x.id === pc.course.publishedVersionId)?.content ?? { sections: [] };
+      return { courseId: pc.courseId, course: { title: pc.course.title, sections: v.sections as { lessons: { id: string }[] }[] } };
     });
     const members = await this.prisma.projectMember.findMany({ where: { projectId, status: 'ACTIVE' }, orderBy: { activatedAt: 'asc' } });
     const userIds = members.map((m) => m.userId!).filter(Boolean);

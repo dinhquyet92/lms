@@ -1,0 +1,34 @@
+import { dateTime, vnd } from '@lms/ui/format';
+import { serverApi } from '@/lib/server';
+import { PageHead } from '@/components/PageHead';
+
+export const metadata = { title: 'Hóa đơn điện tử' };
+
+export default async function Invoices() {
+  const xs: any[] = await serverApi('/admin/invoices');
+  return (
+    <div className="page">
+      <PageHead title="Hóa đơn điện tử" sub="Hóa đơn được xuất tự động sau khi đơn hàng thanh toán, qua hàng đợi nền. Bản demo dùng nhà cung cấp giả lập." />
+      <div className="card table-wrap">
+        <table className="table">
+          <thead><tr><th>Số hóa đơn</th><th>Đơn hàng</th><th>Người mua</th><th>Mã số thuế</th><th className="right">Tổng tiền</th><th>Trạng thái</th><th>Mã tra cứu</th><th>Xuất lúc</th></tr></thead>
+          <tbody>
+            {xs.map((i) => (
+              <tr key={i.id}>
+                <td className="strong num">{i.number ?? 'Chưa có số'}</td>
+                <td className="num small">{i.order?.code}</td>
+                <td className="small">{i.buyerName}</td>
+                <td className="num small">{i.buyerTaxCode || <span className="muted">Cá nhân</span>}</td>
+                <td className="right num">{vnd(i.totalVnd)}</td>
+                <td>{i.status === 'ISSUED' ? <span className="tag tag-ok">Đã xuất</span> : i.status === 'FAILED' ? <span className="tag tag-bad">Lỗi</span> : <span className="tag tag-warn">Chờ xuất</span>}{i.error && <div className="tiny" style={{ color: 'var(--bad)' }}>{i.error}</div>}</td>
+                <td className="num small">{i.lookupCode}</td>
+                <td className="small muted">{dateTime(i.issuedAt)}</td>
+              </tr>
+            ))}
+            {!xs.length && <tr><td colSpan={8} className="empty">Chưa có hóa đơn nào.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

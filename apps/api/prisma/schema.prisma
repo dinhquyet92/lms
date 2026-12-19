@@ -35,12 +35,38 @@ enum CourseStatus {
 enum LessonKind {
   VIDEO
   TEXT
+  QUIZ
+}
+
+enum MediaStatus {
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum QuestionKind {
+  SINGLE
+  MULTIPLE
+}
+
+enum InvoiceStatus {
+  PENDING
+  ISSUED
+  FAILED
+}
+
+enum DataRequestKind {
+  EXPORT
+  DELETE
 }
 
 enum OrderStatus {
   PENDING
   PAID
   CANCELLED
+  EXPIRED
+  REFUNDED
 }
 
 enum PaymentMethod {
@@ -88,6 +114,7 @@ model User {
   passwordHash String?
   role         Role      @default(LEARNER)
   setupTokenHash String? @unique
+  deletedAt    DateTime? @db.Timestamptz // đã xóa theo yêu cầu (ẩn danh hóa)
   createdAt    DateTime  @default(now()) @db.Timestamptz
   updatedAt    DateTime  @updatedAt @db.Timestamptz
   sessions     Session[]
@@ -103,6 +130,7 @@ model Session {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   userAgent  String?
   createdAt  DateTime @default(now()) @db.Timestamptz
+  lastSeenAt DateTime @default(now()) @db.Timestamptz
   expiresAt  DateTime @db.Timestamptz
 }
 
@@ -118,6 +146,11 @@ model Course {
   instructor  String
   level       String       @default("Cơ bản")
   coverColor  String       @default("#2f6fed")
+  category    String       @default("Kỹ năng")
+  outcomes    String[]     // "Bạn sẽ học được"
+  requirements String[]
+  publishedVersionId String? @db.Uuid
+  hasDraftChanges Boolean  @default(true)
   accessMode  AccessMode
   priceVnd    BigInt       @default(0)
   status      CourseStatus @default(DRAFT)
@@ -126,6 +159,24 @@ model Course {
   sections    Section[]
   enrollments Enrollment[]
   projects    ProjectCourse[]
+  versions    CourseVersion[]
+}
+
+/// Phiên bản bất biến tạo khi xuất bản. Người học đọc phiên bản đang bán;
+/// giảng viên sửa bản nháp (Section/Lesson) mà không ảnh hưởng người đang học.
+model CourseVersion {
+  id          String   @id @db.Uuid
+  courseId    String   @db.Uuid
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  number      Int
+  title       String
+  content     Json     // chương, bài (mã bài cố định), nội dung, media, bài kiểm tra
+  lessonCount Int
+  totalSec    Int
+  publishedAt DateTime @default(now()) @db.Timestamptz
+  publishedBy String?  @db.Uuid
+
+  @@unique([courseId, number])
 }
 
 model Section {
@@ -146,9 +197,107 @@ model Lesson {
   body        String     @default("")
   durationSec Int        @default(0)
   mediaKey    String?    // thư mục HLS đã mã hóa trong kho file
+  mediaAssetId String?   @db.Uuid
   isPreview   Boolean    @default(false)
   position    Int
   progress    LessonProgress[]
+  quiz        Quiz?
+}
+
+model MediaAsset {
+  id          String      @id @db.Uuid
+  orgId       String      @db.Uuid
+  filename    String
+  sizeBytes   BigInt
+  originalKey String
+  hlsKey      String?
+  status      MediaStatus
+  durationSec Int         @default(0)
+  renditions  String[]
+  error       String?
+  createdById String?     @db.Uuid
+  createdAt   DateTime    @default(now()) @db.Timestamptz
+  updatedAt   DateTime    @updatedAt @db.Timestamptz
+}
+
+// ───────────── Assessment ─────────────
+
+model Quiz {
+  id           String     @id @db.Uuid
+  lessonId     String     @unique @db.Uuid
+  lesson       Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  passPercent  Int        @default(70)
+  timeLimitSec Int        @default(600)
+  maxAttempts  Int        @default(3)
+  questions    Question[]
+}
+
+model Question {
+  id          String       @id @db.Uuid
+  quizId      String       @db.Uuid
+  quiz        Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  kind        QuestionKind
+  text        String
+  options     Json         // [{ id, text }]
+  correct     String[]     // id các lựa chọn đúng, KHÔNG BAO GIỜ trả ra trước khi nộp
+  explanation String       @default("")
+  position    Int
+}
+
+model Attempt {
+  id          String    @id @db.Uuid
+  userId      String    @db.Uuid
+  lessonId    String    @db.Uuid
+  courseId    String    @db.Uuid
+  versionId   String    @db.Uuid
+  questions   Json      // bản chụp câu hỏi kèm đáp án, dùng để chấm
+  answers     Json      @default("{}")
+  startedAt   DateTime  @default(now()) @db.Timestamptz
+  deadlineAt  DateTime  @db.Timestamptz
+  submittedAt DateTime? @db.Timestamptz
+  scorePercent Int?
+  passed      Boolean?
+
+  @@index([userId, lessonId])
+}
+
+model Certificate {
+  id        String   @id @db.Uuid
+  code      String   @unique
+  userId    String   @db.Uuid
+  courseId  String   @db.Uuid
+  snapshot  Json     // tên người học, tên khóa, giảng viên, số giờ: chụp lúc cấp
+  pdfKey    String?
+  issuedAt  DateTime @default(now()) @db.Timestamptz
+
+  @@unique([userId, courseId])
+}
+
+// ───────────── Learning extras ─────────────
+
+model LessonNote {
+  id          String   @id @db.Uuid
+  userId      String   @db.Uuid
+  lessonId    String   @db.Uuid
+  positionSec Int      @default(0)
+  body        String
+  createdAt   DateTime @default(now()) @db.Timestamptz
+
+  @@index([userId, lessonId])
+}
+
+model Discussion {
+  id        String   @id @db.Uuid
+  courseId  String   @db.Uuid
+  lessonId  String   @db.Uuid
+  userId    String   @db.Uuid
+  authorName String
+  isStaff   Boolean  @default(false)
+  parentId  String?  @db.Uuid
+  body      String
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([lessonId, createdAt])
 }
 
 // ───────────── Commerce ─────────────
@@ -176,10 +325,51 @@ model Order {
   couponCode    String?
   confirmedById String?       @db.Uuid // kế toán xác nhận chuyển khoản
   paidAt        DateTime?     @db.Timestamptz
+  expiresAt     DateTime?     @db.Timestamptz
+  refundedAt    DateTime?     @db.Timestamptz
+  refundReason  String?
+  buyerTaxCode  String?
+  buyerCompany  String?
   createdAt     DateTime      @default(now()) @db.Timestamptz
   updatedAt     DateTime      @updatedAt @db.Timestamptz
   items         OrderItem[]
   payments      Payment[]
+  invoice       Invoice?
+}
+
+model Invoice {
+  id        String        @id @db.Uuid
+  orderId   String        @unique @db.Uuid
+  order     Order         @relation(fields: [orderId], references: [id])
+  provider  String
+  number    String?
+  lookupCode String?
+  status    InvoiceStatus
+  buyerName String
+  buyerTaxCode String?
+  totalVnd  BigInt
+  error     String?
+  issuedAt  DateTime?     @db.Timestamptz
+  createdAt DateTime      @default(now()) @db.Timestamptz
+}
+
+/// Sổ giao dịch của cổng VNPay giả lập, để đối soát có "phía VNPay" mà so.
+model MockGatewayTxn {
+  txnRef        String   @id
+  transactionNo String
+  amountVnd     BigInt
+  status        String   // 00 thành công, khác là thất bại
+  payDate       DateTime @db.Timestamptz
+}
+
+model ReconciliationRun {
+  id         String   @id @db.Uuid
+  forDate    String   // yyyy-MM-dd giờ Việt Nam
+  checked    Int
+  matched    Int
+  mismatched Int
+  details    Json
+  createdAt  DateTime @default(now()) @db.Timestamptz
 }
 
 model OrderItem {
@@ -322,6 +512,16 @@ model AuditLog {
   entityId  String
   data      Json?
   createdAt DateTime @default(now()) @db.Timestamptz
+}
+
+model DataRequest {
+  id          String          @id @db.Uuid
+  userId      String          @db.Uuid
+  email       String
+  kind        DataRequestKind
+  status      String          @default("OPEN") // OPEN | DONE
+  createdAt   DateTime        @default(now()) @db.Timestamptz
+  completedAt DateTime?       @db.Timestamptz
 }
 
 model OutgoingEmail {

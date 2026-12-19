@@ -1,10 +1,29 @@
 # LMS bán khóa học (bản demo)
 
-Bản demo của nền tảng LMS theo tài liệu "Thiết kế kiến trúc nền tảng LMS bán khóa học": một ứng dụng lõi NestJS chia module, giao diện Next.js, PostgreSQL qua Prisma, hàng đợi BullMQ trên Valkey/Redis, thanh toán VNPay.
+Bản demo của nền tảng LMS theo tài liệu "Thiết kế kiến trúc nền tảng LMS bán khóa học": một ứng dụng lõi NestJS chia module, trang học viên và back-office bằng Next.js, PostgreSQL qua Prisma, hàng đợi BullMQ trên Valkey/Redis, thanh toán VNPay.
 
-Bản này để xem tính năng, chưa dùng cho người học thật. Những gì giả lập được ghi rõ ở cuối.
+Bản này để xem tính năng, chưa dùng cho người học thật. Những gì giả lập được ghi rõ ở cuối. Kế hoạch và rà soát chi tiết ở [docs/KE-HOACH.md](docs/KE-HOACH.md).
 
 ## Có gì trong demo
+
+**Trang học viên** (cổng 3000, dựng ở máy chủ cho SEO)
+- Trang chủ, tìm kiếm có bộ lọc lĩnh vực, trình độ, giá; tìm được khi gõ không dấu hoặc sai chính tả nhẹ (unaccent và trigram của PostgreSQL).
+- Trang khóa học: mục tiêu, yêu cầu, nội dung theo chương, bài học thử, dữ liệu cấu trúc Course (JSON-LD), sitemap.
+- Thanh toán VNPay hoặc chuyển khoản có mã VietQR, mã giảm giá, xuất hóa đơn công ty.
+- Khóa của tôi: tiếp tục bài đang học, phần trăm hoàn thành, chứng chỉ.
+- Trang học kiểu Udemy: video HLS có hình mờ email người học, xem tiếp từ chỗ dừng, mục lục có tiến độ, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ.
+- Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
+- Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF.
+
+**Back-office** (ứng dụng riêng, cổng 3001, khi chạy thật đặt sau VPN)
+- Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
+- Khóa học: trình soạn chương, bài video, bài đọc, bài kiểm tra; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản.
+- Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128.
+- Hỏi đáp: trả lời câu hỏi của học viên.
+- Đơn hàng: lọc theo trạng thái, xác nhận chuyển khoản, hoàn tiền (thu hồi quyền học).
+- Đối soát VNPay: chạy theo ngày, xem giao dịch lệch, ghi nhận thanh toán theo kết quả tra cứu cổng.
+- Hóa đơn điện tử, dự án doanh nghiệp (báo cáo tiến độ, nhập Excel, lời mời, mã kích hoạt), người dùng và vai trò, yêu cầu dữ liệu cá nhân, hộp thư mô phỏng, nhật ký thao tác.
+- Mỗi vai trò chỉ thấy phần của mình: giảng viên (nội dung), kế toán (bán hàng), quản lý đơn vị (dự án của đơn vị), quản trị (tất cả).
 
 **Ba chế độ khóa học**
 - Miễn phí: đăng ký tài khoản, bấm Học ngay.
@@ -12,82 +31,101 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Riêng tư: không hiện ở danh mục, chỉ người được cấp theo dự án, mã kích hoạt hoặc lời mời mới thấy.
 
 **Thanh toán**
-- VNPay: tạo URL có chữ ký HMAC-SHA512, IPN kiểm tra chữ ký, số tiền, khóa dòng đơn hàng, trả `RspCode` đúng tài liệu; IPN lặp lại không xử lý lại; Return URL chỉ đọc trạng thái.
-- Chuyển khoản: đơn chờ, nội dung chuyển khoản là mã đơn, kế toán xác nhận trong back-office.
-- Hợp đồng dự án: không qua cổng; thanh toán ghi nhận ngoài hệ thống, LMS chỉ lưu trạng thái để đối chiếu.
+- VNPay: URL có chữ ký HMAC-SHA512; IPN kiểm tra chữ ký, số tiền, khóa dòng đơn hàng, trả `RspCode` đúng tài liệu; IPN lặp lại không xử lý lại; Return URL chỉ đọc trạng thái.
+- Đơn có hạn thanh toán (VNPay 15 phút, chuyển khoản 3 ngày), hết hạn thì nhả lượt mã giảm giá. Mã giảm giá trừ lượt bằng câu lệnh có điều kiện nên không vượt số lượt khi nhiều người dùng cùng lúc.
+- Chuyển khoản: mã VietQR (chuẩn EMVCo của NAPAS) sinh tại chỗ, có sẵn số tiền và nội dung là mã đơn; kế toán xác nhận.
+- Đối soát: mỗi sáng worker tra từng đơn VNPay của ngày hôm trước ở phía cổng (querydr) và ghi lại chỗ lệch.
+- Hoàn tiền: ghi bút toán âm, thu hồi quyền học, phát sự kiện cho các bước sau.
+- Hợp đồng dự án: không qua cổng; LMS lưu trạng thái đã thanh toán để đối chiếu.
 
 **Dự án doanh nghiệp (B2B)**
 - Dự án gắn với đơn vị: các khóa, số suất, ngày bắt đầu và kết thúc, số hợp đồng.
-- Thêm người học bằng file Excel (tạo tài khoản và gửi email đặt mật khẩu), lời mời qua email, hoặc mã kích hoạt 16 ký tự (chỉ lưu băm, dùng một lần).
+- Thêm người học bằng file Excel (tạo tài khoản, gửi email đặt mật khẩu), lời mời qua email, hoặc mã kích hoạt 16 ký tự (chỉ lưu băm, dùng một lần).
 - Mỗi lần kích hoạt trừ một suất, khóa dòng dự án để không vượt suất; hết hạn thì quyền học tự hết.
-- Báo cáo tiến độ nhóm, xuất Excel; quản lý đơn vị chỉ thấy dự án của mình.
+- Báo cáo tiến độ nhóm theo phiên bản khóa đang bán, xuất Excel; quản lý đơn vị chỉ thấy dự án của mình.
 
-**Học**
-- Trang học có mục lục, tiến độ, đánh dấu hoàn thành.
-- Video HLS mã hóa AES-128: URL danh sách phát có chữ ký hết hạn sau 5 phút; khóa giải mã chỉ trả khi có phiên đăng nhập và còn quyền học.
+**Học, kiểm tra, chứng chỉ**
+- Phiên bản khóa học: giảng viên sửa bản nháp, xuất bản tạo phiên bản mới; người đang học không bị ảnh hưởng khi đang soạn, tiến độ giữ nguyên qua các phiên bản.
+- Nhịp tiến độ xem video mỗi 15 giây ghi vào Valkey, worker gộp xuống PostgreSQL mỗi 30 giây.
+- Bài kiểm tra: giờ tính ở máy chủ, tự lưu, nộp lũy đẳng, đáp án không gửi về trình duyệt trước khi nộp, giới hạn số lượt.
+- Hoàn thành khóa thì worker cấp chứng chỉ PDF tiếng Việt có mã QR và gửi email.
+- Video HLS mã hóa AES-128: URL có chữ ký hết hạn sau 5 phút, khóa giải mã chỉ trả khi có phiên đăng nhập và còn quyền học.
 
 **Kỹ thuật**
 - Một dịch vụ cấp quyền học (`EnrollmentService`) cho mọi nguồn, cấp lũy đẳng.
 - Transactional outbox: sự kiện ghi cùng giao dịch, worker đẩy sang BullMQ (`FOR UPDATE SKIP LOCKED`), mỗi bộ xử lý chạy đúng một lần (`ProcessedEvent`).
-- Phiên lưu ở máy chủ (cookie httpOnly chỉ chứa token ngẫu nhiên, DB lưu băm), mật khẩu Argon2id, phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất đăng nhập và nhập mã, helmet, kiểm tra dữ liệu đầu vào.
-- Nhật ký kiểm toán cho xác nhận tiền, tạo dự án, cấp và thu hồi quyền.
+- Adapter cho dịch vụ bên ngoài: cổng thanh toán, email (hộp thư mô phỏng hoặc SMTP), kho file (thư mục hoặc S3: UniMinIO, SeaweedFS, Garage), hóa đơn điện tử.
+- Phiên lưu ở máy chủ (cookie httpOnly chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id, phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất, helmet, kiểm tra dữ liệu đầu vào.
+- Dữ liệu cá nhân theo Luật 91/2025: người học tải toàn bộ dữ liệu của mình; yêu cầu xóa được quản trị ẩn danh hóa, giữ chứng từ kế toán.
+- Nhật ký kiểm toán cho xác nhận tiền, hoàn tiền, đối soát, xuất bản khóa, dự án, đổi vai trò, xóa dữ liệu.
+- Tài liệu API OpenAPI ở `/docs`.
 
 ## Cấu trúc
 
 ```
-apps/api     NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
-  src/modules/identity     đăng ký, đăng nhập, phiên, đặt mật khẩu
-  src/modules/catalog      khóa học, chế độ truy cập
+apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
+  src/modules/identity     đăng ký, đăng nhập, phiên, thiết bị, dữ liệu cá nhân
+  src/modules/catalog      danh mục, tìm kiếm, soạn khóa học, phiên bản
   src/modules/enrollment   dịch vụ cấp quyền học
-  src/modules/learning     trang học, tiến độ, video HLS
-  src/modules/commerce     đơn hàng, VNPay, chuyển khoản, mã giảm giá
+  src/modules/learning     trang học, tiến độ, video HLS, ghi chú, hỏi đáp, bài kiểm tra, chứng chỉ
+  src/modules/media        tải video, chuyển mã HLS
+  src/modules/commerce     đơn hàng, VNPay, chuyển khoản, VietQR, hoàn tiền, đối soát, hóa đơn
   src/modules/projects     dự án B2B, Excel, lời mời, mã kích hoạt, báo cáo
-  src/modules/admin        tổng quan, nhật ký, hộp thư mô phỏng
-  src/worker.ts            tiến trình nền: outbox relay, xử lý sự kiện, hết hạn dự án
+  src/modules/admin        tổng quan, người dùng, hỏi đáp, nhật ký, hộp thư mô phỏng
+  src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
+  src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 49 bước qua HTTP
-apps/web     Next.js 16: trang công khai, trang học, back-office
+  scripts/smoke.mjs        kiểm thử đầu-cuối 118 bước qua HTTP
+apps/web       Next.js 16: trang học viên (cổng 3000)
+apps/admin     Next.js 16: back-office (cổng 3001)
+packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
+deploy/nginx   cấu hình Nginx: trang học viên công khai, back-office chỉ mạng nội bộ
+Dockerfile     bốn image: api, worker, web, admin
 ```
 
 ## Chạy trên máy
 
-Cần Node 22, pnpm 10, ffmpeg (để tạo video mẫu), PostgreSQL 16 trở lên và Valkey hoặc Redis.
+Cần Node 22, pnpm 10, ffmpeg (chuyển mã video), phông DejaVu (chứng chỉ PDF), PostgreSQL 16 trở lên và Valkey hoặc Redis.
 
 ```bash
-docker compose up -d                 # hoặc dùng PostgreSQL/Valkey có sẵn
+docker compose up -d postgres valkey     # hoặc dùng PostgreSQL/Valkey có sẵn
 cp apps/api/.env.example apps/api/.env   # sửa DATABASE_URL nếu cần
 pnpm install
-pnpm --filter @lms/api exec prisma migrate deploy
 pnpm --filter @lms/api exec prisma generate
-pnpm db:seed                         # dữ liệu mẫu, mật khẩu chung Demo@1234
+pnpm --filter @lms/api exec prisma migrate deploy
+pnpm db:seed                             # dữ liệu mẫu, mật khẩu chung Demo@1234
 pnpm build
 
-# ba tiến trình
-pnpm --filter @lms/api start:prod    # API, cổng 4000
-pnpm --filter @lms/api start:worker  # worker
-pnpm --filter @lms/web start         # web, cổng 3000
+# bốn tiến trình
+pnpm --filter @lms/api start:prod        # API, cổng 4000
+pnpm --filter @lms/api start:worker      # worker
+pnpm --filter @lms/web start             # trang học viên, cổng 3000
+pnpm --filter @lms/admin start           # back-office, cổng 3001
 
-pnpm test                            # kiểm thử đơn vị (VNPay)
-pnpm smoke                           # kiểm thử đầu-cuối (cần API và worker đang chạy)
+pnpm test                                # kiểm thử đơn vị: VNPay, chấm điểm, VietQR
+pnpm smoke                               # kiểm thử đầu-cuối (cần API và worker, chạy trên dữ liệu mẫu vừa nạp)
 ```
 
-Mở http://localhost:3000. Tài khoản mẫu (mật khẩu `Demo@1234`):
+Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`.
 
-| Vai trò | Email |
-|---|---|
-| Người học | hocvien@demo.vn |
-| Quản trị | admin@demo.vn |
-| Kế toán | ketoan@demo.vn |
-| Giảng viên | giangvien@demo.vn |
-| Quản lý đơn vị ABC | quanly@abc.vn |
+Mở http://localhost:3000 (học viên) và http://localhost:3001 (back-office). Tài khoản mẫu, mật khẩu `Demo@1234`:
 
-Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm giá: `GIAM20`, `TANG100`.
+| Vai trò | Email | Vào đâu |
+|---|---|---|
+| Người học | hocvien@demo.vn | trang học viên |
+| Quản trị | admin@demo.vn | back-office, toàn quyền |
+| Kế toán | ketoan@demo.vn | back-office: đơn hàng, đối soát, hóa đơn |
+| Giảng viên | giangvien@demo.vn | back-office: khóa học, video, hỏi đáp |
+| Quản lý đơn vị ABC | quanly@abc.vn | back-office: dự án của ABC |
+
+Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm giá: `GIAM20`, `TANG100`. Lời mời thử: `/invite/demo-invite-token`.
 
 ## Những gì đang giả lập
 
-- **VNPay**: mặc định `VNPAY_MODE=mock`, trang `/mock-vnpay` đóng vai cổng: nhận URL có chữ ký, gọi IPN về API bằng HTTP với tham số ký thật, rồi chuyển về Return URL. Có mã TMN và Hash Secret sandbox thì đặt `VNPAY_MODE=sandbox` cùng `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, và đăng ký IPN URL `https://<api>/payments/vnpay/ipn` với VNPay; API phải có địa chỉ công khai để VNPay gọi được.
-- **Email**: worker ghi vào bảng `OutgoingEmail`, xem ở back-office mục Hộp thư mô phỏng.
-- **Kho file**: video lưu ở thư mục `storage/` cục bộ. Trên máy Dell dùng UniMinIO (giao diện S3) cho demo, SeaweedFS hoặc Garage khi chạy thật.
-- **Hóa đơn điện tử**: worker mới ghi log ở bước Billing, chưa nối nhà cung cấp.
-- **Back-office** nằm chung ứng dụng web ở `/admin`; API vẫn kiểm tra vai trò ở mọi lời gọi. Khi chạy thật tách riêng sau VPN.
-- Chưa có: phiên bản khóa học (CourseVersion), bài kiểm tra, chứng chỉ, soạn bài trong back-office, chuyển mã video tự động, đối soát VNPay hằng ngày, CDN.
+- **VNPay**: mặc định `VNPAY_MODE=mock`, trang `/mock-vnpay` đóng vai cổng: nhận URL có chữ ký, gọi IPN về API bằng HTTP với tham số ký thật, rồi chuyển về Return URL. Đối soát dùng sổ giao dịch giả lập. Có mã TMN và Hash Secret sandbox thì đặt `VNPAY_MODE=sandbox` (hoặc `querydr` để đối soát gọi API thật) cùng `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, và đăng ký IPN URL `https://<tên miền>/api/payments/vnpay/ipn` với VNPay.
+- **Email**: `EMAIL_DRIVER=mailbox` ghi vào bảng `OutgoingEmail`, xem ở back-office mục Hộp thư mô phỏng. Đặt `smtp` cùng các biến `SMTP_*` để gửi thật.
+- **Kho file**: `STORAGE_DRIVER=local` lưu ở `storage/`. Đặt `s3` cùng `S3_*` để dùng UniMinIO (demo trên máy Dell), SeaweedFS hoặc Garage (khi chạy thật).
+- **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
+- **Tài khoản ngân hàng** trên mã VietQR là số mẫu.
+
+Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), SCORM, xAPI, ứng dụng di động (ngoài giai đoạn đầu).

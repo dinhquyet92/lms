@@ -1,8 +1,16 @@
 import { Logger } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import type { PrismaService } from '../common/prisma.service.js';
 import type { EnrollmentService } from '../modules/enrollment/enrollment.service.js';
 import { newId } from '../common/ids.js';
 import { formatVnd } from '../common/money.js';
+import { emailSender } from '../adapters/email.js';
+import { invoiceIssueAt, invoiceProvider } from '../adapters/invoice.js';
+import { storage } from '../adapters/storage.js';
+import { transcodeToHls } from '../modules/media/transcode.js';
+import { renderCertificate } from '../modules/certificates/pdf.js';
+import { allLessons, type VContent } from '../modules/catalog/version.js';
+import { HB_USERS, hbKey } from '../common/redis.service.js';
 
 const log = new Logger('Worker');
 const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
@@ -11,47 +19,151 @@ const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
  * Mỗi bộ xử lý chạy đúng một lần cho mỗi sự kiện nhờ bảng ProcessedEvent
  * (ghi cùng giao dịch với tác dụng của nó), nên hàng đợi gửi lặp cũng không sinh trùng.
  */
-async function once(prisma: PrismaService, eventId: string, handler: string, fn: (tx: any) => Promise<void>) {
+async function once(prisma: PrismaService, eventId: string, handler: string, fn: (tx: any) => Promise<void>, timeout = 15_000) {
   await prisma.$transaction(async (tx) => {
     const done = await tx.processedEvent.findUnique({ where: { eventId_handler: { eventId, handler } } });
     if (done) return;
     await fn(tx);
     await tx.processedEvent.create({ data: { eventId, handler } });
-  });
+  }, { timeout });
+}
+
+const send = (tx: any, to: string, subject: string, text: string) => emailSender().send({ to, subject, text }, tx);
+
+/** Billing: xuất hóa đơn điện tử qua adapter. Lỗi nhà cung cấp thì ghi FAILED để xử lý lại, không chặn việc khác. */
+export async function issueInvoice(prisma: PrismaService, orderId: string) {
+  const o = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, user: true, invoice: true } });
+  if (o.invoice?.status === 'ISSUED' || o.totalVnd === 0n) return;
+  const p = invoiceProvider();
+  const base = { orderId, provider: p.name, buyerName: o.buyerCompany || o.user.fullName, buyerTaxCode: o.buyerTaxCode, totalVnd: o.totalVnd };
+  try {
+    const r = await p.issue({ orderCode: o.code, buyerName: base.buyerName, buyerEmail: o.user.email, buyerTaxCode: o.buyerTaxCode, buyerCompany: o.buyerCompany,
+      items: o.items.map((i) => ({ name: i.titleSnapshot, amountVnd: i.priceVnd })), totalVnd: o.totalVnd });
+    await prisma.invoice.upsert({ where: { orderId }, update: { ...base, status: 'ISSUED', number: r.number, lookupCode: r.lookupCode, issuedAt: new Date(), error: null },
+      create: { id: newId(), ...base, status: 'ISSUED', number: r.number, lookupCode: r.lookupCode, issuedAt: new Date() } });
+    log.log(`[Billing] Đã xuất hóa đơn ${r.number} cho đơn ${o.code}`);
+  } catch (e: any) {
+    await prisma.invoice.upsert({ where: { orderId }, update: { status: 'FAILED', error: String(e.message).slice(0, 500) },
+      create: { id: newId(), ...base, status: 'FAILED', error: String(e.message).slice(0, 500) } });
+    throw e;
+  }
 }
 
 export async function handleEvent(prisma: PrismaService, enroll: EnrollmentService, ev: { id: string; type: string; payload: any }) {
   if (ev.type === 'OrderPaid') {
     const order = await prisma.order.findUniqueOrThrow({ where: { id: ev.payload.orderId }, include: { items: true, user: true } });
-    // Enrollment: cấp quyền học
     await once(prisma, ev.id, 'enrollment.grant', async (tx) => {
       for (const it of order.items) {
         await enroll.grant({ userId: order.userId, courseId: it.courseId, orgId: order.orgId, source: 'PURCHASE', sourceRef: order.code }, tx);
       }
     });
-    // Notification: email xác nhận
-    await once(prisma, ev.id, 'notification.order_paid', async (tx) => {
-      await tx.outgoingEmail.create({
-        data: {
-          id: newId(), to: order.user.email, subject: `Xác nhận thanh toán đơn ${order.code}`,
-          body: `Cảm ơn bạn đã mua "${order.items.map((i) => i.titleSnapshot).join(', ')}".\nSố tiền: ${formatVnd(order.totalVnd)}.\nVào học: ${web()}/me`,
-        },
-      });
-    });
-    // Billing: hóa đơn điện tử sẽ gắn ở đây qua adapter (VNPT Invoice, Viettel, MISA); demo chỉ ghi log
-    await once(prisma, ev.id, 'billing.invoice', async () => {
-      log.log(`[Billing] Xếp hàng xuất hóa đơn cho đơn ${order.code} (demo: chưa nối nhà cung cấp)`);
-    });
+    await once(prisma, ev.id, 'notification.order_paid', (tx) =>
+      send(tx, order.user.email, `Xác nhận thanh toán đơn ${order.code}`,
+        `Cảm ơn bạn đã mua "${order.items.map((i) => i.titleSnapshot).join(', ')}".\nSố tiền: ${formatVnd(order.totalVnd)}.\nVào học: ${web()}/my-learning`));
+    if (invoiceIssueAt() === 'payment') await once(prisma, ev.id, 'billing.invoice', () => issueInvoice(prisma, order.id), 30_000);
     log.log(`OrderPaid ${order.code}: đã cấp quyền học và gửi email`);
     return;
   }
+  if (ev.type === 'OrderRefunded') {
+    const o = await prisma.order.findUniqueOrThrow({ where: { id: ev.payload.orderId }, include: { user: true, items: true } });
+    await once(prisma, ev.id, 'notification.refund', (tx) =>
+      send(tx, o.user.email, `Đơn ${o.code} đã được hoàn tiền`, `Đơn "${o.items[0]?.titleSnapshot}" đã được hoàn ${formatVnd(o.totalVnd)}. Quyền học từ đơn này đã kết thúc.\nLý do: ${o.refundReason ?? ''}`));
+    return;
+  }
   if (ev.type === 'EmailRequested') {
-    await once(prisma, ev.id, 'notification.email', async (tx) => {
-      await tx.outgoingEmail.create({ data: { id: newId(), to: ev.payload.to, subject: ev.payload.subject, body: ev.payload.body } });
-    });
+    await once(prisma, ev.id, 'notification.email', (tx) => send(tx, ev.payload.to, ev.payload.subject, ev.payload.body));
+    return;
+  }
+  if (ev.type === 'MediaUploaded') {
+    await processMedia(prisma, ev.payload.assetId);
+    return;
+  }
+  if (ev.type === 'CourseCompleted') {
+    await issueCertificate(prisma, ev.payload.userId, ev.payload.courseId);
     return;
   }
   log.warn(`Sự kiện không có bộ xử lý: ${ev.type}`);
+}
+
+/** Chuyển mã video vừa tải lên; xong thì gắn vào các bài đang dùng video này (bản nháp). */
+export async function processMedia(prisma: PrismaService, assetId: string) {
+  const a = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: assetId } });
+  if (a.status === 'READY') return;
+  await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'PROCESSING', error: null } });
+  try {
+    const hlsKey = `hls/${assetId}`;
+    const r = await transcodeToHls(storage(), a.originalKey, hlsKey);
+    await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'READY', hlsKey, durationSec: r.durationSec, renditions: r.renditions } });
+    const lessons = await prisma.lesson.findMany({ where: { mediaAssetId: assetId }, include: { section: true } });
+    for (const l of lessons) {
+      await prisma.lesson.update({ where: { id: l.id }, data: { mediaKey: hlsKey, durationSec: r.durationSec } });
+      await prisma.course.update({ where: { id: l.section.courseId }, data: { hasDraftChanges: true } });
+    }
+    log.log(`[Media] ${a.filename}: xong ${r.renditions.join(', ')}, ${r.durationSec} giây`);
+  } catch (e: any) {
+    await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'FAILED', error: String(e.message).slice(0, 500) } });
+    log.error(`[Media] ${a.filename} lỗi: ${e.message}`);
+  }
+}
+
+const certCode = () => {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const part = () => Array.from({ length: 4 }, () => A[randomInt(A.length)]).join('');
+  return `LMS-${part()}-${part()}`;
+};
+
+/** Cấp chứng chỉ: nội dung chụp lại lúc cấp (đổi tên khóa sau này không ảnh hưởng). */
+export async function issueCertificate(prisma: PrismaService, userId: string, courseId: string) {
+  let cert = await prisma.certificate.findUnique({ where: { userId_courseId: { userId, courseId } } });
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  const course = await prisma.course.findUniqueOrThrow({ where: { id: courseId }, include: { versions: true } });
+  if (!cert) {
+    const v = course.versions.find((x) => x.id === course.publishedVersionId);
+    const totalSec = v ? allLessons(v.content as unknown as VContent).reduce((s, l) => s + l.durationSec, 0) : 0;
+    cert = await prisma.certificate.create({
+      data: {
+        id: newId(), code: certCode(), userId, courseId,
+        snapshot: { learnerName: user.fullName, courseTitle: course.title, courseSlug: course.slug, instructor: course.instructor, hours: Math.max(1, Math.round(totalSec / 3600)) },
+      },
+    });
+    await send(prisma, user.email, `Chúc mừng! Bạn đã hoàn thành "${course.title}"`,
+      `Bạn đã hoàn thành khóa học và nhận chứng chỉ mã ${cert.code}.\nXem và tải chứng chỉ: ${web()}/certificates/${cert.code}`);
+    log.log(`[Certificate] Cấp ${cert.code} cho ${user.email}`);
+  }
+  if (!cert.pdfKey) {
+    const s = cert.snapshot as any;
+    const pdf = await renderCertificate({ code: cert.code, learnerName: s.learnerName, courseTitle: s.courseTitle, instructor: s.instructor, hours: s.hours, issuedAt: cert.issuedAt, verifyUrl: `${web()}/certificates/${cert.code}` });
+    const key = `certificates/${cert.code}.pdf`;
+    await storage().put(key, pdf, 'application/pdf');
+    await prisma.certificate.update({ where: { id: cert.id }, data: { pdfKey: key } });
+  }
+  // Hóa đơn theo thời điểm hoàn thành dịch vụ (nếu cấu hình như vậy)
+  if (invoiceIssueAt() === 'completion') {
+    const orders = await prisma.order.findMany({ where: { userId, status: 'PAID', items: { some: { courseId } } } });
+    for (const o of orders) await issueInvoice(prisma, o.id).catch((e) => log.error(e.message));
+  }
+}
+
+/** Ghi nhịp tiến độ từ Valkey xuống PostgreSQL theo lô. */
+export async function flushHeartbeats(prisma: PrismaService, redis: any) {
+  let n = 0;
+  for (;;) {
+    const users: string[] = await redis.spop(HB_USERS, 200);
+    if (!users?.length) break;
+    for (const userId of users) {
+      const key = hbKey(userId);
+      const [[, data]] = await redis.multi().hgetall(key).del(key).exec();
+      const rows = Object.entries(data as Record<string, string>);
+      for (const [lessonId, pos] of rows) {
+        await prisma.lessonProgress.upsert({
+          where: { userId_lessonId: { userId, lessonId } }, update: { positionSec: Number(pos) }, create: { userId, lessonId, positionSec: Number(pos) },
+        });
+        n++;
+      }
+    }
+  }
+  if (n) log.log(`Đã ghi ${n} vị trí xem từ Valkey xuống PostgreSQL`);
+  return n;
 }
 
 /** Hết hạn hợp đồng: chuyển dự án sang EXPIRED. Quyền học tự hết hạn nhờ expiresAt. */

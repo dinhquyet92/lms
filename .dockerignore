@@ -1,0 +1,8 @@
+**/node_modules
+**/.next
+**/dist
+**/.env
+**/*.tsbuildinfo
+apps/api/storage
+apps/api/src/generated
+.git

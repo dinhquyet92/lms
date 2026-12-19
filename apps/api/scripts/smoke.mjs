@@ -1,15 +1,24 @@
-// Kiểm thử đầu-cuối qua HTTP các luồng chính. Chạy: node scripts/smoke.mjs (API ở cổng 4000, worker đang chạy)
+// Kiểm thử đầu-cuối qua HTTP các luồng chính của bản demo.
+// Chạy: node scripts/smoke.mjs   (API ở cổng 4000, worker đang chạy, dữ liệu mẫu vừa nạp bằng prisma db seed)
 import ExcelJS from 'exceljs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const API = process.env.API ?? 'http://127.0.0.1:4000';
 let pass = 0, fail = 0;
-const ok = (cond, name, extra) => { if (cond) { pass++; console.log('  ✓', name); } else { fail++; console.log('  ✗', name, extra ?? ''); } };
+const ok = (cond, name, extra) => { if (cond) { pass++; console.log('  ✓', name); } else { fail++; console.log('  ✗', name, extra === undefined ? '' : JSON.stringify(extra).slice(0, 400)); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (fn, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(400); } return false; };
 
+// Mỗi "người dùng" đi qua một địa chỉ IP riêng (API tin X-Forwarded-For từ proxy nội bộ, như khi đứng sau Nginx)
+let ipSeq = 10;
 function client() {
   let cookie = '';
+  const ip = `10.9.${Math.floor(ipSeq / 250)}.${ipSeq++ % 250}`;
   const call = async (method, path, body, { csrf = true, raw = false, form } = {}) => {
-    const headers = { cookie };
+    const headers = { cookie, 'x-forwarded-for': ip };
     if (csrf) headers['x-lms-csrf'] = '1';
     let payload;
     if (form) payload = form; else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -21,103 +30,247 @@ function client() {
     let j; try { j = JSON.parse(t); } catch { j = t; }
     return { status: r.status, body: j };
   };
-  return { get: (p, o) => call('GET', p, undefined, o), post: (p, b, o) => call('POST', p, b, o), patch: (p, b, o) => call('PATCH', p, b, o) };
+  return {
+    get: (p, o) => call('GET', p, undefined, o), post: (p, b, o) => call('POST', p, b ?? {}, o), patch: (p, b, o) => call('PATCH', p, b, o),
+    put: (p, b, o) => call('PUT', p, b, o), del: (p, o) => call('DELETE', p, undefined, o),
+  };
 }
 async function login(email, password = 'Demo@1234') {
   const c = client(); const r = await c.post('/auth/login', { email, password });
-  if (r.status !== 201) throw new Error('login fail ' + email + JSON.stringify(r.body));
+  if (r.status !== 201) throw new Error('Đăng nhập lỗi ' + email + JSON.stringify(r.body));
   return c;
 }
-const waitFor = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(300); } return false; };
+async function newLearner(name = 'Người học') {
+  const c = client();
+  const email = `t${Date.now()}${Math.floor(Math.random() * 1e4)}@demo.vn`;
+  const r = await c.post('/auth/register', { email, fullName: name, password: 'MatKhau@123' });
+  if (r.status !== 201) throw new Error('Đăng ký lỗi ' + JSON.stringify(r.body));
+  c.email = email;
+  return c;
+}
+const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 
-console.log('1. Danh mục và khóa miễn phí');
 const anon = client();
+const admin = await login('admin@demo.vn');
+const acc = await login('ketoan@demo.vn');
+const gv = await login('giangvien@demo.vn');
+
+console.log('1. Danh mục, tìm kiếm tiếng Việt');
 const cat = await anon.get('/courses');
-ok(cat.body.length === 3 && !cat.body.some((c) => c.accessMode === 'PRIVATE'), 'danh mục công khai không có khóa riêng tư');
+ok(cat.body.length === 8 && !cat.body.some((c) => c.accessMode === 'PRIVATE'), 'danh mục công khai có 8 khóa, không có khóa riêng tư', cat.body.length);
+const s1 = await anon.get('/courses?q=an%20toan%20thong%20tin');
+ok(s1.body[0]?.slug === 'nhap-mon-an-toan-thong-tin', 'gõ không dấu "an toan thong tin" vẫn tìm ra khóa', s1.body.map((c) => c.slug));
+const s2 = await anon.get('/courses?q=kubernets');
+ok(s2.body.some((c) => c.slug === 'docker-va-kubernetes-co-ban'), 'gõ sai chính tả "kubernets" vẫn tìm ra nhờ trigram');
+ok((await anon.get('/courses?price=free')).body.every((c) => c.accessMode === 'FREE'), 'lọc khóa miễn phí');
+ok((await anon.get('/courses-facets')).body.categories.length >= 6, 'có bộ lọc theo lĩnh vực');
+const detail = await anon.get('/courses/lap-trinh-nestjs-thuc-chien');
+ok(detail.status === 200 && detail.body.outcomes.length > 0 && !JSON.stringify(detail.body).includes('mediaKey'), 'trang khóa học có mục tiêu, không lộ đường dẫn video');
+ok(!JSON.stringify(detail.body).includes('Giám sát và ghi log'), 'bài đang soạn nháp chưa hiện cho người học');
 ok((await anon.get('/courses/quy-trinh-noi-bo-abc')).status === 404, 'khóa riêng tư trả 404 khi chưa có quyền');
 ok((await anon.post('/auth/register', { email: 'x@y.vn', fullName: 'X', password: 'abcdefgh' }, { csrf: false })).status === 403, 'thiếu header CSRF bị chặn');
-const u = client();
-const email = `moi${Date.now()}@demo.vn`;
-ok((await u.post('/auth/register', { email, fullName: 'Người học mới', password: 'MatKhau@123' })).status === 201, 'đăng ký tài khoản');
-ok((await u.get('/learn/nhap-mon-an-toan-thong-tin')).status === 403, 'chưa ghi danh thì không vào học được');
-ok((await u.post('/courses/nhap-mon-an-toan-thong-tin/enroll-free')).status === 201, 'ghi danh khóa miễn phí');
-const learn = await u.get('/learn/nhap-mon-an-toan-thong-tin');
-ok(learn.status === 200 && learn.body.total === 4, 'vào trang học, có 4 bài');
-const firstLesson = learn.body.sections[0].lessons[0];
-const les = await u.get(`/learn/nhap-mon-an-toan-thong-tin/lessons/${firstLesson.id}`);
-ok(les.body.playlistUrl?.includes('/api/media/'), 'bài video có URL HLS có chữ ký');
-ok((await u.post(`/learn/lessons/${firstLesson.id}/progress`, { completed: true })).status === 201, 'đánh dấu hoàn thành bài');
-ok((await u.post('/courses/lap-trinh-nestjs-thuc-chien/enroll-free')).status === 400, 'không ghi danh miễn phí được khóa trả phí');
 
-console.log('2. Video HLS mã hóa');
-const mediaPath = les.body.playlistUrl.replace('/api', '');
-const pl = await u.get(mediaPath);
-ok(pl.status === 200 && String(pl.body).includes('#EXT-X-KEY:METHOD=AES-128'), 'danh sách phát HLS mã hóa AES-128');
-const keyPath = String(pl.body).match(/URI="([^"]+)"/)[1].replace('/api', '');
-const k = await u.get(keyPath, { raw: true });
-ok(k.status === 200 && (await k.arrayBuffer()).byteLength === 16, 'lấy được khóa giải mã khi có phiên và quyền');
+console.log('2. Khóa miễn phí, video HLS mã hóa');
+const u = await newLearner('Người học mới');
+const SEC = 'nhap-mon-an-toan-thong-tin';
+ok((await u.get(`/learn/${SEC}`)).status === 403, 'chưa ghi danh thì không vào học được');
+ok((await u.post(`/courses/${SEC}/enroll-free`)).status === 201, 'ghi danh khóa miễn phí');
+const learn = await u.get(`/learn/${SEC}`);
+ok(learn.status === 200 && learn.body.total === 5, 'vào trang học, có 5 bài', learn.body.total);
+const lessons = learn.body.sections.flatMap((s) => s.lessons);
+const v1 = lessons.find((l) => l.kind === 'VIDEO');
+const les = await u.get(`/learn/${SEC}/lessons/${v1.id}`);
+ok(les.body.playlistUrl?.startsWith('/api/media/') && les.body.watermark === u.email, 'bài video có URL HLS có chữ ký và hình mờ email người học');
+const master = await u.get(les.body.playlistUrl.replace('/api', ''));
+ok(master.status === 200 && /RESOLUTION=640x360/.test(master.body) && /RESOLUTION=1280x720/.test(master.body), 'danh sách phát có 2 mức 360p và 720p', String(master.body).slice(0, 200));
+const variantPath = '/media/' + String(master.body).split('\n').find((x) => x.includes('index.m3u8')).split('/media/')[1];
+const variant = await u.get(variantPath);
+ok(String(variant.body).includes('#EXT-X-KEY:METHOD=AES-128'), 'từng mức được mã hóa AES-128');
+const keyPath = String(variant.body).match(/URI="([^"]+)"/)[1].replace('/api', '');
+const key = await u.get(keyPath, { raw: true });
+ok(key.status === 200 && (await key.arrayBuffer()).byteLength === 16, 'lấy được khóa giải mã khi có phiên và quyền');
 ok((await anon.get(keyPath)).status === 401, 'không có phiên thì không lấy được khóa');
-ok((await anon.get(mediaPath.replace(/t=[^&]+/, 't=bad'))).status === 403, 'URL sai chữ ký bị từ chối');
+const other = await newLearner('Người khác');
+ok((await other.get(keyPath)).status === 403, 'phiên của người khác không lấy được khóa');
+ok((await anon.get(variantPath.replace(/t=[^&]+/, 't=bad'))).status === 403, 'URL sai chữ ký bị từ chối');
+const seg = String(variant.body).split('\n').find((x) => x.endsWith('.ts') || x.includes('.ts?'));
+ok((await u.get('/media/' + seg.split('/media/')[1], { raw: true })).status === 200, 'tải được đoạn video');
+ok((await u.post(`/learn/${SEC}/lessons/${v1.id}/heartbeat`, { positionSec: 12 })).status === 201, 'gửi nhịp tiến độ xem');
+ok((await u.get(`/learn/${SEC}/lessons/${v1.id}`)).body.positionSec === 12, 'mở lại bài thì xem tiếp từ giây 12');
 
-console.log('3. Mua lẻ qua VNPay (cổng giả lập, IPN có chữ ký thật)');
+console.log('3. Bài kiểm tra, chứng chỉ');
+const quizL = lessons.find((l) => l.kind === 'QUIZ');
+for (const l of lessons.filter((x) => x.kind !== 'QUIZ')) await u.post(`/learn/${SEC}/lessons/${l.id}/complete`);
+ok((await u.post(`/learn/${SEC}/lessons/${quizL.id}/complete`)).status === 400, 'bài kiểm tra không tự đánh dấu xong được');
+const at1 = await u.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`);
+ok(at1.status === 201 && at1.body.questions.length === 3 && !JSON.stringify(at1.body.questions).includes('"correct"'), 'bắt đầu làm bài: 3 câu, không lộ đáp án');
+ok((await u.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`)).body.id === at1.body.id, 'mở tab thứ hai thì tiếp tục đúng lượt đang làm');
+const wrong = Object.fromEntries(at1.body.questions.map((q) => [q.id, [q.options[0].id]]));
+ok((await u.patch(`/learn/attempts/${at1.body.id}`, { answers: wrong })).status === 200, 'tự lưu câu trả lời');
+const sub1 = await u.post(`/learn/attempts/${at1.body.id}/submit`, {});
+ok(sub1.body.passed === false && sub1.body.questions[0].correct, 'nộp bài sai: không đạt, lúc này mới thấy đáp án', sub1.body.scorePercent);
+const sub1b = await u.post(`/learn/attempts/${at1.body.id}/submit`, {});
+ok(sub1b.body.scorePercent === sub1.body.scorePercent, 'nộp lại lần hai trả cùng kết quả');
+const at2 = await u.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`);
+const right = Object.fromEntries(sub1.body.questions.map((q) => [q.id, q.correct]));
+const sub2 = await u.post(`/learn/attempts/${at2.body.id}/submit`, { answers: right });
+ok(sub2.body.passed === true && sub2.body.scorePercent === 100, 'nộp đúng hết: đạt 100%');
+ok(await waitFor(async () => (await u.get('/me/certificates')).body.length === 1), 'worker cấp chứng chỉ khi hoàn thành khóa');
+const cert = (await u.get('/me/certificates')).body[0];
+ok(await waitFor(async () => (await anon.get(`/certificates/${cert.code}`)).body.hasPdf), 'chứng chỉ có PDF');
+const pub = await anon.get(`/certificates/${cert.code}`);
+ok(pub.status === 200 && pub.body.learnerName === 'Người học mới', 'ai cũng tra cứu được chứng chỉ bằng mã', pub.body);
+const pdf = await anon.get(`/certificates/${cert.code}/pdf`, { raw: true });
+ok(pdf.headers.get('content-type')?.includes('pdf') && (await pdf.arrayBuffer()).byteLength > 5000, 'tải được chứng chỉ PDF');
+ok((await anon.get('/certificates/KHONG-CO-THAT')).status === 404, 'mã chứng chỉ giả trả 404');
+
+console.log('4. Mua qua VNPay, hóa đơn điện tử');
 const q = await u.post('/orders/quote', { courseSlug: 'quan-tri-du-an-agile', couponCode: 'GIAM20' });
-ok(q.body.totalVnd === 1192000, 'mã GIAM20 giảm 20%: 1.490.000 → 1.192.000', q.body);
-const order = await u.post('/orders', { courseSlug: 'quan-tri-du-an-agile', method: 'VNPAY', couponCode: 'GIAM20' });
-ok(order.status === 201 && order.body.payUrl.includes('vnp_SecureHash='), 'tạo đơn và URL thanh toán có chữ ký');
+ok(q.body.totalVnd === 1192000, 'mã GIAM20 giảm 20%: 1.490.000 thành 1.192.000', q.body);
+const order = await u.post('/orders', { courseSlug: 'quan-tri-du-an-agile', method: 'VNPAY', couponCode: 'GIAM20', buyerCompany: 'Công ty TNHH Một Thành Viên', buyerTaxCode: '0101234567' });
+ok(order.status === 201 && order.body.payUrl.includes('vnp_SecureHash='), 'tạo đơn và URL thanh toán có chữ ký', order.body);
 const payQs = order.body.payUrl.split('?')[1];
-ok(new URLSearchParams(payQs).get('vnp_Amount') === '119200000', 'vnp_Amount = số tiền × 100');
+ok(new URLSearchParams(payQs).get('vnp_Amount') === '119200000', 'vnp_Amount bằng số tiền nhân 100');
 const before = await u.get(`/orders/${order.body.code}`);
-ok(before.body.status === 'PENDING' && !before.body.accessGranted, 'trước khi trả: đơn chờ, chưa có quyền');
+ok(before.body.status === 'PENDING' && !before.body.accessGranted && before.body.expiresAt, 'trước khi trả: đơn chờ, có hạn thanh toán, chưa có quyền');
 const mock = await u.post('/payments/vnpay/mock', { query: payQs, result: 'success' });
 ok(mock.body.ipn?.RspCode === '00', 'IPN trả RspCode 00', mock.body);
 ok(await waitFor(async () => (await u.get(`/orders/${order.body.code}`)).body.accessGranted), 'worker cấp quyền học từ outbox');
 const retQs = mock.body.redirect.split('?')[1];
-const replay = await anon.get(`/payments/vnpay/ipn?${retQs}`);
-ok(replay.body.RspCode === '02', 'IPN lặp lại trả 02, không xử lý lại');
+ok((await anon.get(`/payments/vnpay/ipn?${retQs}`)).body.RspCode === '02', 'IPN lặp lại trả 02, không xử lý lại');
 const tampered = new URLSearchParams(retQs); tampered.set('vnp_Amount', '100');
 ok((await anon.get(`/payments/vnpay/ipn?${tampered}`)).body.RspCode === '97', 'IPN bị sửa số tiền trả 97 (sai chữ ký)');
 ok((await u.post('/orders', { courseSlug: 'quan-tri-du-an-agile', method: 'VNPAY' })).status === 409, 'đã có quyền thì không tạo đơn mua lại');
+ok(await waitFor(async () => (await u.get(`/orders/${order.body.code}`)).body.invoice?.status === 'ISSUED'), 'worker xuất hóa đơn điện tử sau khi thanh toán');
+const invs = await acc.get('/admin/invoices');
+ok(invs.body.find((i) => i.order.code === order.body.code)?.buyerTaxCode === '0101234567', 'hóa đơn ghi tên và mã số thuế công ty');
+ok((await u.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'VNPAY', buyerTaxCode: '123' })).status === 400, 'mã số thuế sai định dạng bị từ chối');
 
-console.log('4. VNPay báo hủy');
-const u2 = client();
-await u2.post('/auth/register', { email: `huy${Date.now()}@demo.vn`, fullName: 'Người hủy', password: 'MatKhau@123' });
+console.log('5. Hoàn tiền thu hồi quyền học');
+const paid = (await acc.get('/admin/orders?status=PAID')).body.find((o) => o.code === order.body.code);
+ok((await u.post(`/admin/orders/${paid.id}/refund`, { reason: 'thử' })).status === 403, 'người học không tự hoàn tiền được');
+ok((await acc.post(`/admin/orders/${paid.id}/refund`, { reason: 'Khách mua nhầm khóa' })).status === 201, 'kế toán hoàn tiền');
+ok((await u.get('/learn/quan-tri-du-an-agile')).status === 403, 'sau hoàn tiền thì mất quyền học');
+ok((await acc.post(`/admin/orders/${paid.id}/refund`, { reason: 'lần hai' })).status === 409, 'không hoàn tiền hai lần');
+
+console.log('6. VNPay báo hủy');
+const u2 = await newLearner('Người hủy');
 const o2 = await u2.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'VNPAY' });
 const m2 = await u2.post('/payments/vnpay/mock', { query: o2.body.payUrl.split('?')[1], result: 'cancel' });
 ok(m2.body.ipn.RspCode === '00' && (await u2.get(`/orders/${o2.body.code}`)).body.status === 'CANCELLED', 'khách hủy: đơn chuyển sang Đã hủy, không cấp quyền');
 
-console.log('5. Chuyển khoản, kế toán xác nhận');
+console.log('7. Chuyển khoản có VietQR, kế toán xác nhận');
 const o3 = await u2.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'BANK_TRANSFER' });
 const o3d = await u2.get(`/orders/${o3.body.code}`);
-ok(o3d.body.bank?.content === o3.body.code, 'hiện thông tin chuyển khoản với nội dung là mã đơn');
+ok(o3d.body.bank?.content === o3.body.code, 'nội dung chuyển khoản là mã đơn');
+ok(o3d.body.bank?.qrDataUrl?.startsWith('data:image/png;base64,'), 'có mã VietQR để quét');
 ok((await u2.get('/admin/orders')).status === 403, 'người học không vào được back-office');
-const acc = await login('ketoan@demo.vn');
-const pend = await acc.get('/admin/orders?status=PENDING&method=BANK_TRANSFER');
-const target = pend.body.find((x) => x.code === o3.body.code);
+const target = (await acc.get('/admin/orders?status=PENDING&method=BANK_TRANSFER')).body.find((x) => x.code === o3.body.code);
 ok(!!target, 'kế toán thấy đơn chờ xác nhận');
-ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, { note: 'Đã nhận tiền, sao kê 19/12' })).status === 201, 'kế toán xác nhận');
+ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, { note: 'Đã nhận tiền' })).status === 201, 'kế toán xác nhận');
 ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, {})).status === 409, 'xác nhận lần hai bị chặn');
 ok(await waitFor(async () => (await u2.get(`/orders/${o3.body.code}`)).body.accessGranted), 'cấp quyền sau khi kế toán xác nhận');
 
-console.log('6. Mã giảm giá 100%');
-const u3 = client();
-await u3.post('/auth/register', { email: `tang${Date.now()}@demo.vn`, fullName: 'Được tặng', password: 'MatKhau@123' });
+console.log('8. Đối soát VNPay');
+const rec = await acc.post('/admin/reconciliation', { date: '2026-12-18' });
+const miss = rec.body.details?.find((d) => d.code === 'LMS261218000311');
+ok(rec.status === 201 && miss?.lmsStatus === 'EXPIRED', 'đối soát phát hiện đơn VNPay đã trừ tiền nhưng LMS ghi hết hạn', rec.body);
+ok((await acc.post(`/admin/orders/${miss.id}/resolve-from-gateway`)).status === 201, 'kế toán ghi nhận thanh toán theo kết quả tra cứu VNPay');
+ok((await acc.post('/admin/reconciliation', { date: '2026-12-18' })).body.mismatched === 0, 'đối soát lại: không còn lệch');
+ok((await acc.post(`/admin/orders/${miss.id}/resolve-from-gateway`)).status === 409, 'không ghi nhận hai lần');
+
+console.log('9. Mã giảm giá 100%');
+const u3 = await newLearner('Được tặng');
 const o4 = await u3.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'VNPAY', couponCode: 'TANG100' });
-ok(o4.body.method === 'FREE_COUPON' && o4.body.payUrl === null, 'tổng 0đ: không qua cổng thanh toán');
+ok(o4.body.method === 'FREE_COUPON' && o4.body.payUrl === null, 'tổng 0 đồng: không qua cổng thanh toán');
 ok(await waitFor(async () => (await u3.get(`/orders/${o4.body.code}`)).body.accessGranted), 'cấp quyền ngay');
 
-console.log('7. Dự án B2B: mã kích hoạt');
+console.log('10. Soạn khóa học, xuất bản theo phiên bản');
+ok((await acc.post('/admin/courses', { title: 'Không được tạo' })).status === 403, 'kế toán không soạn khóa học được');
+const nc = await gv.post('/admin/courses', { title: 'Git cho người mới bắt đầu' });
+ok(nc.status === 201 && nc.body.slug === 'git-cho-nguoi-moi-bat-dau', 'giảng viên tạo khóa học, đường dẫn tự sinh không dấu', nc.body);
+const cid = nc.body.id;
+let draft = (await gv.get(`/admin/courses/${cid}`)).body;
+const secId = draft.sections[0].id;
+const l1 = await gv.post(`/admin/sections/${secId}/lessons`, { title: 'Git là gì', kind: 'TEXT' });
+await gv.patch(`/admin/lessons/${l1.body.id}`, { body: 'Git lưu lịch sử thay đổi của mã nguồn.', durationSec: 300 });
+await gv.patch(`/admin/courses/${cid}`, { accessMode: 'FREE', summary: 'Học Git trong một buổi', category: 'Lập trình' });
+ok((await anon.get(`/courses/${nc.body.slug}`)).status === 404, 'chưa xuất bản thì người học chưa thấy');
+const pubv1 = await gv.post(`/admin/courses/${cid}/publish`);
+ok(pubv1.body.version === 1, 'xuất bản phiên bản 1');
+ok((await anon.get(`/courses/${nc.body.slug}`)).body.sections[0].lessons.length === 1, 'người học thấy khóa với 1 bài');
+const u5 = await newLearner('Học Git');
+await u5.post(`/courses/${nc.body.slug}/enroll-free`);
+await u5.post(`/learn/${nc.body.slug}/lessons/${l1.body.id}/complete`);
+const l2 = await gv.post(`/admin/sections/${secId}/lessons`, { title: 'Commit và branch', kind: 'TEXT' });
+await gv.patch(`/admin/lessons/${l1.body.id}`, { title: 'Git là gì và vì sao cần' });
+ok((await u5.get(`/learn/${nc.body.slug}`)).body.total === 1, 'sửa bản nháp không ảnh hưởng người đang học');
+ok((await gv.get('/admin/courses')).body.find((c) => c.id === cid).hasDraftChanges, 'danh sách đánh dấu có thay đổi chưa xuất bản');
+ok((await gv.post(`/admin/courses/${cid}/publish`)).body.version === 2, 'xuất bản phiên bản 2');
+const after2 = (await u5.get(`/learn/${nc.body.slug}`)).body;
+ok(after2.total === 2 && after2.completed === 1 && after2.sections[0].lessons[0].title === 'Git là gì và vì sao cần', 'phiên bản mới có 2 bài, tiến độ cũ giữ nguyên');
+const ql = await gv.post(`/admin/sections/${secId}/lessons`, { title: 'Kiểm tra nhanh', kind: 'QUIZ' });
+const badQuiz = await gv.put(`/admin/lessons/${ql.body.id}/quiz`, { passPercent: 50, timeLimitSec: 300, maxAttempts: 2, questions: [{ kind: 'SINGLE', text: 'Lệnh nào tạo commit?', options: [{ id: 'a', text: 'git commit' }, { id: 'b', text: 'git push' }], correct: ['a', 'b'] }] });
+ok(badQuiz.status === 400, 'câu một đáp án mà chọn hai đáp án đúng bị từ chối');
+ok((await gv.put(`/admin/lessons/${ql.body.id}/quiz`, { passPercent: 50, timeLimitSec: 300, maxAttempts: 2, questions: [{ kind: 'SINGLE', text: 'Lệnh nào tạo commit?', options: [{ id: 'a', text: 'git commit' }, { id: 'b', text: 'git push' }], correct: ['a'] }] })).status === 200, 'lưu bài kiểm tra');
+ok((await gv.del(`/admin/lessons/${l2.body.id}`)).status === 200, 'xóa bài trong bản nháp');
+
+console.log('11. Tải video lên, chuyển mã HLS ở nền');
+const dir = mkdtempSync(join(tmpdir(), 'lms-smoke-'));
+const mp4 = join(dir, 'thu.mp4');
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', mp4]);
+const fdv = new FormData(); fdv.append('file', new Blob([readFileSync(mp4)]), 'bai-giang-thu.mp4');
+const up = await gv.post('/admin/media', undefined, { form: fdv });
+ok(up.status === 201 && up.body.status === 'UPLOADED', 'tải video lên', up.body);
+ok(await waitFor(async () => (await gv.get(`/admin/media/${up.body.id}`)).body.status === 'READY', 30000), 'worker chuyển mã xong');
+const ready = (await gv.get(`/admin/media/${up.body.id}`)).body;
+ok(ready.durationSec === 4 && ready.renditions.length === 2, 'đọc được thời lượng 4 giây, có 2 mức chất lượng', ready);
+const fdBad = new FormData(); fdBad.append('file', new Blob([Buffer.from('khong phai video')]), 'gia.mp4');
+ok((await gv.post('/admin/media', undefined, { form: fdBad })).status === 400, 'file giả đuôi .mp4 bị ffprobe từ chối');
+const vl = await gv.post(`/admin/sections/${secId}/lessons`, { title: 'Video demo', kind: 'VIDEO' });
+await gv.patch(`/admin/lessons/${vl.body.id}`, { mediaAssetId: up.body.id, isPreview: true });
+await gv.post(`/admin/courses/${cid}/publish`);
+const vles = await u5.get(`/learn/${nc.body.slug}/lessons/${vl.body.id}`);
+ok(vles.body.playlistUrl && vles.body.durationSec === 4, 'gắn video vào bài, xuất bản, người học xem được');
+
+console.log('12. Ghi chú, hỏi đáp');
+const note = await u.post(`/learn/${SEC}/lessons/${v1.id}/notes`, { body: 'Nhớ bật 2FA', positionSec: 10 });
+ok(note.status === 201 && (await u.get(`/learn/${SEC}/lessons/${v1.id}/notes`)).body.length === 1, 'tạo ghi chú tại giây 10');
+ok((await other.del(`/learn/notes/${note.body.id}`)).status === 404, 'người khác không xóa được ghi chú');
+ok((await u.del(`/learn/notes/${note.body.id}`)).status === 200, 'xóa ghi chú của mình');
+const qd = await u.post(`/learn/${SEC}/lessons/${v1.id}/discussions`, { body: 'Xác thực hai lớp nên dùng ứng dụng nào?' });
+ok(qd.status === 201, 'đặt câu hỏi dưới bài học');
+const pending = (await gv.get('/admin/discussions')).body.find((d) => d.id === qd.body.id);
+ok(pending && !pending.answered, 'giảng viên thấy câu hỏi chưa trả lời');
+await gv.post(`/admin/discussions/${qd.body.id}/reply`, { body: 'Dùng ứng dụng xác thực trên điện thoại là đủ.' });
+const thread = (await u.get(`/learn/${SEC}/lessons/${v1.id}/discussions`)).body.find((d) => d.id === qd.body.id);
+ok(thread.replies[0]?.isStaff === true, 'học viên thấy câu trả lời có đánh dấu giảng viên');
+
+console.log('13. Phiên đăng nhập, dữ liệu cá nhân');
+const ss = await u.get('/me/sessions');
+ok(ss.body.length === 1 && ss.body[0].current, 'thấy phiên đăng nhập hiện tại');
+const exp = await u.get('/me/export', { raw: true });
+const expJson = await exp.json();
+ok(expJson.user?.email === u.email && expJson.orders.length >= 1 && expJson.certificates.length === 1, 'tải toàn bộ dữ liệu cá nhân dạng JSON', Object.keys(expJson));
+const dr = await u5.post('/me/delete-request');
+ok(dr.status === 201, 'gửi yêu cầu xóa tài khoản');
+const req = (await admin.get('/admin/data-requests')).body.find((r) => r.id === dr.body.id);
+ok(req?.status === 'OPEN', 'quản trị thấy yêu cầu');
+ok((await admin.post(`/admin/data-requests/${dr.body.id}/complete`)).status === 201, 'quản trị ẩn danh hóa tài khoản');
+ok((await u5.get('/me/courses')).status === 401, 'phiên của tài khoản đã xóa hết hiệu lực');
+ok((await client().post('/auth/login', { email: u5.email, password: 'MatKhau@123' })).status === 401, 'không đăng nhập lại được');
+ok(!(await admin.get('/admin/users')).body.some((x) => x.email === u5.email), 'email thật không còn trong hệ thống');
+
+console.log('14. Dự án doanh nghiệp: mã kích hoạt');
 ok((await u3.post('/activate', { code: 'SAI-SAI-SAI-SAI' })).status === 400, 'mã sai bị từ chối');
 const red = await u3.post('/activate', { code: 'abcd efgh jklm 2027' });
 ok(red.status === 201 && red.body.courses.length === 2, 'nhập mã (không phân biệt hoa thường, dấu cách) được 2 khóa', red.body);
 ok((await u3.get('/courses/quy-trinh-noi-bo-abc')).status === 200, 'giờ thấy được khóa riêng tư');
-const u4 = client();
-await u4.post('/auth/register', { email: `ma${Date.now()}@demo.vn`, fullName: 'Người thứ hai', password: 'MatKhau@123' });
+const u4 = await newLearner('Người thứ hai');
 ok((await u4.post('/activate', { code: 'ABCD-EFGH-JKLM-2027' })).status === 409, 'mã đã dùng không dùng lại được');
 
-console.log('8. Dự án B2B: Excel, lời mời, báo cáo');
-const admin = await login('admin@demo.vn');
-const projects = await admin.get('/admin/projects');
-const pid = projects.body[0].id;
+console.log('15. Dự án doanh nghiệp: Excel, lời mời, báo cáo, phân quyền');
+const pid = (await admin.get('/admin/projects')).body[0].id;
 const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('x');
 ws.addRow(['Email', 'Họ tên']); ws.addRow(['moi1@abc.vn', 'Nhân viên Một']); ws.addRow(['moi2@abc.vn', 'Nhân viên Hai']);
 ws.addRow(['khong-hop-le', 'Sai']); ws.addRow(['nguyen.van.an@abc.vn', 'Đã có']);
@@ -135,20 +288,28 @@ ok((await nv.get('/me/courses')).body.length === 2, 'và thấy 2 khóa của d�
 const codes = await admin.post(`/admin/projects/${pid}/codes`, { count: 3 });
 ok(codes.body.codes.length === 3 && /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/.test(codes.body.codes[0]), 'sinh 3 mã kích hoạt 16 ký tự');
 const rep = await admin.get(`/admin/projects/${pid}/report`);
-ok(rep.body.rows.length >= 9 && rep.body.courses.length === 2, 'báo cáo tiến độ nhóm', rep.body.summary);
-const x = await admin.get(`/admin/projects/${pid}/report.xlsx`, { raw: true });
-ok(x.status === 200 && x.headers.get('content-type').includes('spreadsheetml'), 'xuất báo cáo Excel');
+ok(rep.body.rows.length >= 9 && rep.body.courses.length === 2 && rep.body.summary.completedAll >= 1, 'báo cáo tiến độ nhóm', rep.body.summary);
+const xl = await admin.get(`/admin/projects/${pid}/report.xlsx`, { raw: true });
+ok(xl.status === 200 && xl.headers.get('content-type').includes('spreadsheetml'), 'xuất báo cáo Excel');
 const mgr = await login('quanly@abc.vn');
 ok((await mgr.get(`/admin/projects/${pid}/report`)).status === 200, 'quản lý đơn vị ABC xem được báo cáo dự án của mình');
 ok((await mgr.post(`/admin/projects/${pid}/codes`, { count: 1 })).status === 403, 'quản lý đơn vị không sinh mã được');
+ok((await mgr.get('/admin/orders')).status === 403, 'quản lý đơn vị không xem đơn hàng');
 ok((await acc.get(`/admin/projects/${pid}/report`)).status === 403, 'kế toán không xem báo cáo dự án');
-
-console.log('9. Lời mời chấp nhận đúng email');
+ok((await gv.get('/admin/orders')).status === 403, 'giảng viên không xem đơn hàng');
+ok((await gv.get('/admin/users')).status === 403, 'giảng viên không quản lý người dùng');
 const invMail = (await admin.get('/admin/mailbox')).body.find((m) => m.to === 'loimoi@abc.vn');
 const invToken = invMail.body.match(/invite\/([\w-]+)/)[1];
 ok((await u4.post(`/invites/${invToken}/accept`)).status === 403, 'người khác không dùng được lời mời');
 const lm = client(); await lm.post('/auth/register', { email: 'loimoi@abc.vn', fullName: 'Người được mời', password: 'MatKhau@123' });
 ok((await lm.post(`/invites/${invToken}/accept`)).status === 201, 'đúng người: nhận lời mời, được cấp quyền');
+
+console.log('16. Bảng điều khiển, nhật ký');
+const dash = await admin.get('/admin/dashboard');
+ok(dash.body.revenue30d.length === 30 && dash.body.topCourses.length === 5, 'tổng quan có doanh thu 30 ngày và khóa bán chạy');
+const audit = (await admin.get('/admin/audit')).body;
+ok(['order.refund', 'order.resolve_gateway', 'course.publish', 'privacy.delete_done'].every((a) => audit.some((x) => x.action === a)), 'nhật ký ghi lại hoàn tiền, đối soát, xuất bản, xóa dữ liệu');
+ok((await anon.get('/docs-json', { raw: true })).status === 200, 'có tài liệu OpenAPI');
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { CurrentUser, Public, Roles, type AuthUser } from '../../common/auth.js';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -11,6 +11,14 @@ class CreateOrderDto {
   @IsString() @MaxLength(120) courseSlug: string;
   @IsIn(['VNPAY', 'BANK_TRANSFER']) method: 'VNPAY' | 'BANK_TRANSFER';
   @IsOptional() @IsString() @MaxLength(40) couponCode?: string;
+  @IsOptional() @IsString() @MaxLength(200) buyerCompany?: string;
+  @IsOptional() @Matches(/^\d{10}(-\d{3})?$/, { message: 'Mã số thuế gồm 10 hoặc 13 chữ số' }) buyerTaxCode?: string;
+}
+class RefundDto {
+  @IsString() @MinLength(3) @MaxLength(300) reason: string;
+}
+class ReconcileDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) date: string;
 }
 class QuoteDto {
   @IsString() @MaxLength(120) courseSlug: string;
@@ -37,7 +45,7 @@ export class CommerceController {
   @Post('orders')
   create(@Body() dto: CreateOrderDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
     const ip = (req.ip ?? '127.0.0.1').replace('::ffff:', '');
-    return this.svc.createOrder(user, dto.courseSlug, dto.method, dto.couponCode, ip);
+    return this.svc.createOrder(user, dto.courseSlug, dto.method, dto.couponCode, ip, { company: dto.buyerCompany, taxCode: dto.buyerTaxCode });
   }
 
   @Get('orders/:code')
@@ -83,10 +91,11 @@ export class CommerceController {
     const os = await this.prisma.order.findMany({
       where: { ...(status ? { status: status as any } : {}), ...(method ? { method: method as any } : {}) },
       orderBy: { createdAt: 'desc' }, take: 100,
-      include: { user: { select: { email: true, fullName: true } }, items: { select: { titleSnapshot: true } } },
+      include: { user: { select: { email: true, fullName: true } }, items: { select: { titleSnapshot: true } }, invoice: { select: { number: true, status: true } } },
     });
     return os.map((o) => ({
-      id: o.id, code: o.code, status: o.status, method: o.method, totalVnd: o.totalVnd, createdAt: o.createdAt, paidAt: o.paidAt,
+      id: o.id, code: o.code, status: o.status, method: o.method, totalVnd: o.totalVnd, discountVnd: o.discountVnd, couponCode: o.couponCode,
+      createdAt: o.createdAt, paidAt: o.paidAt, refundedAt: o.refundedAt, expiresAt: o.expiresAt, invoice: o.invoice,
       user: o.user, course: o.items[0]?.titleSnapshot,
     }));
   }
@@ -94,5 +103,30 @@ export class CommerceController {
   @Roles('ACCOUNTANT') @Post('admin/orders/:id/confirm-transfer')
   confirm(@Param('id') id: string, @Body() dto: ConfirmDto, @CurrentUser() user: AuthUser) {
     return this.svc.confirmTransfer(user, id, dto.note ?? '');
+  }
+
+  @Roles('ACCOUNTANT') @Post('admin/orders/:id/refund')
+  refund(@Param('id') id: string, @Body() dto: RefundDto, @CurrentUser() user: AuthUser) {
+    return this.svc.refund(user, id, dto.reason);
+  }
+
+  @Roles('ACCOUNTANT') @Post('admin/orders/:id/resolve-from-gateway')
+  resolve(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.svc.resolveFromGateway(user, id);
+  }
+
+  @Roles('ACCOUNTANT') @Get('admin/reconciliation')
+  runs() {
+    return this.prisma.reconciliationRun.findMany({ orderBy: { createdAt: 'desc' }, take: 30 });
+  }
+
+  @Roles('ACCOUNTANT') @Post('admin/reconciliation')
+  reconcile(@Body() dto: ReconcileDto) {
+    return this.svc.reconcile(dto.date);
+  }
+
+  @Roles('ACCOUNTANT') @Get('admin/invoices')
+  invoices() {
+    return this.prisma.invoice.findMany({ orderBy: { createdAt: 'desc' }, take: 100, include: { order: { select: { code: true } } } });
   }
 }

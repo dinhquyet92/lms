@@ -4,7 +4,10 @@ import { newId } from './ids.js';
 
 export type DomainEvent =
   | { type: 'OrderPaid'; payload: { orderId: string } }
-  | { type: 'EmailRequested'; payload: { to: string; subject: string; body: string } };
+  | { type: 'EmailRequested'; payload: { to: string; subject: string; body: string } }
+  | { type: 'MediaUploaded'; payload: { assetId: string } }
+  | { type: 'CourseCompleted'; payload: { userId: string; courseId: string } }
+  | { type: 'OrderRefunded'; payload: { orderId: string } };
 
 /**
  * Transactional outbox: sự kiện được ghi CÙNG giao dịch với thay đổi nghiệp vụ.

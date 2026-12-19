@@ -10,11 +10,12 @@ import { LearningModule } from './modules/learning/learning.module.js';
 import { CommerceModule } from './modules/commerce/commerce.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
+import { MediaModule } from './modules/media/media.module.js';
 
 @Module({
   imports: [
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
-    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule,
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 600) }]),
+    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

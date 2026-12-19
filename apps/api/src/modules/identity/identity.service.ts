@@ -28,14 +28,20 @@ export class IdentityService {
   }
 
   async login(email: string, password: string) {
-    const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+    const user = await this.prisma.user.findFirst({ where: { email: email.trim().toLowerCase(), deletedAt: null } });
     // So sánh cả khi không có user để thời gian phản hồi không lộ email tồn tại hay không
     const ok = user?.passwordHash ? await verify(user.passwordHash, password) : (await this.hashPassword(password), false);
     if (!user || !ok) throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
     return user;
   }
 
+  /** Giới hạn số thiết bị đăng nhập cùng lúc để hạn chế chia sẻ tài khoản; phiên cũ nhất bị đăng xuất. */
+  static MAX_SESSIONS = Number(process.env.MAX_SESSIONS ?? 3);
+
   async createSession(userId: string, userAgent?: string) {
+    const old = await this.prisma.session.findMany({ where: { userId }, orderBy: { lastSeenAt: 'desc' }, select: { id: true } });
+    const drop = old.slice(IdentityService.MAX_SESSIONS - 1).map((s) => s.id);
+    if (drop.length) await this.prisma.session.deleteMany({ where: { id: { in: drop } } });
     const token = randomToken();
     await this.prisma.session.create({
       data: {

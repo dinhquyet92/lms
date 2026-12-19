@@ -1,0 +1,75 @@
+# Kế hoạch hoàn thiện bản demo LMS
+
+Cập nhật 19/12/2026. Đối chiếu bản demo đầu tiên (commit d980fa0) với tài liệu "Thiết kế kiến trúc nền tảng LMS bán khóa học". Mục tiêu đợt này: giao diện hiện đại theo cách các nền tảng học trực tuyến lớn đang làm (Coursera, Udemy, LinkedIn Learning), và làm nốt các phần nghiệp vụ còn thiếu để bản demo đi được trọn vòng: soạn khóa, bán, học, kiểm tra, cấp chứng chỉ, đối soát.
+
+## 1. Rà soát: đã có và còn thiếu
+
+| Phần | Theo thiết kế | Bản demo 1 | Đợt này |
+|---|---|---|---|
+| Giao diện | Trang công khai dựng sẵn ở máy chủ, back-office tách riêng | Giao diện tạm, chung một ứng dụng | Làm lại toàn bộ, tách back-office |
+| Soạn khóa học | Giảng viên soạn chương, bài, tải video | Chỉ có dữ liệu mẫu | Trình soạn khóa học trong back-office |
+| Phiên bản khóa học (vấn đề 1) | Bản nháp và phiên bản bất biến khi xuất bản | Chưa có | Làm |
+| Video (vấn đề 4) | Tải lên nhiều phần, chuyển mã HLS nhiều chất lượng, hình mờ động | HLS mã hóa có sẵn từ dữ liệu mẫu | Tải lên, worker chuyển mã, hình mờ email |
+| Tiến độ (vấn đề 2) | Nhịp tiến độ vào Valkey, ghi xuống PostgreSQL theo lô | Ghi thẳng PostgreSQL | Làm |
+| Chống chia sẻ tài khoản (vấn đề 4) | Giới hạn số thiết bị | Chưa có | Giới hạn 3 phiên, quản lý thiết bị |
+| Ghi chú, hỏi đáp trong bài | Module Learning | Chưa có | Làm |
+| Bài kiểm tra (vấn đề 8) | Giờ tính ở máy chủ, tự lưu, nộp lũy đẳng, không lộ đáp án | Chưa có | Làm |
+| Chứng chỉ (vấn đề 9) | PDF, mã QR, trang xác minh công khai | Chưa có | Làm |
+| Đơn hàng (vấn đề 5) | Máy trạng thái có Hết hạn, Hoàn tiền | Chờ, Đã trả, Đã hủy | Thêm hết hạn đơn và hoàn tiền thu hồi quyền |
+| Mã giảm giá (vấn đề 6) | Trừ lượt nguyên tử | Có, trừ lượt chưa có điều kiện | Trừ lượt có điều kiện |
+| Chuyển khoản | Mã QR có sẵn số tiền, nội dung | Thông tin chữ | Mã VietQR sinh tại chỗ |
+| Đối soát VNPay | Mỗi sáng đối chiếu ngày hôm trước | Chưa có | Việc định kỳ và trang đối soát |
+| Hóa đơn điện tử (vấn đề 7) | Adapter, thời điểm phát hành là cấu hình | Ghi log | Adapter, nhà cung cấp mô phỏng, trang hóa đơn |
+| Adapter bên ngoài | Thanh toán, email, kho file đứng sau giao diện chung | Viết thẳng | Tách adapter: email SMTP, kho file S3 (UniMinIO), thanh toán |
+| Tìm kiếm tiếng Việt (vấn đề 13) | unaccent và trigram | Chưa có ô tìm | Làm |
+| SEO (vấn đề 12) | Dựng ở máy chủ, dữ liệu cấu trúc Course, sitemap | Dựng ở trình duyệt | Làm |
+| Dữ liệu cá nhân | Xuất và xóa theo Luật 91/2025 | Chưa có | Người học tải dữ liệu, gửi yêu cầu xóa |
+| Tài liệu API | OpenAPI | Chưa có | Làm |
+| Đóng gói | Docker image, Nginx | docker-compose chỉ có hạ tầng | Dockerfile cho API, worker, web, back-office; cấu hình Nginx |
+
+Chưa làm trong đợt này, có lý do:
+- Row Level Security của PostgreSQL: cột tổ chức đã có ở mọi bảng; bật RLS cần quyết định về tài khoản cơ sở dữ liệu trên máy Dell, nên làm khi triển khai.
+- CDN, VPN cho back-office, giám sát Prometheus và Grafana, sao lưu: thuộc phần triển khai, bạn đã chốt chưa triển khai.
+- VNPay sandbox thật: cần mã TMN và khóa bí mật do VNPay cấp cho bạn. Mã đã sẵn, chỉ đổi biến môi trường.
+- Nhà cung cấp hóa đơn điện tử thật: cần hợp đồng và tài khoản với VNPT Invoice, Viettel hoặc MISA.
+- SCORM, xAPI, LTI, livestream, ứng dụng di động: ngoài phạm vi giai đoạn đầu theo thiết kế.
+
+## 2. Giao diện
+
+Vấn đề của bản 1: dải màu tím xanh ở đầu trang, huy hiệu màu ở khắp nơi, thẻ bo tròn giống nhau, không ảnh, không tìm kiếm. Nhìn ra ngay là giao diện mẫu.
+
+Cách làm lại, theo những gì Coursera, Udemy, LinkedIn Learning đang dùng:
+- Nền trắng, chữ đậm rõ, một màu thương hiệu duy nhất dùng cho hành động chính. Không dải màu, không bóng đổ nặng.
+- Phông Be Vietnam Pro (thiết kế cho tiếng Việt), thang chữ rõ ràng.
+- Thanh trên cùng có ô tìm kiếm ở giữa, như Coursera và Udemy.
+- Ảnh bìa khóa học dạng minh họa riêng cho từng khóa, không dùng khối màu trơn.
+- Thẻ khóa học: ảnh, tên, giảng viên, số bài và thời lượng, trình độ, giá; huy hiệu chỉ dùng cho "Miễn phí".
+- Trang khóa học: dải đầu nền tối với tên, mô tả, giảng viên; khung mua cố định bên phải; mục "Bạn sẽ học được"; nội dung khóa học dạng gập mở theo chương.
+- Trang học kiểu Udemy: video lớn nền tối, mục lục bên phải có tiến độ từng chương, các thẻ Tổng quan, Ghi chú, Hỏi đáp dưới video.
+- "Khóa của tôi" kiểu Coursera: tiếp tục bài đang học, phần trăm hoàn thành, chứng chỉ đã nhận.
+- Back-office tách thành ứng dụng riêng (cổng 3001), thanh bên trái, bảng dữ liệu có lọc, giống trang quản trị của Coursera for Business hay Google Classroom.
+- Biểu tượng nét mảnh (Lucide), trạng thái trống có hướng dẫn, phản hồi rõ khi bấm.
+
+## 3. Thứ tự làm
+
+1. Nền tảng giao diện: phông, màu, khoảng cách, thành phần dùng chung (nút, ô nhập, bảng, thẻ, hộp thoại, thông báo).
+2. Trang người học: trang chủ, tìm kiếm, trang khóa học (dựng ở máy chủ, có dữ liệu cấu trúc), thanh toán, đơn hàng, khóa của tôi, trang học, kích hoạt, lời mời, đăng nhập.
+3. Back-office riêng: tổng quan, khóa học và trình soạn, đơn hàng, đối soát, hóa đơn, dự án, người dùng, hộp thư, nhật ký.
+4. Nghiệp vụ: phiên bản khóa học, tải và chuyển mã video, nhịp tiến độ, giới hạn thiết bị, ghi chú và hỏi đáp, bài kiểm tra, chứng chỉ, hết hạn đơn, hoàn tiền, mã giảm giá nguyên tử, VietQR, đối soát, hóa đơn, adapter, tìm kiếm, dữ liệu cá nhân, OpenAPI.
+5. Đóng gói: Dockerfile, Nginx, docker-compose đủ các khối.
+6. Kiểm thử: mở rộng kiểm thử đầu-cuối cho mọi luồng mới, kiểm thử đơn vị cho phần tính toán (chấm điểm, VietQR, đối soát).
+7. Cập nhật trang demo riêng tư và README.
+
+## 4. Tiêu chí xong
+
+- Mọi luồng trong bảng trên chạy được với dữ liệu mẫu và có bước kiểm thử đầu-cuối.
+- `pnpm build`, `pnpm test`, `pnpm smoke` đều qua.
+- Không còn chữ "chưa có" trong README cho các phần nằm trong đợt này.
+
+## 5. Kết quả (19/12/2026)
+
+- Xong toàn bộ các hạng mục trong bảng ở mục 1, kể cả back-office riêng (`apps/admin`, 14 màn hình).
+- Thêm một việc phát sinh khi làm đối soát: nút "Ghi nhận theo VNPay" cho giao dịch lệch. API tra lại cổng, chỉ ghi nhận khi cổng xác nhận đã trừ đúng số tiền.
+- Kiểm thử: 118/118 bước đầu-cuối (`pnpm smoke`), 10/10 kiểm thử đơn vị (`pnpm test`), cả ba ứng dụng build được.
+- Dockerfile, `docker-compose.yml` và cấu hình Nginx đã viết và kiểm tra cú pháp compose; chưa dựng image vì môi trường demo không có Docker daemon.
+- Giao diện được xem lại bằng ảnh dựng từ HTML máy chủ trả về (không chạy JavaScript, phông thay thế), vì môi trường demo không tải được trình duyệt.

@@ -1,61 +1,61 @@
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { api, getQuery } from '@/lib/api';
-import { useMe } from '@/lib/me';
-import { ErrorBox } from './ui';
+import { api } from '@/lib/api';
 
 const DEMO = [
-  ['hocvien@demo.vn', 'Người học'], ['admin@demo.vn', 'Quản trị'], ['ketoan@demo.vn', 'Kế toán'], ['quanly@abc.vn', 'Quản lý đơn vị ABC'],
+  ['hocvien@demo.vn', 'Người học', 'Trần Thu Hà'], ['admin@demo.vn', 'Quản trị', 'vào trang quản trị'],
+  ['ketoan@demo.vn', 'Kế toán', 'xác nhận chuyển khoản, đối soát'], ['giangvien@demo.vn', 'Giảng viên', 'soạn khóa học'], ['quanly@abc.vn', 'Quản lý đơn vị ABC', 'xem báo cáo dự án'],
 ];
+const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : null);
 
-export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
+export function AuthForm({ mode, adminUrl }: { mode: 'login' | 'register'; adminUrl: string }) {
   const router = useRouter();
-  const { refresh } = useMe();
+  const sp = useSearchParams();
   const [f, setF] = useState({ email: '', fullName: '', password: '' });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (e?: React.FormEvent, override?: typeof f) => {
-    e?.preventDefault();
+  const submit = async (data = f) => {
     setBusy(true); setErr(null);
-    const data = override ?? f;
     try {
       const r = await api<{ role?: string }>(`/auth/${mode}`, { body: mode === 'login' ? { email: data.email, password: data.password } : data });
-      await refresh();
-      const next = getQuery('next');
-      router.push(next && next.startsWith('/') && !next.startsWith('//') ? next : r.role && r.role !== 'LEARNER' ? '/admin' : '/me');
+      const next = safeNext(sp.get('next'));
+      if (!next && r.role && r.role !== 'LEARNER') { window.location.href = adminUrl; return; }
+      router.push(next ?? '/my-learning'); router.refresh();
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
+  const q = sp.toString() ? `?${sp}` : '';
   return (
-    <div className="narrow">
-      <div className="card">
-        <h1 style={{ marginBottom: 16 }}>{mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h1>
-        <ErrorBox error={err} />
-        <form onSubmit={submit}>
-          <div className="field"><label>Email</label><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          {mode === 'register' && <div className="field"><label>Họ tên</label><input required value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></div>}
-          <div className="field"><label>Mật khẩu</label><input type="password" required minLength={mode === 'register' ? 8 : 1} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
-            {mode === 'register' && <div className="hint">Ít nhất 8 ký tự</div>}</div>
-          <button className="btn block lg" disabled={busy}>{mode === 'login' ? 'Đăng nhập' : 'Đăng ký'}</button>
-        </form>
-        <p className="muted small" style={{ marginTop: 14 }}>
-          {mode === 'login' ? <>Chưa có tài khoản? <Link href="/register">Đăng ký</Link></> : <>Đã có tài khoản? <Link href="/login">Đăng nhập</Link></>}
-        </p>
-      </div>
-      {mode === 'login' && (
-        <div className="card">
-          <h3>Tài khoản mẫu (mật khẩu Demo@1234)</h3>
-          <div className="stack">
-            {DEMO.map(([email, role]) => (
-              <div className="spread" key={email}>
-                <span className="small"><b>{role}</b><br /><span className="muted">{email}</span></span>
-                <button className="btn gray sm" disabled={busy} onClick={() => submit(undefined, { email, password: 'Demo@1234', fullName: '' })}>Đăng nhập</button>
-              </div>
+    <div className="auth-wrap">
+      <div className="auth-card stack-lg">
+        <div className="card card-pad">
+          <h1 style={{ fontSize: 26 }}>{mode === 'login' ? 'Chào mừng bạn trở lại' : 'Tạo tài khoản miễn phí'}</h1>
+          <p className="muted" style={{ margin: '6px 0 20px' }}>{mode === 'login' ? 'Đăng nhập để tiếp tục học.' : 'Học thử các khóa miễn phí ngay sau khi đăng ký.'}</p>
+          {err && <div className="notice notice-bad" style={{ marginBottom: 16 }}>{err}</div>}
+          <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+            {mode === 'register' && <div className="field"><label className="label" htmlFor="fn">Họ và tên</label><input id="fn" className="input" required autoComplete="name" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></div>}
+            <div className="field"><label className="label" htmlFor="em">Email</label><input id="em" className="input" type="email" required autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+            <div className="field"><label className="label" htmlFor="pw">Mật khẩu</label><input id="pw" className="input" type="password" required minLength={mode === 'register' ? 8 : 1} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+              {mode === 'register' && <div className="hint">Ít nhất 8 ký tự</div>}</div>
+            <button className="btn btn-lg btn-block" disabled={busy}>{busy ? <span className="spinner" /> : mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</button>
+          </form>
+          <p className="small muted" style={{ marginTop: 16, textAlign: 'center' }}>
+            {mode === 'login' ? <>Chưa có tài khoản? <Link href={`/register${q}`}>Đăng ký</Link></> : <>Đã có tài khoản? <Link href={`/login${q}`}>Đăng nhập</Link></>}
+          </p>
+        </div>
+        {mode === 'login' && (
+          <div className="card card-pad demo-users">
+            <h4 style={{ marginBottom: 4 }}>Tài khoản mẫu của bản demo</h4>
+            <p className="small muted" style={{ marginBottom: 12 }}>Mật khẩu chung Demo@1234</p>
+            {DEMO.map(([email, role, what]) => (
+              <button key={email} disabled={busy} onClick={() => submit({ email, password: 'Demo@1234', fullName: '' })}>
+                <span><span className="strong">{role}</span><br /><span className="small muted">{email}</span></span><span className="small muted">{what}</span>
+              </button>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

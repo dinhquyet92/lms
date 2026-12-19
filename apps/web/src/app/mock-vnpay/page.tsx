@@ -1,12 +1,11 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api, vnd } from '@/lib/api';
-import { ErrorBox, Loading } from '@/components/ui';
+import { vnd } from '@lms/ui/format';
+import { api } from '@/lib/api';
 
 /**
- * CỔNG VNPAY GIẢ LẬP (chỉ khi VNPAY_MODE=mock).
- * Nhận đúng URL thanh toán có chữ ký như VNPay thật; khi bấm Thanh toán, máy chủ
- * gọi IPN với tham số ký HMAC-SHA512, rồi chuyển về Return URL như VNPay.
+ * CỔNG VNPAY GIẢ LẬP (chỉ khi VNPAY_MODE=mock). Không phải trang của VNPay.
+ * Nhận đúng URL thanh toán có chữ ký; khi bấm Thanh toán, máy chủ gọi IPN với tham số ký HMAC-SHA512 rồi chuyển về Return URL.
  */
 export default function MockVnpay() {
   const [qs, setQs] = useState('');
@@ -23,27 +22,32 @@ export default function MockVnpay() {
     try { const r = await api<{ redirect: string }>('/payments/vnpay/mock', { body: { query: qs, result } }); window.location.href = r.redirect; }
     catch (e: any) { setErr(e.message); setBusy(false); }
   };
-  if (err) return <ErrorBox error={err} />;
-  if (!info) return <Loading />;
   return (
-    <div className="vnpay">
-      <div className="vnpay-h"><b>VNPAY</b><span className="small">Cổng giả lập cho demo</span></div>
-      <div className="vnpay-b">
-        {!info.valid && <div className="alert err">Chữ ký yêu cầu không hợp lệ</div>}
-        <dl className="kv">
-          <dt>Nhà cung cấp</dt><dd>{info.tmnCode}</dd>
-          <dt>Mã giao dịch</dt><dd>{info.txnRef}</dd>
-          <dt>Nội dung</dt><dd>{info.orderInfo}</dd>
-          <dt>Số tiền</dt><dd style={{ fontSize: 20 }}>{vnd(info.amountVnd)}</dd>
-        </dl>
-        <div className="card" style={{ margin: '18px 0', background: '#f6f9fd' }}>
-          <div className="small"><b>Thẻ ATM nội địa (thẻ thử)</b><br />Ngân hàng NCB · chủ thẻ NGUYEN VAN A (không cần nhập gì trong bản giả lập)</div>
+    <div style={{ minHeight: '100vh', background: '#eef2f6', padding: '40px 16px' }}>
+      <div style={{ maxWidth: 480, margin: '0 auto' }}>
+        <div className="notice notice-warn" style={{ marginBottom: 16 }}>Cổng thanh toán giả lập của bản demo, không phải trang của VNPay. Không có tiền thật nào được trừ.</div>
+        <div className="card" style={{ overflow: 'hidden' }}>
+          <div style={{ background: '#005baa', color: '#fff', padding: '16px 20px', display: 'flex', justifyContent: 'space-between' }}><b style={{ fontSize: 18, letterSpacing: '.04em' }}>VNPAY</b><span className="small">Giả lập</span></div>
+          <div className="card-body">
+            {err && <div className="notice notice-bad">{err}</div>}
+            {info && (
+              <>
+                {!info.valid && <div className="notice notice-bad" style={{ marginBottom: 12 }}>Chữ ký yêu cầu thanh toán không hợp lệ</div>}
+                <dl className="kv">
+                  <dt>Đơn vị</dt><dd>{info.tmnCode}</dd>
+                  <dt>Mã giao dịch</dt><dd>{info.txnRef}</dd>
+                  <dt>Nội dung</dt><dd>{info.orderInfo}</dd>
+                </dl>
+                <div style={{ fontSize: 28, fontWeight: 700, margin: '18px 0' }}>{vnd(info.amountVnd)}</div>
+                <div className="row">
+                  <button className="btn btn-lg grow" style={{ background: '#005baa' }} disabled={busy || !info.valid} onClick={() => go('success')}>Thanh toán</button>
+                  <button className="btn btn-lg btn-ghost" disabled={busy} onClick={() => go('cancel')}>Hủy</button>
+                </div>
+                <p className="tiny muted" style={{ marginTop: 14 }}>Khi có mã TMN sandbox thật, đặt VNPAY_MODE=sandbox để chuyển sang sandbox.vnpayment.vn.</p>
+              </>
+            )}
+          </div>
         </div>
-        <div className="row">
-          <button className="btn lg" style={{ background: '#005baa', borderColor: '#005baa', flex: 1 }} disabled={busy || !info.valid} onClick={() => go('success')}>Thanh toán</button>
-          <button className="btn gray lg" disabled={busy} onClick={() => go('cancel')}>Hủy giao dịch</button>
-        </div>
-        <p className="hint" style={{ marginTop: 12 }}>Đây không phải trang của VNPay. Khi có mã TMN sandbox thật, đặt VNPAY_MODE=sandbox để chuyển sang sandbox.vnpayment.vn.</p>
       </div>
     </div>
   );

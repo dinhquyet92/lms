@@ -1,20 +1,16 @@
 import type { Metadata } from 'next';
-import './globals.css';
-import { Header } from '@/components/Header';
-import { MeProvider } from '@/lib/me';
+import '@lms/ui/styles.css';
+import './app.css';
 
-export const metadata: Metadata = { title: 'Học Viện LMS (demo)', description: 'Bản demo nền tảng bán khóa học' };
+export const metadata: Metadata = {
+  title: { default: 'Học Viện LMS: khóa học trực tuyến cho người đi làm', template: '%s | Học Viện LMS' },
+  description: 'Khóa học trực tuyến về lập trình, dữ liệu, quản lý và kỹ năng. Học thử miễn phí, nhận chứng chỉ khi hoàn thành.',
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="vi">
-      <body>
-        <MeProvider>
-          <div className="demo-ribbon">Bản demo: dữ liệu mẫu, thanh toán VNPay giả lập, email ghi vào hộp thư mô phỏng</div>
-          <Header />
-          <main className="wrap main">{children}</main>
-        </MeProvider>
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

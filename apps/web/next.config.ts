@@ -6,8 +6,12 @@ const API = process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:4000';
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  transpilePackages: ['@lms/ui'],
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${API}/:path*` }];
+  },
+  async redirects() {
+    return [{ source: '/me', destination: '/my-learning', permanent: false }];
   },
 };
 

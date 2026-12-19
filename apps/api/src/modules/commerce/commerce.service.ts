@@ -8,6 +8,12 @@ import type { AuthUser } from '../../common/auth.js';
 import { EnrollmentService } from '../enrollment/enrollment.service.js';
 import type { PaymentMethod } from '../../generated/prisma/enums.js';
 import * as vnpay from './vnpay.js';
+import QRCode from 'qrcode';
+import { vnpayGateway } from '../../adapters/payment-gateway.js';
+import { vietqrPayload } from '../../adapters/vietqr.js';
+
+/** Đơn VNPay quá 15 phút chưa trả thì hết hạn; chuyển khoản giữ 3 ngày. */
+export const ORDER_TTL_MS = { VNPAY: 15 * 60_000, BANK_TRANSFER: 3 * 86400_000 };
 
 const cfg = () => ({
   mode: process.env.VNPAY_MODE ?? 'mock',
@@ -48,17 +54,25 @@ export class CommerceService {
     return { course, subtotal: course.priceVnd, discount, total: course.priceVnd - discount, coupon };
   }
 
-  async createOrder(user: AuthUser, slug: string, method: 'VNPAY' | 'BANK_TRANSFER', couponCode: string | undefined, ip: string) {
+  async createOrder(user: AuthUser, slug: string, method: 'VNPAY' | 'BANK_TRANSFER', couponCode: string | undefined, ip: string, buyer?: { company?: string; taxCode?: string }) {
     const q = await this.quote(slug, couponCode);
     if (await this.enroll.hasAccess(user.id, q.course.id)) throw new ConflictException('Bạn đã có quyền học khóa này');
 
     const finalMethod: PaymentMethod = q.total === 0n ? 'FREE_COUPON' : method;
     const code = this.newOrderCode();
     const order = await this.prisma.$transaction(async (tx) => {
+      // Giữ chỗ mã giảm giá bằng câu lệnh có điều kiện nguyên tử: nhiều người dùng cùng lúc cũng không vượt số lượt
+      if (q.coupon) {
+        const n = await tx.$executeRaw`UPDATE "Coupon" SET "redeemedCount" = "redeemedCount" + 1
+          WHERE code = ${q.coupon.code} AND ("maxRedemptions" IS NULL OR "redeemedCount" < "maxRedemptions")`;
+        if (n !== 1) throw new BadRequestException('Mã giảm giá vừa hết lượt');
+      }
       const o = await tx.order.create({
         data: {
           id: newId(), orgId: q.course.orgId, code, userId: user.id, method: finalMethod,
           subtotalVnd: q.subtotal, discountVnd: q.discount, totalVnd: q.total, couponCode: q.coupon?.code,
+          buyerCompany: buyer?.company || null, buyerTaxCode: buyer?.taxCode || null,
+          expiresAt: finalMethod === 'FREE_COUPON' ? null : new Date(Date.now() + ORDER_TTL_MS[finalMethod as 'VNPAY' | 'BANK_TRANSFER']),
           items: { create: [{ id: newId(), courseId: q.course.id, titleSnapshot: q.course.title, priceVnd: q.course.priceVnd }] },
         },
       });
@@ -67,12 +81,8 @@ export class CommerceService {
     });
 
     if (finalMethod === 'VNPAY') {
-      const c = cfg();
-      const returnUrl = `${c.web}/orders/${code}`;
-      const url = vnpay.buildPaymentUrl({
-        payUrl: c.mode === 'mock' ? `${c.web}/mock-vnpay` : c.payUrl,
-        tmnCode: c.tmnCode, secret: c.secret, txnRef: code, amountVnd: q.total,
-        orderInfo: `Thanh toan don hang ${code}`, returnUrl, ipAddr: ip,
+      const url = vnpayGateway().buildPayUrl({
+        txnRef: code, amountVnd: q.total, orderInfo: `Thanh toan don hang ${code}`, returnUrl: `${cfg().web}/orders/${code}`, ipAddr: ip,
       });
       return { code: order.code, method: finalMethod, payUrl: url };
     }
@@ -86,7 +96,6 @@ export class CommerceService {
       data: { status: 'PAID', paidAt: new Date(), confirmedById },
     });
     await tx.payment.create({ data: { id: newId(), orderId, method, providerTxnNo, amountVnd: o.totalVnd, raw } });
-    if (o.couponCode) await tx.coupon.update({ where: { code: o.couponCode }, data: { redeemedCount: { increment: 1 } } });
     await this.outbox.add(tx, { type: 'OrderPaid', payload: { orderId } });
   }
 
@@ -105,17 +114,19 @@ export class CommerceService {
    */
   async handleIpn(query: Record<string, string>) {
     const c = cfg();
-    if (!vnpay.verify(query, c.secret)) return { RspCode: '97', Message: 'Invalid signature' };
+    if (!vnpayGateway().verifyCallback(query)) return { RspCode: '97', Message: 'Invalid signature' };
     try {
       return await this.prisma.$transaction(async (tx) => {
         const o = await this.lockOrder(tx, { code: query.vnp_TxnRef });
         if (!o) return { RspCode: '01', Message: 'Order not found' };
         if (BigInt(query.vnp_Amount) !== o.totalVnd * 100n) return { RspCode: '04', Message: 'Invalid amount' };
-        if (o.status !== 'PENDING') return { RspCode: '02', Message: 'Order already confirmed' };
+        // Đơn đã hết hạn mà VNPay vẫn báo trừ tiền: vẫn ghi nhận, vì khách đã mất tiền
+        if (o.status !== 'PENDING' && o.status !== 'EXPIRED') return { RspCode: '02', Message: 'Order already confirmed' };
         if (query.vnp_ResponseCode === '00' && query.vnp_TransactionStatus === '00') {
           await this.markPaid(tx, o.id, 'VNPAY', query.vnp_TransactionNo, query);
-        } else {
+        } else if (o.status === 'PENDING') {
           await tx.order.update({ where: { id: o.id }, data: { status: 'CANCELLED' } });
+          await this.releaseCoupon(tx, o.couponCode);
         }
         return { RspCode: '00', Message: 'Confirm Success' };
       });
@@ -125,8 +136,44 @@ export class CommerceService {
     }
   }
 
+  async releaseCoupon(tx: Tx, code: string | null) {
+    if (code) await tx.$executeRaw`UPDATE "Coupon" SET "redeemedCount" = GREATEST("redeemedCount" - 1, 0) WHERE code = ${code}`;
+  }
+
+  /** Việc định kỳ: đơn chờ quá hạn chuyển sang Hết hạn và trả lượt mã giảm giá. */
+  async expireOrders() {
+    const due = await this.prisma.order.findMany({ where: { status: 'PENDING', expiresAt: { lt: new Date() } }, select: { id: true } });
+    for (const { id } of due) {
+      await this.prisma.$transaction(async (tx) => {
+        const o = await this.lockOrder(tx, { id });
+        if (o?.status !== 'PENDING') return;
+        await tx.order.update({ where: { id }, data: { status: 'EXPIRED' } });
+        await this.releaseCoupon(tx, o.couponCode);
+      });
+    }
+    return due.length;
+  }
+
+  /**
+   * Hoàn tiền: thu hồi quyền học từ đơn này, ghi nhật ký. Việc chuyển tiền trả khách
+   * làm ở cổng VNPay hoặc ngân hàng; LMS ghi nhận và đối chiếu.
+   */
+  async refund(actor: AuthUser, orderId: string, reason: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const o = await this.lockOrder(tx, { id: orderId });
+      if (!o) throw new NotFoundException('Không tìm thấy đơn hàng');
+      if (o.status !== 'PAID') throw new ConflictException('Chỉ hoàn tiền được đơn đã thanh toán');
+      await tx.order.update({ where: { id: o.id }, data: { status: 'REFUNDED', refundedAt: new Date(), refundReason: reason } });
+      await tx.payment.create({ data: { id: newId(), orderId: o.id, method: o.method, providerTxnNo: `RF-${o.code}`, amountVnd: -o.totalVnd, raw: { reason } } });
+      await this.enroll.revokeByRef('PURCHASE', o.code, tx);
+      await this.outbox.add(tx, { type: 'OrderRefunded', payload: { orderId: o.id } });
+      await this.audit.log(actor, 'order.refund', 'Order', o.id, { code: o.code, reason }, tx);
+    });
+    return { ok: true };
+  }
+
   async getOrder(code: string, user: AuthUser) {
-    const o = await this.prisma.order.findUnique({ where: { code }, include: { items: true } });
+    const o = await this.prisma.order.findUnique({ where: { code }, include: { items: true, invoice: true } });
     if (!o || (o.userId !== user.id && !['ADMIN', 'ACCOUNTANT'].includes(user.role))) throw new NotFoundException('Không tìm thấy đơn hàng');
     const course = await this.prisma.course.findUnique({ where: { id: o.items[0].courseId }, select: { slug: true } });
     return {
@@ -135,10 +182,21 @@ export class CommerceService {
       items: o.items.map((i) => ({ title: i.titleSnapshot, priceVnd: i.priceVnd })), courseSlug: course?.slug,
       // Có quyền học chưa: worker cấp quyền từ outbox, có thể trễ vài giây sau khi đơn đã thanh toán
       accessGranted: course ? await this.enroll.hasAccess(o.userId, o.items[0].courseId) : false,
-      bank: o.method === 'BANK_TRANSFER' ? {
-        bankName: process.env.BANK_NAME, accountNo: process.env.BANK_ACCOUNT_NO,
-        accountName: process.env.BANK_ACCOUNT_NAME, content: o.code, amountVnd: o.totalVnd,
-      } : null,
+      expiresAt: o.expiresAt, refundedAt: o.refundedAt, refundReason: o.refundReason,
+      invoice: o.invoice ? { number: o.invoice.number, status: o.invoice.status, lookupCode: o.invoice.lookupCode } : null,
+      bank: o.method === 'BANK_TRANSFER' ? await this.bankInfo(o.code, o.totalVnd) : null,
+    };
+  }
+
+  /** Thông tin chuyển khoản kèm mã VietQR sinh tại chỗ (ảnh PNG dạng data URL). */
+  private async bankInfo(code: string, amountVnd: bigint) {
+    const bankBin = process.env.BANK_BIN ?? '';
+    const accountNo = process.env.BANK_ACCOUNT_NO ?? '';
+    const payload = bankBin && accountNo ? vietqrPayload({ bankBin, accountNo, amountVnd, addInfo: code }) : null;
+    return {
+      bankName: process.env.BANK_NAME, accountNo, accountName: process.env.BANK_ACCOUNT_NAME, content: code, amountVnd,
+      sample: process.env.BANK_IS_SAMPLE !== 'false',
+      qrDataUrl: payload ? await QRCode.toDataURL(payload, { margin: 1, width: 280, errorCorrectionLevel: 'M' }) : null,
     };
   }
 
@@ -147,11 +205,58 @@ export class CommerceService {
       const o = await this.lockOrder(tx, { id: orderId });
       if (!o) throw new NotFoundException('Không tìm thấy đơn hàng');
       if (o.method !== 'BANK_TRANSFER') throw new BadRequestException('Đơn này không thanh toán bằng chuyển khoản');
-      if (o.status !== 'PENDING') throw new ConflictException('Đơn đã được xử lý');
+      // Tiền về sau khi đơn hết hạn vẫn xác nhận được
+      if (o.status !== 'PENDING' && o.status !== 'EXPIRED') throw new ConflictException('Đơn đã được xử lý');
       await this.markPaid(tx, o.id, 'BANK_TRANSFER', `CK-${o.code}`, { note }, actor.id);
       await this.audit.log(actor, 'order.confirm_transfer', 'Order', o.id, { code: o.code, note }, tx);
     });
     return { ok: true };
+  }
+
+  /**
+   * Xử lý giao dịch lệch: tra lại cổng VNPay, nếu cổng báo đã trừ tiền đúng số tiền thì ghi nhận
+   * thanh toán và mở khóa học. Không tin dữ liệu từ trình duyệt, chỉ tin kết quả tra cứu phía cổng.
+   */
+  async resolveFromGateway(actor: AuthUser, orderId: string) {
+    const pre = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!pre || pre.method !== 'VNPAY') throw new NotFoundException('Không tìm thấy đơn VNPay');
+    const g = await vnpayGateway().query(pre.code, pre.createdAt, this.prisma);
+    if (!g.success) throw new ConflictException('VNPay không có giao dịch thành công cho đơn này');
+    if (g.amountVnd !== pre.totalVnd) throw new ConflictException('Số tiền phía VNPay khác số tiền đơn hàng, cần liên hệ VNPay');
+    await this.prisma.$transaction(async (tx) => {
+      const o = await this.lockOrder(tx, { id: orderId });
+      if (!o || o.status === 'PAID' || o.status === 'REFUNDED') throw new ConflictException('Đơn đã được ghi nhận thanh toán');
+      await this.markPaid(tx, o.id, 'VNPAY', g.transactionNo ?? null, { source: 'reconciliation' }, actor.id);
+      await this.audit.log(actor, 'order.resolve_gateway', 'Order', o.id, { code: o.code, transactionNo: g.transactionNo }, tx);
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Đối soát VNPay cho một ngày (giờ Việt Nam): mọi đơn VNPay tạo trong ngày được tra ở phía cổng
+   * và so với trạng thái trong LMS. Lệch thì ghi lại để kế toán xử lý.
+   */
+  async reconcile(forDate: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(forDate)) throw new BadRequestException('Ngày không hợp lệ');
+    const from = new Date(`${forDate}T00:00:00+07:00`);
+    const to = new Date(from.getTime() + 86400_000);
+    const orders = await this.prisma.order.findMany({ where: { method: 'VNPAY', createdAt: { gte: from, lt: to } }, orderBy: { createdAt: 'asc' } });
+    const gw = vnpayGateway();
+    const details: any[] = [];
+    let matched = 0;
+    for (const o of orders) {
+      const g = await gw.query(o.code, o.createdAt, this.prisma);
+      const lmsPaid = o.status === 'PAID' || o.status === 'REFUNDED';
+      let issue: string | null = null;
+      if (g.success && !lmsPaid) issue = 'VNPay báo đã trừ tiền nhưng LMS chưa ghi nhận thanh toán';
+      else if (!g.success && lmsPaid) issue = 'LMS ghi đã thanh toán nhưng VNPay không có giao dịch thành công';
+      else if (g.success && g.amountVnd !== o.totalVnd) issue = `Số tiền lệch: LMS ${o.totalVnd}, VNPay ${g.amountVnd}`;
+      if (issue) details.push({ id: o.id, code: o.code, lmsStatus: o.status, gatewayFound: g.found, gatewaySuccess: g.success, amountVnd: o.totalVnd, issue });
+      else matched++;
+    }
+    return this.prisma.reconciliationRun.create({
+      data: { id: newId(), forDate, checked: orders.length, matched, mismatched: details.length, details },
+    });
   }
 
   // ─── Cổng VNPay giả lập (chỉ khi VNPAY_MODE=mock) ───
@@ -182,6 +287,12 @@ export class CommerceService {
     };
     const qs = `${vnpay.encodeParams(result)}&vnp_SecureHash=${vnpay.sign(result, c.secret)}`;
     const port = process.env.PORT ?? '4000';
+    // Sổ giao dịch phía "VNPay" giả lập, để đối soát có cái mà so
+    await this.prisma.mockGatewayTxn.upsert({
+      where: { txnRef: query.vnp_TxnRef },
+      update: { status: result.vnp_ResponseCode, transactionNo: result.vnp_TransactionNo, payDate: new Date() },
+      create: { txnRef: query.vnp_TxnRef, transactionNo: result.vnp_TransactionNo, amountVnd: BigInt(query.vnp_Amount) / 100n, status: result.vnp_ResponseCode, payDate: new Date() },
+    });
     const ipn = await fetch(`http://127.0.0.1:${port}/payments/vnpay/ipn?${qs}`).then((r) => r.json());
     return { ipn, redirect: `${query.vnp_ReturnUrl}?${qs}` };
   }
