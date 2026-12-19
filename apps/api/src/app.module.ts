@@ -1,0 +1,25 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { CommonModule } from './common/common.module.js';
+import { CsrfGuard, SessionGuard } from './common/auth.js';
+import { IdentityModule } from './modules/identity/identity.module.js';
+import { EnrollmentModule } from './modules/enrollment/enrollment.module.js';
+import { CatalogModule } from './modules/catalog/catalog.module.js';
+import { LearningModule } from './modules/learning/learning.module.js';
+import { CommerceModule } from './modules/commerce/commerce.module.js';
+import { ProjectsModule } from './modules/projects/projects.module.js';
+import { AdminModule } from './modules/admin/admin.module.js';
+
+@Module({
+  imports: [
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: CsrfGuard },
+    { provide: APP_GUARD, useClass: SessionGuard },
+  ],
+})
+export class AppModule {}

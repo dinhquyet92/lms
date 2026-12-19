@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - prisma
+  - msgpackr-extract
+  - '@node-rs/argon2'
+  - sharp
+  - unrs-resolver
