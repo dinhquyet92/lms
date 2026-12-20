@@ -20,10 +20,12 @@ function withToken(url: string, t: string) {
  * - Chữ ký URL được xin lại định kỳ và khi gặp lỗi 403, nên video dài hay tạm dừng lâu vẫn xem tiếp được.
  * - Hình mờ email người học nằm trong cùng khung với video, kể cả khi xem toàn màn hình
  *   (toàn màn hình áp cho cả khung, không cho riêng thẻ video).
- * - Vị trí xem gửi về máy chủ mỗi 15 giây (máy chủ ghi vào Valkey).
+ * - Vị trí xem gửi về máy chủ mỗi 15 giây (máy chủ ghi vào Valkey), trừ khi đang học thử.
  */
-export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, onEnded }: {
+export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, onEnded, trackProgress = true }: {
   slug: string; lessonId: string; src: string; startAt: number; watermark: string; onTime: (s: number) => void; onEnded: () => void;
+  /** false khi học thử: không gửi vị trí xem về máy chủ. */
+  trackProgress?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -104,10 +106,10 @@ export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, o
     const move = setInterval(() => setWm({ top: `${8 + Math.random() * 75}%`, left: `${5 + Math.random() * 60}%` }), 8000);
     const beat = setInterval(() => {
       const v = ref.current;
-      if (v && !v.paused) void api(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { body: { positionSec: Math.floor(v.currentTime) } }).catch(() => {});
+      if (trackProgress && v && !v.paused) void api(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { body: { positionSec: Math.floor(v.currentTime) } }).catch(() => {});
     }, 15000);
     return () => { clearInterval(move); clearInterval(beat); };
-  }, [slug, lessonId]);
+  }, [slug, lessonId, trackProgress]);
 
   // Không để riêng thẻ video vào toàn màn hình (hình mờ sẽ mất): chuyển sang toàn màn hình cả khung
   useEffect(() => {

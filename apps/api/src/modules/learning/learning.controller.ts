@@ -56,6 +56,21 @@ export class LearningController {
     return { course: c, content: await this.version(c.publishedVersionId) };
   }
 
+  /**
+   * Học thử: người đã đăng nhập nhưng chưa có quyền học vẫn mở được các bài giảng viên đánh dấu "Cho học thử"
+   * trong phiên bản đang xuất bản. Không áp dụng cho khóa riêng của đơn vị (PRIVATE).
+   * Học thử chỉ để xem: không ghi tiến độ, không làm bài kiểm tra, không ghi chú, không hỏi đáp, không chứng chỉ.
+   */
+  private async courseForLesson(slug: string, lessonId: string, user: AuthUser) {
+    const c = await this.prisma.course.findUnique({ where: { slug } });
+    if (!c || !c.publishedVersionId) throw new NotFoundException('Không tìm thấy khóa học');
+    const content = await this.version(c.publishedVersionId);
+    const l = this.lessonOf(content, lessonId);
+    if (await this.enroll.hasAccess(user.id, c.id)) return { course: c, content, lesson: l, preview: false };
+    if (c.accessMode !== 'PRIVATE' && l.isPreview) return { course: c, content, lesson: l, preview: true };
+    throw new ForbiddenException(c.accessMode === 'PRIVATE' ? 'Bạn chưa có quyền học khóa này' : 'Bài này chỉ dành cho người đã mua khóa học');
+  }
+
   private lessonOf(content: VContent, lessonId: string): VLesson {
     const l = allLessons(content).find((x) => x.id === lessonId);
     if (!l) throw new NotFoundException('Không tìm thấy bài học');
@@ -64,6 +79,22 @@ export class LearningController {
 
   @Get('learn/:slug')
   async course(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
+    const c0 = await this.prisma.course.findUnique({ where: { slug } });
+    if (c0?.publishedVersionId && c0.accessMode !== 'PRIVATE' && !(await this.enroll.hasAccess(user.id, c0.id))) {
+      // Chưa có quyền học: nếu khóa có bài học thử thì trả mục lục ở chế độ học thử, các bài khác bị khóa
+      const content = await this.version(c0.publishedVersionId);
+      const all = allLessons(content);
+      if (!all.some((l) => l.isPreview)) throw new ForbiddenException('Bạn chưa có quyền học khóa này');
+      return {
+        id: c0.id, slug: c0.slug, title: c0.title, instructor: c0.instructor, coverColor: c0.coverColor,
+        preview: true, accessMode: c0.accessMode,
+        sections: content.sections.map((s) => ({
+          id: s.id, title: s.title,
+          lessons: s.lessons.map((l) => ({ id: l.id, title: l.title, kind: l.kind, durationSec: l.durationSec, done: false, isPreview: l.isPreview, locked: !l.isPreview })),
+        })),
+        completed: 0, total: all.length, lastLessonId: null, certificate: null,
+      };
+    }
     const { course: c, content } = await this.courseWithAccess(slug, user);
     const ids = allLessons(content).map((l) => l.id);
     const prog = await this.prisma.lessonProgress.findMany({ where: { userId: user.id, lessonId: { in: ids } }, orderBy: { updatedAt: 'desc' } });
@@ -73,16 +104,25 @@ export class LearningController {
       id: c.id, slug: c.slug, title: c.title, instructor: c.instructor, coverColor: c.coverColor,
       sections: content.sections.map((s) => ({
         id: s.id, title: s.title,
-        lessons: s.lessons.map((l) => ({ id: l.id, title: l.title, kind: l.kind, durationSec: l.durationSec, done: done.has(l.id) })),
+        lessons: s.lessons.map((l) => ({ id: l.id, title: l.title, kind: l.kind, durationSec: l.durationSec, done: done.has(l.id), isPreview: l.isPreview, locked: false })),
       })),
+      preview: false,
       completed: done.size, total: ids.length, lastLessonId: prog[0]?.lessonId ?? null, certificate: cert ? { code: cert.code } : null,
     };
   }
 
   @Get('learn/:slug/lessons/:lessonId')
   async lesson(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
-    const { course: c, content } = await this.courseWithAccess(slug, user);
-    const l = this.lessonOf(content, lessonId);
+    const { course: c, lesson: l, preview } = await this.courseForLesson(slug, lessonId, user);
+    const playlistUrl = l.mediaKey ? `/api/media/${c.id}/${l.id}/master.m3u8?t=${signMedia(c.id, l.id, user.id)}` : null;
+    if (preview) {
+      // Học thử: chỉ xem nội dung; không ghi tiến độ, không mở lượt làm bài kiểm tra
+      return {
+        id: l.id, title: l.title, kind: l.kind, body: l.body, durationSec: l.durationSec, playlistUrl, watermark: user.email,
+        positionSec: 0, done: false, preview: true,
+        quiz: l.kind === 'QUIZ' && l.quiz ? { passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts, questionCount: l.quiz.questions.length, locked: true } : null,
+      };
+    }
     const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
     // Vị trí xem mới nhất có thể còn trong Valkey chưa ghi xuống
     const hb = await this.redis.hget(hbKey(user.id), lessonId).catch(() => null);
@@ -102,9 +142,8 @@ export class LearningController {
     }
     return {
       id: l.id, title: l.title, kind: l.kind, body: l.body, durationSec: l.durationSec,
-      playlistUrl: l.mediaKey ? `/api/media/${c.id}/${l.id}/master.m3u8?t=${signMedia(c.id, l.id, user.id)}` : null,
-      watermark: user.email,
-      positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, quiz,
+      playlistUrl, watermark: user.email,
+      positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, preview: false, quiz,
     };
   }
 
@@ -115,8 +154,7 @@ export class LearningController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('learn/:slug/lessons/:lessonId/media-token')
   async mediaToken(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
-    const { course: c, content } = await this.courseWithAccess(slug, user);
-    const l = this.lessonOf(content, lessonId);
+    const { course: c, lesson: l } = await this.courseForLesson(slug, lessonId, user);
     if (!l.mediaKey) throw new NotFoundException('Bài này không có video');
     return { t: signMedia(c.id, l.id, user.id), ttlSec: 600 };
   }
@@ -332,7 +370,7 @@ export class LearningController {
     if (!c?.publishedVersionId) throw new NotFoundException();
     const l = allLessons(await this.version(c.publishedVersionId)).find((x) => x.id === lessonId);
     if (!l?.mediaKey) throw new NotFoundException();
-    return { mediaKey: l.mediaKey, userId: v.userId, courseId };
+    return { mediaKey: l.mediaKey, userId: v.userId, courseId, previewOk: l.isPreview && c.accessMode !== 'PRIVATE' };
   }
 
   @Public() @Get('media/:courseId/:lessonId/master.m3u8')
@@ -346,8 +384,9 @@ export class LearningController {
 
   @Get('media/:courseId/:lessonId/key')
   async key(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Query('t') t: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
-    const { mediaKey, userId } = await this.mediaKeyFor(courseId, lessonId, t);
-    if (userId !== user.id || !(await this.enroll.hasAccess(user.id, courseId))) throw new ForbiddenException();
+    const { mediaKey, userId, previewOk } = await this.mediaKeyFor(courseId, lessonId, t);
+    // Bài học thử: người đăng nhập nào cũng lấy được khóa (vẫn phải đúng người được ký URL); bài khác cần quyền học
+    if (userId !== user.id || !(previewOk || (await this.enroll.hasAccess(user.id, courseId)))) throw new ForbiddenException();
     // Khóa nằm trong cơ sở dữ liệu, đã mã hóa bằng khóa chủ; không đọc từ kho file
     const asset = await this.prisma.mediaAsset.findFirst({ where: { hlsKey: mediaKey }, select: { encKey: true } });
     if (!asset?.encKey) throw new NotFoundException('Video chưa sẵn sàng, thử lại sau ít phút');

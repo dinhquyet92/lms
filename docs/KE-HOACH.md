@@ -89,3 +89,15 @@ Cách làm lại, theo những gì Coursera, Udemy, LinkedIn Learning đang dùn
 Kiểm thử: 144/144 bước đầu-cuối (thêm 26 bước cho các lỗi trên), 10/10 kiểm thử đơn vị. Bộ kiểm thử đầu-cuối không còn ghi cứng ngày đối soát.
 
 Nâng cấp cơ sở dữ liệu đang chạy: `prisma migrate deploy`. Sau đó quản trị cần giao người phụ trách cho các khóa cũ, vì khóa chưa có người phụ trách chỉ quản trị sửa được.
+
+## 7. Học thử bài miễn phí (20/12/2026)
+
+Trước đây ô "Cho học thử miễn phí" chỉ gắn nhãn "Học thử" trên trang bán; người chưa mua vẫn không mở được bài.
+
+- Ai được học thử: người đã đăng nhập nhưng chưa có quyền học, với khóa miễn phí hoặc trả phí. Khách chưa đăng nhập bấm "Học thử" được đưa tới trang đăng nhập (hoặc tạo tài khoản miễn phí) rồi quay lại đúng bài. Lý do: hình mờ email trên video và chữ ký URL video gắn với từng người, nên vẫn giữ được chống phát tán. Khóa riêng của đơn vị (PRIVATE) không có học thử.
+- Bài nào mở: bài được đánh dấu học thử trong phiên bản đang xuất bản. Đánh dấu hay bỏ đánh dấu chỉ có hiệu lực sau khi xuất bản lại.
+- Học thử chỉ để xem: không ghi tiến độ, không làm bài kiểm tra, không ghi chú, không hỏi đáp, không chứng chỉ, không tạo ghi danh. Bài không học thử vẫn bị chặn (kể cả xin chữ ký video và khóa giải mã).
+- API: `GET /learn/:slug` trả mục lục chế độ học thử (`preview: true`, bài khác `locked: true`) khi khóa có bài học thử; `GET /learn/:slug/lessons/:id`, `GET .../media-token` và khóa giải mã video mở cho bài học thử.
+- Giao diện: trang bán có nút "Học thử miễn phí" và nhãn "Học thử" bấm được; trang học hiện "Đang học thử", bài khác có ổ khóa, khung mời mua, trình phát không gửi tiến độ.
+
+Kiểm thử: 164/164 bước đầu-cuối (mục 18 mới, 19 bước; sửa 3 bước cũ vì người chưa ghi danh giờ vào được chế độ học thử), 10/10 kiểm thử đơn vị.

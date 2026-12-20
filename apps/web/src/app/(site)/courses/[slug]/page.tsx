@@ -32,6 +32,10 @@ export default async function CoursePage({ params }: { params: Promise<{ slug: s
   const lessons = c.sections.flatMap((s) => s.lessons);
   const quizzes = lessons.filter((l) => l.kind === 'QUIZ').length;
   const videos = lessons.filter((l) => l.kind === 'VIDEO').length;
+  // Bài học thử mở được cho người chưa có quyền học (cần đăng nhập; khách được đưa tới trang đăng nhập rồi quay lại)
+  const canTry = !c.hasAccess && c.accessMode !== 'PRIVATE';
+  const firstTry = canTry ? lessons.find((l) => l.isPreview) : undefined;
+  const tryHref = (id: string) => `/learn/${c.slug}?lesson=${id}`;
   // Dữ liệu cấu trúc schema.org Course cho Google
   const jsonLd = {
     '@context': 'https://schema.org', '@type': 'Course', name: c.title, description: c.summary, inLanguage: 'vi',
@@ -76,7 +80,9 @@ export default async function CoursePage({ params }: { params: Promise<{ slug: s
                   return (
                     <div className="les" key={l.id}>
                       <Icon size={16} className="k" />
-                      <span>{l.title}{l.isPreview && <span className="tag tag-brand" style={{ marginLeft: 8 }}>Học thử</span>}</span>
+                      <span>{l.title}{l.isPreview && (canTry
+                        ? <Link href={tryHref(l.id)} className="tag tag-brand try" style={{ marginLeft: 8 }}>Học thử</Link>
+                        : <span className="tag tag-brand" style={{ marginLeft: 8 }}>Học thử</span>)}</span>
                       <span className="small muted nowrap">{l.kind === 'QUIZ' ? `${l.questionCount} câu hỏi` : mins(l.durationSec)}</span>
                     </div>
                   );
@@ -97,6 +103,14 @@ export default async function CoursePage({ params }: { params: Promise<{ slug: s
               ? <div className="row-sm strong" style={{ color: 'var(--ok)' }}><CircleCheck size={20} />Bạn đã có quyền học khóa này</div>
               : <div className="price">{c.accessMode === 'FREE' ? 'Miễn phí' : c.accessMode === 'PRIVATE' ? 'Khóa của đơn vị' : vnd(c.priceVnd)}</div>}
             <div style={{ marginTop: 16 }}><EnrollActions slug={c.slug} mode={c.accessMode} hasAccess={c.hasAccess} loggedIn={!!me} /></div>
+            {firstTry && (
+              <>
+                <Link href={tryHref(firstTry.id)} className="btn btn-ghost btn-lg btn-block" style={{ marginTop: 10 }}><CirclePlay size={18} />Học thử miễn phí</Link>
+                <p className="small muted" style={{ marginTop: 8, textAlign: 'center' }}>
+                  {lessons.filter((l) => l.isPreview).length} bài học thử{me ? '' : ', cần đăng nhập hoặc tạo tài khoản miễn phí'}
+                </p>
+              </>
+            )}
             {c.accessMode === 'PAID' && !c.hasAccess && <p className="small muted" style={{ marginTop: 10, textAlign: 'center' }}>Thanh toán qua VNPay hoặc chuyển khoản ngân hàng</p>}
             <ul className="includes">
               <li><CirclePlay size={18} />{videos} video bài giảng, tổng {duration(c.totalMinutes)}</li>

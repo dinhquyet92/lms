@@ -73,7 +73,11 @@ ok((await anon.post('/auth/register', { email: 'x@y.vn', fullName: 'X', password
 console.log('2. Khóa miễn phí, video HLS mã hóa');
 const u = await newLearner('Người học mới');
 const SEC = 'nhap-mon-an-toan-thong-tin';
-ok((await u.get(`/learn/${SEC}`)).status === 403, 'chưa ghi danh thì không vào học được');
+const pre = await u.get(`/learn/${SEC}`);
+ok(pre.status === 200 && pre.body.preview === true && pre.body.sections.flatMap((s) => s.lessons).every((l) => l.locked === !l.isPreview),
+  'chưa ghi danh: chỉ vào được chế độ học thử, bài không học thử bị khóa', pre.body);
+const lockedLes = pre.body.sections.flatMap((s) => s.lessons).find((l) => l.locked);
+ok((await u.get(`/learn/${SEC}/lessons/${lockedLes.id}`)).status === 403, 'chưa ghi danh thì không mở được bài không học thử');
 ok((await u.post(`/courses/${SEC}/enroll-free`)).status === 201, 'ghi danh khóa miễn phí');
 const learn = await u.get(`/learn/${SEC}`);
 ok(learn.status === 200 && learn.body.total === 5, 'vào trang học, có 5 bài', learn.body.total);
@@ -150,7 +154,10 @@ console.log('5. Hoàn tiền thu hồi quyền học');
 const paid = (await acc.get('/admin/orders?status=PAID')).body.find((o) => o.code === order.body.code);
 ok((await u.post(`/admin/orders/${paid.id}/refund`, { reason: 'thử' })).status === 403, 'người học không tự hoàn tiền được');
 ok((await acc.post(`/admin/orders/${paid.id}/refund`, { reason: 'Khách mua nhầm khóa' })).status === 201, 'kế toán hoàn tiền');
-ok((await u.get('/learn/quan-tri-du-an-agile')).status === 403, 'sau hoàn tiền thì mất quyền học');
+const agileAfter = await u.get('/learn/quan-tri-du-an-agile');
+const agileLocked = agileAfter.body.sections?.flatMap((s) => s.lessons).find((l) => l.locked);
+ok(agileAfter.body.preview === true && agileLocked && (await u.get(`/learn/quan-tri-du-an-agile/lessons/${agileLocked.id}`)).status === 403,
+  'sau hoàn tiền thì mất quyền học (chỉ còn xem được bài học thử)', agileAfter.body);
 ok((await acc.post(`/admin/orders/${paid.id}/refund`, { reason: 'lần hai' })).status === 409, 'không hoàn tiền hai lần');
 
 console.log('6. VNPay báo hủy');
@@ -317,7 +324,8 @@ const mt = await u.get(`/learn/${SEC}/lessons/${v1.id}/media-token`);
 ok(mt.status === 200 && typeof mt.body.t === 'string', 'người học xin được chữ ký video mới');
 const keyNew = await u.get(keyPath.replace(/t=[^&]+/, `t=${encodeURIComponent(mt.body.t)}`), { raw: true });
 ok(keyNew.status === 200 && (await keyNew.arrayBuffer()).byteLength === 16, 'chữ ký mới dùng được để lấy khóa giải mã');
-ok((await other.get(`/learn/${SEC}/lessons/${v1.id}/media-token`)).status === 403, 'người chưa ghi danh không xin được chữ ký');
+const v2 = lessons.find((l) => l.kind === 'VIDEO' && !l.isPreview);
+ok((await other.get(`/learn/${SEC}/lessons/${v2.id}/media-token`)).status === 403, 'người chưa ghi danh không xin được chữ ký video của bài không học thử');
 
 // Khóa giải mã video không còn nằm trong kho file
 const { readdirSync } = await import('node:fs');
@@ -375,6 +383,68 @@ const b2 = boot({ ...strong, VNPAY_MODE: 'mock' });
 ok(b2.status !== 0 && /DEMO_MODE/.test(b2.stderr), 'chạy thật với cổng VNPay giả lập mà không bật DEMO_MODE: dừng ngay', b2.stderr.slice(-300));
 const b3 = boot({ ...strong, VNPAY_HASH_SECRET: 'demo-secret-change-me-0123456789abcdef', VNPAY_MODE: 'sandbox' });
 ok(b3.status !== 0 && /VNPAY_HASH_SECRET/.test(b3.stderr), 'khóa bí mật còn là giá trị mẫu thì không khởi động', b3.stderr.slice(-300));
+
+console.log('18. Học thử bài miễn phí (sửa ngày 20/12/2026)');
+const AG = 'quan-tri-du-an-agile';
+const tr = await newLearner('Người học thử');
+ok((await anon.get(`/learn/${AG}`)).status === 401, 'khách chưa đăng nhập phải đăng nhập trước khi học thử');
+const trOut = await tr.get(`/learn/${AG}`);
+const trAll = trOut.body.sections?.flatMap((s) => s.lessons) ?? [];
+const trFree = trAll.find((l) => l.isPreview);
+const trLocked = trAll.filter((l) => l.locked);
+ok(trOut.status === 200 && trOut.body.preview === true && trOut.body.completed === 0 && trOut.body.certificate === null
+  && trFree && !trFree.locked && trLocked.length === trAll.length - trAll.filter((l) => l.isPreview).length,
+  'khóa trả phí chưa mua: mục lục chế độ học thử, chỉ bài học thử mở', trOut.body);
+const trLes = await tr.get(`/learn/${AG}/lessons/${trFree.id}`);
+ok(trLes.status === 200 && trLes.body.preview === true && trLes.body.playlistUrl?.startsWith('/api/media/') && trLes.body.watermark === tr.email && trLes.body.positionSec === 0,
+  'mở được bài học thử: có video có chữ ký, hình mờ email người xem', trLes.body);
+const trMaster = await tr.get(trLes.body.playlistUrl.replace('/api', ''));
+const trVarPath = '/media/' + String(trMaster.body).split('\n').find((x) => x.includes('index.m3u8')).split('/media/')[1];
+const trVar = await tr.get(trVarPath);
+const trKeyPath = String(trVar.body).match(/URI="([^"]+)"/)[1].replace('/api', '');
+const trKey = await tr.get(trKeyPath, { raw: true });
+ok(trKey.status === 200 && (await trKey.arrayBuffer()).byteLength === 16, 'người học thử lấy được khóa giải mã video bài học thử');
+const trSeg = String(trVar.body).split('\n').find((x) => x.includes('.ts?'));
+ok((await tr.get('/media/' + trSeg.split('/media/')[1], { raw: true })).status === 200, 'tải được đoạn video bài học thử');
+ok((await other.get(trKeyPath)).status === 403, 'phiên người khác vẫn không dùng được URL đã ký cho người học thử');
+ok((await tr.get(`/learn/${AG}/lessons/${trFree.id}/media-token`)).status === 200, 'người học thử xin được chữ ký mới cho video dài');
+const trLockedVideo = trLocked.find((l) => l.kind === 'VIDEO');
+ok((await tr.get(`/learn/${AG}/lessons/${trLockedVideo.id}`)).status === 403 && (await tr.get(`/learn/${AG}/lessons/${trLockedVideo.id}/media-token`)).status === 403,
+  'bài không học thử vẫn bị chặn, kể cả xin chữ ký video');
+ok((await tr.post(`/learn/${AG}/lessons/${trFree.id}/heartbeat`, { positionSec: 5 })).status === 403, 'học thử không ghi nhịp tiến độ');
+ok((await tr.post(`/learn/${AG}/lessons/${trFree.id}/complete`)).status === 403, 'học thử không đánh dấu hoàn thành được');
+ok((await tr.get(`/learn/${AG}/lessons/${trFree.id}/notes`)).status === 403 && (await tr.get(`/learn/${AG}/lessons/${trFree.id}/discussions`)).status === 403,
+  'học thử không có ghi chú, hỏi đáp');
+const trQuiz = trLocked.find((l) => l.kind === 'QUIZ');
+ok((await tr.post(`/learn/${AG}/lessons/${trQuiz.id}/attempts`)).status === 403, 'học thử không làm được bài kiểm tra');
+ok((await tr.get(`/courses/${AG}`)).body.hasAccess === false && !(await tr.get('/me/courses')).body.some((c) => c.slug === AG),
+  'học thử không tạo ghi danh, khóa không hiện trong Học của tôi');
+// Giảng viên bỏ đánh dấu học thử và xuất bản: bài đóng lại ngay
+const agId = (await tr.get(`/courses/${AG}`)).body.id;
+const agDraft = (await admin.get(`/admin/courses/${agId}`)).body;
+const agDraftLes = agDraft.sections.flatMap((s) => s.lessons).find((l) => l.id === trFree.id);
+await admin.patch(`/admin/lessons/${agDraftLes.id}`, { isPreview: false });
+await admin.post(`/admin/courses/${agId}/publish`);
+ok((await tr.get(`/learn/${AG}/lessons/${trFree.id}`)).status === 403 && (await tr.get(`/learn/${AG}`)).status === 403,
+  'bỏ đánh dấu học thử rồi xuất bản: bài đóng lại, khóa không còn bài học thử thì không vào được');
+ok((await tr.get(trKeyPath)).status === 403, 'URL đã ký trước đó cũng không lấy được khóa nữa');
+await admin.patch(`/admin/lessons/${agDraftLes.id}`, { isPreview: true });
+await admin.post(`/admin/courses/${agId}/publish`);
+ok((await tr.get(`/learn/${AG}/lessons/${trFree.id}`)).status === 200, 'đánh dấu lại và xuất bản: bài mở lại cho người học thử');
+// Khóa riêng của đơn vị: không có học thử, kể cả khi bài được đánh dấu
+const prv = (await admin.get('/admin/courses')).body.find((c) => c.slug === 'quy-trinh-noi-bo-abc');
+const prvLes = (await admin.get(`/admin/courses/${prv.id}`)).body.sections[0].lessons[0];
+await admin.patch(`/admin/lessons/${prvLes.id}`, { isPreview: true });
+await admin.post(`/admin/courses/${prv.id}/publish`);
+ok((await tr.get('/learn/quy-trinh-noi-bo-abc')).status === 403 && (await tr.get(`/learn/quy-trinh-noi-bo-abc/lessons/${prvLes.id}`)).status === 403,
+  'khóa riêng của đơn vị không mở bài học thử cho người ngoài');
+await admin.patch(`/admin/lessons/${prvLes.id}`, { isPreview: false });
+await admin.post(`/admin/courses/${prv.id}/publish`);
+// Mua xong: chuyển từ học thử sang học thật, tiến độ được ghi
+const trOrder = await tr.post('/orders', { courseSlug: AG, method: 'VNPAY' });
+await tr.post('/payments/vnpay/mock', { query: trOrder.body.payUrl.split('?')[1], result: 'success' });
+ok(await waitFor(async () => (await tr.get(`/learn/${AG}`)).body.preview === false), 'mua xong: vào học đầy đủ, không còn chế độ học thử');
+ok((await tr.post(`/learn/${AG}/lessons/${trFree.id}/complete`)).status === 201, 'sau khi mua thì ghi được tiến độ');
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
