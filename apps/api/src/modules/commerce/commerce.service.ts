@@ -1,3 +1,4 @@
+import { mockPaymentsAllowed, vnpayHashSecret, vnpayMode } from '../../common/config.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 import { PrismaService, type Tx } from '../../common/prisma.service.js';
@@ -16,9 +17,9 @@ import { vietqrPayload } from '../../adapters/vietqr.js';
 export const ORDER_TTL_MS = { VNPAY: 15 * 60_000, BANK_TRANSFER: 3 * 86400_000 };
 
 const cfg = () => ({
-  mode: process.env.VNPAY_MODE ?? 'mock',
+  mode: vnpayMode(),
   tmnCode: process.env.VNPAY_TMN_CODE ?? 'DEMO0001',
-  secret: process.env.VNPAY_HASH_SECRET ?? 'dev-only',
+  secret: vnpayHashSecret(),
   payUrl: process.env.VNPAY_PAY_URL ?? 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
   web: process.env.WEB_ORIGIN ?? 'http://localhost:3000',
 });
@@ -262,7 +263,7 @@ export class CommerceService {
   // ─── Cổng VNPay giả lập (chỉ khi VNPAY_MODE=mock) ───
 
   assertMock() {
-    if (cfg().mode !== 'mock') throw new ForbiddenException('Cổng giả lập đã tắt');
+    if (!mockPaymentsAllowed()) throw new ForbiddenException('Cổng giả lập đã tắt');
   }
 
   /**

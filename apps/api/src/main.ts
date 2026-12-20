@@ -6,6 +6,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
+import { assertRuntimeConfig } from './common/config.js';
 
 // Tiền lưu BigInt; trả JSON dạng số (an toàn với số tiền VND thực tế)
 (BigInt.prototype as any).toJSON = function () {
@@ -13,6 +14,7 @@ import { AppModule } from './app.module.js';
 };
 
 async function bootstrap() {
+  assertRuntimeConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback'); // chỉ tin X-Forwarded-For từ proxy nội bộ
   app.use(helmet());

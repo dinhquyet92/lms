@@ -11,7 +11,7 @@ import { QuizEditor } from './QuizEditor';
 const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks };
 const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra' };
 
-export function Editor({ course, media, siteUrl, tab, lessonId }: { course: any; media: any[]; siteUrl: string; tab: string; lessonId: string | null }) {
+export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: { course: any; media: any[]; siteUrl: string; tab: string; lessonId: string | null; staff?: any[] | null }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -62,7 +62,7 @@ export function Editor({ course, media, siteUrl, tab, lessonId }: { course: any;
           {current ? <LessonPane key={current.id} lesson={current} media={media} call={call} busy={busy} /> : <div className="card empty"><h4>Chưa có bài học</h4>Thêm bài học đầu tiên ở cột bên trái.</div>}
         </div>
       )}
-      {tab === 'info' && <InfoForm course={course} call={call} busy={busy} />}
+      {tab === 'info' && <InfoForm course={course} call={call} busy={busy} staff={staff} />}
       {tab === 'versions' && (
         <div className="card table-wrap">
           <table className="table">
@@ -170,7 +170,8 @@ function LessonPane({ lesson, media, call, busy }: any) {
   );
 }
 
-function InfoForm({ course, call, busy }: any) {
+function InfoForm({ course, call, busy, staff }: any) {
+  const [owner, setOwner] = useState<string>(course.ownerId ?? '');
   const [f, setF] = useState({
     title: course.title, summary: course.summary, description: course.description, instructor: course.instructor, category: course.category ?? '',
     level: course.level, coverColor: course.coverColor, outcomes: (course.outcomes ?? []).join('\n'), requirements: (course.requirements ?? []).join('\n'),
@@ -210,6 +211,20 @@ function InfoForm({ course, call, busy }: any) {
           <div className="field"><label className="label">Trình độ</label><select className="input" value={f.level} onChange={set('level')}><option>Cơ bản</option><option>Trung cấp</option><option>Nâng cao</option></select></div>
           <div className="field"><label className="label">Màu ảnh bìa</label><div className="row"><input type="color" value={f.coverColor} onChange={set('coverColor')} style={{ width: 48, height: 36, border: 0, background: 'none' }} /><span className="small muted num">{f.coverColor}</span></div></div>
         </div>
+        {staff && (
+          <div className="card card-pad">
+            <h3 style={{ marginBottom: 8 }}>Giảng viên phụ trách</h3>
+            <p className="small muted" style={{ marginBottom: 12 }}>Chỉ người này và quản trị được sửa nội dung, trả lời hỏi đáp của khóa.</p>
+            {!course.ownerId && <div className="notice notice-warn" style={{ marginBottom: 12 }}>Khóa chưa có người phụ trách nên giảng viên chưa sửa được.</div>}
+            <div className="row">
+              <select className="input grow" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Giảng viên phụ trách">
+                <option value="" disabled>Chọn giảng viên</option>
+                {staff.map((u: any) => <option key={u.id} value={u.id}>{u.fullName} ({u.email})</option>)}
+              </select>
+              <button className="btn btn-secondary" disabled={busy || !owner || owner === course.ownerId} onClick={() => call(`/admin/courses/${course.id}`, 'PATCH', { ownerId: owner }, 'Đã đổi giảng viên phụ trách')}>Lưu</button>
+            </div>
+          </div>
+        )}
         <button className="btn btn-lg" disabled={busy} onClick={save}>Lưu thông tin</button>
       </div>
     </div>

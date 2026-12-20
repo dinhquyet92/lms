@@ -10,7 +10,7 @@ const DEMO = [
 ];
 const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : null);
 
-export function AuthForm({ mode, adminUrl }: { mode: 'login' | 'register'; adminUrl: string }) {
+export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 'register'; adminUrl: string; demo?: boolean }) {
   const router = useRouter();
   const sp = useSearchParams();
   const [f, setF] = useState({ email: '', fullName: '', password: '' });
@@ -44,7 +44,8 @@ export function AuthForm({ mode, adminUrl }: { mode: 'login' | 'register'; admin
             {mode === 'login' ? <>Chưa có tài khoản? <Link href={`/register${q}`}>Đăng ký</Link></> : <>Đã có tài khoản? <Link href={`/login${q}`}>Đăng nhập</Link></>}
           </p>
         </div>
-        {mode === 'login' && (
+        {/* Tài khoản mẫu chỉ hiện khi DEMO_MODE=on */}
+        {mode === 'login' && demo && (
           <div className="card card-pad demo-users">
             <h4 style={{ marginBottom: 4 }}>Tài khoản mẫu của bản demo</h4>
             <p className="small muted" style={{ marginBottom: 12 }}>Mật khẩu chung Demo@1234</p>

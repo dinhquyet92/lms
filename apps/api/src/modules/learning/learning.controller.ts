@@ -15,6 +15,7 @@ import { allLessons, type VContent, type VLesson } from '../catalog/version.js';
 import { grade, stripAnswers, type Answers } from '../assessment/grade.js';
 import { checkCompletion } from './completion.js';
 import { signMedia, verifyMedia } from './media-token.js';
+import { openMediaKey } from '../../common/media-crypto.js';
 
 class HeartbeatDto {
   @IsInt() @Min(0) @Max(86_400) positionSec: number;
@@ -105,6 +106,19 @@ export class LearningController {
       watermark: user.email,
       positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, quiz,
     };
+  }
+
+  /**
+   * Cấp lại chữ ký URL video. Chữ ký hết hạn sau 10 phút; trình phát xin chữ ký mới định kỳ
+   * và khi gặp lỗi 403, nên xem video dài hoặc tạm dừng lâu vẫn xem tiếp được.
+   */
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('learn/:slug/lessons/:lessonId/media-token')
+  async mediaToken(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const l = this.lessonOf(content, lessonId);
+    if (!l.mediaKey) throw new NotFoundException('Bài này không có video');
+    return { t: signMedia(c.id, l.id, user.id), ttlSec: 600 };
   }
 
   /**
@@ -334,7 +348,10 @@ export class LearningController {
   async key(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Query('t') t: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
     const { mediaKey, userId } = await this.mediaKeyFor(courseId, lessonId, t);
     if (userId !== user.id || !(await this.enroll.hasAccess(user.id, courseId))) throw new ForbiddenException();
-    res.type('application/octet-stream').setHeader('Cache-Control', 'private, no-store').send(await storage().getBuffer(`${mediaKey}/enc.key`));
+    // Khóa nằm trong cơ sở dữ liệu, đã mã hóa bằng khóa chủ; không đọc từ kho file
+    const asset = await this.prisma.mediaAsset.findFirst({ where: { hlsKey: mediaKey }, select: { encKey: true } });
+    if (!asset?.encKey) throw new NotFoundException('Video chưa sẵn sàng, thử lại sau ít phút');
+    res.type('application/octet-stream').setHeader('Cache-Control', 'private, no-store').send(openMediaKey(asset.encKey));
   }
 
   @Public() @Get('media/:courseId/:lessonId/:variant/index.m3u8')

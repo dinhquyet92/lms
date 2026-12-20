@@ -26,7 +26,7 @@ export function publicOutline(c: VContent) {
 export async function publishCourse(tx: any, courseId: string, actorId: string | null) {
   const c = await tx.course.findUniqueOrThrow({
     where: { id: courseId },
-    include: { sections: { orderBy: { position: 'asc' }, include: { lessons: { orderBy: { position: 'asc' }, include: { quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } } },
+    include: { sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } } },
   });
   const problems: string[] = [];
   const content: VContent = {

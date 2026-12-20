@@ -1,3 +1,4 @@
+import { courseForEdit, ownedCourses } from '../../common/ownership.js';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthUser } from '../../common/auth.js';
@@ -105,8 +106,10 @@ export class AdminController {
 
   /** Hỏi đáp chờ trả lời, cho giảng viên. */
   @Roles('INSTRUCTOR') @Get('discussions')
-  async discussions() {
-    const top = await this.prisma.discussion.findMany({ where: { parentId: null }, orderBy: { createdAt: 'desc' }, take: 100 });
+  async discussions(@CurrentUser() u: AuthUser) {
+    // Giảng viên chỉ thấy câu hỏi trong khóa mình phụ trách
+    const mine = u.role === 'INSTRUCTOR' ? { courseId: { in: (await this.prisma.course.findMany({ where: ownedCourses(u), select: { id: true } })).map((c) => c.id) } } : {};
+    const top = await this.prisma.discussion.findMany({ where: { parentId: null, ...mine }, orderBy: { createdAt: 'desc' }, take: 100 });
     const replies = await this.prisma.discussion.findMany({ where: { parentId: { in: top.map((t) => t.id) } }, orderBy: { createdAt: 'asc' } });
     const courses = await this.prisma.course.findMany({ where: { id: { in: [...new Set(top.map((t) => t.courseId))] } }, select: { id: true, title: true, slug: true, versions: true, publishedVersionId: true } });
     return top.map((t) => {
@@ -122,6 +125,7 @@ export class AdminController {
   async reply(@Param('id') id: string, @Body() dto: ReplyDto, @CurrentUser() u: AuthUser) {
     const p = await this.prisma.discussion.findUnique({ where: { id } });
     if (!p || p.parentId) throw new NotFoundException();
+    await courseForEdit(this.prisma, u, p.courseId);
     return this.prisma.discussion.create({ data: { id: newId(), courseId: p.courseId, lessonId: p.lessonId, userId: u.id, authorName: u.fullName, isStaff: true, parentId: id, body: dto.body } });
   }
 

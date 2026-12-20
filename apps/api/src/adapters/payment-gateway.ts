@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { vnpayHashSecret, vnpayMode } from '../common/config.js';
 import * as vnpay from '../modules/commerce/vnpay.js';
 
 export interface GatewayTxn { found: boolean; success: boolean; amountVnd: bigint; transactionNo?: string; raw?: unknown }
@@ -18,9 +19,9 @@ export interface PaymentGateway {
 
 export class VnpayGateway implements PaymentGateway {
   readonly name = 'VNPAY';
-  readonly mode = (process.env.VNPAY_MODE ?? 'mock') as 'mock' | 'sandbox' | 'production';
+  get mode() { return vnpayMode(); }
   private tmn = process.env.VNPAY_TMN_CODE ?? 'DEMO0001';
-  private secret = process.env.VNPAY_HASH_SECRET ?? 'dev-only';
+  private get secret() { return vnpayHashSecret(); }
   private payUrl = process.env.VNPAY_PAY_URL ?? 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
   private apiUrl = process.env.VNPAY_API_URL ?? 'https://sandbox.vnpayment.vn/merchant_webapi/api/transaction';
   private web = process.env.WEB_ORIGIN ?? 'http://localhost:3000';

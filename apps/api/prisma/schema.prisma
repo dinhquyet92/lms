@@ -114,6 +114,7 @@ model User {
   passwordHash String?
   role         Role      @default(LEARNER)
   setupTokenHash String? @unique
+  setupTokenExpiresAt DateTime? @db.Timestamptz // liên kết đặt mật khẩu hết hạn sau 7 ngày
   deletedAt    DateTime? @db.Timestamptz // đã xóa theo yêu cầu (ẩn danh hóa)
   createdAt    DateTime  @default(now()) @db.Timestamptz
   updatedAt    DateTime  @updatedAt @db.Timestamptz
@@ -150,6 +151,7 @@ model Course {
   outcomes    String[]     // "Bạn sẽ học được"
   requirements String[]
   publishedVersionId String? @db.Uuid
+  ownerId     String?      @db.Uuid // giảng viên phụ trách: chỉ người này (và quản trị) được sửa khóa
   hasDraftChanges Boolean  @default(true)
   accessMode  AccessMode
   priceVnd    BigInt       @default(0)
@@ -185,6 +187,7 @@ model Section {
   course   Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
   title    String
   position Int
+  deletedAt DateTime? @db.Timestamptz // xóa mềm: giữ tiến độ của người đang học
   lessons  Lesson[]
 }
 
@@ -200,6 +203,7 @@ model Lesson {
   mediaAssetId String?   @db.Uuid
   isPreview   Boolean    @default(false)
   position    Int
+  deletedAt   DateTime?  @db.Timestamptz // xóa mềm: tiến độ gắn với mã bài nên không được xóa cứng
   progress    LessonProgress[]
   quiz        Quiz?
 }
@@ -211,6 +215,8 @@ model MediaAsset {
   sizeBytes   BigInt
   originalKey String
   hlsKey      String?
+  /// Khóa AES-128 của video, đã mã hóa bằng khóa chủ (AES-256-GCM). Không lưu cạnh file video.
+  encKey      Bytes?
   status      MediaStatus
   durationSec Int         @default(0)
   renditions  String[]

@@ -73,3 +73,19 @@ Cách làm lại, theo những gì Coursera, Udemy, LinkedIn Learning đang dùn
 - Kiểm thử: 118/118 bước đầu-cuối (`pnpm smoke`), 10/10 kiểm thử đơn vị (`pnpm test`), cả ba ứng dụng build được.
 - Dockerfile, `docker-compose.yml` và cấu hình Nginx đã viết và kiểm tra cú pháp compose; chưa dựng image vì môi trường demo không có Docker daemon.
 - Giao diện được xem lại bằng ảnh dựng từ HTML máy chủ trả về (không chạy JavaScript, phông thay thế), vì môi trường demo không tải được trình duyệt.
+
+## 6. Sửa lỗi sau đánh giá mã (20/12/2026)
+
+| Lỗi | Cách sửa |
+|---|---|
+| Video dài hơn 10 phút dừng giữa chừng vì chữ ký URL hết hạn | API cấp lại chữ ký (`GET /learn/:slug/lessons/:id/media-token`); trình phát xin chữ ký mới mỗi 8 phút và khi gặp lỗi 403, Safari nạp lại nguồn và xem tiếp từ chỗ cũ |
+| Người lạ đăng ký bằng email nhân viên nhập từ Excel để chiếm tài khoản và suất học | Đăng ký với email đã có tài khoản tạo sẵn bị từ chối; hệ thống gửi lại liên kết đặt mật khẩu vào email đó (tối đa mỗi 10 phút). Liên kết hết hạn sau 7 ngày |
+| Xóa bài trong bản nháp làm mất tiến độ người đang học | Chương và bài xóa mềm (`deletedAt`); phiên bản đang bán và tiến độ giữ nguyên |
+| Giảng viên nào cũng sửa được khóa của người khác | Khóa có người phụ trách (`Course.ownerId`); giảng viên chỉ thấy và sửa khóa, hỏi đáp, video của mình; quản trị giao khóa trong mục Thông tin và giá |
+| Khóa giải mã video nằm cạnh file video trong kho file | Khóa mã hóa bằng khóa chủ `MEDIA_MASTER_KEY` (AES-256-GCM) và lưu trong cơ sở dữ liệu; worker tự chuyển khóa cũ khi khởi động |
+| Hình mờ email mất khi xem toàn màn hình | Toàn màn hình áp cho cả khung (video và hình mờ); iPhone dùng chế độ phủ kín cửa sổ |
+| Nút đăng nhập tài khoản mẫu và cổng VNPay giả lập bật sẵn | Chỉ bật khi `DEMO_MODE=on`; khi `NODE_ENV=production`, API và worker không khởi động nếu thiếu khóa bí mật, khóa còn là giá trị mẫu, hoặc dùng cổng giả lập mà không bật `DEMO_MODE` |
+
+Kiểm thử: 144/144 bước đầu-cuối (thêm 26 bước cho các lỗi trên), 10/10 kiểm thử đơn vị. Bộ kiểm thử đầu-cuối không còn ghi cứng ngày đối soát.
+
+Nâng cấp cơ sở dữ liệu đang chạy: `prisma migrate deploy`. Sau đó quản trị cần giao người phụ trách cho các khóa cũ, vì khóa chưa có người phụ trách chỉ quản trị sửa được.

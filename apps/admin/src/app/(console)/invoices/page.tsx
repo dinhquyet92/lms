@@ -8,7 +8,7 @@ export default async function Invoices() {
   const xs: any[] = await serverApi('/admin/invoices');
   return (
     <div className="page">
-      <PageHead title="Hóa đơn điện tử" sub="Hóa đơn được xuất tự động sau khi đơn hàng thanh toán, qua hàng đợi nền. Bản demo dùng nhà cung cấp giả lập." />
+      <PageHead title="Hóa đơn điện tử" sub={`Hóa đơn được xuất tự động sau khi đơn hàng thanh toán, qua hàng đợi nền.${(process.env.INVOICE_PROVIDER ?? 'mock') === 'mock' ? ' Đang dùng nhà cung cấp giả lập.' : ''}`} />
       <div className="card table-wrap">
         <table className="table">
           <thead><tr><th>Số hóa đơn</th><th>Đơn hàng</th><th>Người mua</th><th>Mã số thuế</th><th className="right">Tổng tiền</th><th>Trạng thái</th><th>Mã tra cứu</th><th>Xuất lúc</th></tr></thead>

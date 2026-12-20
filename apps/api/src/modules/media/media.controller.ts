@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Controller, Get, NotFoundException, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createReadStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -48,13 +48,20 @@ export class MediaController {
     return { id: a.id, filename: a.filename, sizeBytes: a.sizeBytes, status: a.status, durationSec: a.durationSec, renditions: a.renditions, error: a.error, createdAt: a.createdAt };
   }
 
+  /** Giảng viên chỉ thấy video mình tải lên; quản trị thấy tất cả. */
+  private mine(u: AuthUser) {
+    return u.role === 'INSTRUCTOR' ? { createdById: u.id } : {};
+  }
+
   @Roles('INSTRUCTOR') @Get()
-  async list() {
-    return (await this.prisma.mediaAsset.findMany({ orderBy: { createdAt: 'desc' }, take: 100 })).map((a) => this.view(a));
+  async list(@CurrentUser() u: AuthUser) {
+    return (await this.prisma.mediaAsset.findMany({ where: this.mine(u), orderBy: { createdAt: 'desc' }, take: 100, omit: { encKey: true } })).map((a) => this.view(a));
   }
 
   @Roles('INSTRUCTOR') @Get(':id')
-  async get(@Param('id') id: string) {
-    return this.view(await this.prisma.mediaAsset.findUniqueOrThrow({ where: { id } }));
+  async get(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    const a = await this.prisma.mediaAsset.findFirst({ where: { id, ...this.mine(u) }, omit: { encKey: true } });
+    if (!a) throw new NotFoundException('Không tìm thấy video');
+    return this.view(a);
   }
 }

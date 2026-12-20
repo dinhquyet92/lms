@@ -99,8 +99,8 @@ pnpm build
 # bốn tiến trình
 pnpm --filter @lms/api start:prod        # API, cổng 4000
 pnpm --filter @lms/api start:worker      # worker
-pnpm --filter @lms/web start             # trang học viên, cổng 3000
-pnpm --filter @lms/admin start           # back-office, cổng 3001
+DEMO_MODE=on pnpm --filter @lms/web start     # trang học viên, cổng 3000
+DEMO_MODE=on pnpm --filter @lms/admin start   # back-office, cổng 3001
 
 pnpm test                                # kiểm thử đơn vị: VNPay, chấm điểm, VietQR
 pnpm smoke                               # kiểm thử đầu-cuối (cần API và worker, chạy trên dữ liệu mẫu vừa nạp)
@@ -108,7 +108,7 @@ pnpm smoke                               # kiểm thử đầu-cuối (cần API
 
 Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`.
 
-Mở http://localhost:3000 (học viên) và http://localhost:3001 (back-office). Tài khoản mẫu, mật khẩu `Demo@1234`:
+Mở http://localhost:3000 (học viên) và http://localhost:3001 (back-office). Tài khoản mẫu, mật khẩu `Demo@1234` (trang đăng nhập chỉ hiện nút đăng nhập nhanh khi `DEMO_MODE=on`):
 
 | Vai trò | Email | Vào đâu |
 |---|---|---|
@@ -120,9 +120,16 @@ Mở http://localhost:3000 (học viên) và http://localhost:3001 (back-office)
 
 Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm giá: `GIAM20`, `TANG100`. Lời mời thử: `/invite/demo-invite-token`.
 
+## Chế độ demo và chạy thật
+
+- `DEMO_MODE=on` bật cổng VNPay giả lập, nút đăng nhập tài khoản mẫu và dải "Bản demo" trên trang học viên. Mặc định tắt.
+- Khi `NODE_ENV=production` (các image Docker), API và worker dừng ngay lúc khởi động nếu thiếu `MEDIA_SIGNING_SECRET`, `MEDIA_MASTER_KEY`, `VNPAY_HASH_SECRET`, nếu khóa còn là giá trị mẫu, nếu chưa đặt `VNPAY_MODE`, hoặc nếu dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`. Tạo khóa bằng `openssl rand -hex 32`.
+- Khi có người học thật: tắt `DEMO_MODE`, không nạp dữ liệu mẫu (`db:seed` tạo các tài khoản mật khẩu `Demo@1234`), đặt `WEB_ORIGIN` là địa chỉ https.
+- `MEDIA_MASTER_KEY` mã hóa khóa giải mã của từng video trong cơ sở dữ liệu. Cần sao lưu khóa này ở nơi an toàn: mất khóa thì phải chuyển mã lại toàn bộ video.
+
 ## Những gì đang giả lập
 
-- **VNPay**: mặc định `VNPAY_MODE=mock`, trang `/mock-vnpay` đóng vai cổng: nhận URL có chữ ký, gọi IPN về API bằng HTTP với tham số ký thật, rồi chuyển về Return URL. Đối soát dùng sổ giao dịch giả lập. Có mã TMN và Hash Secret sandbox thì đặt `VNPAY_MODE=sandbox` (hoặc `querydr` để đối soát gọi API thật) cùng `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, và đăng ký IPN URL `https://<tên miền>/api/payments/vnpay/ipn` với VNPay.
+- **VNPay**: mặc định `VNPAY_MODE=mock`, trang `/mock-vnpay` đóng vai cổng: nhận URL có chữ ký, gọi IPN về API bằng HTTP với tham số ký thật, rồi chuyển về Return URL. Đối soát dùng sổ giao dịch giả lập. Có mã TMN và Hash Secret sandbox thì đặt `VNPAY_MODE=sandbox` (đối soát gọi API querydr thật) cùng `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, và đăng ký IPN URL `https://<tên miền>/api/payments/vnpay/ipn` với VNPay.
 - **Email**: `EMAIL_DRIVER=mailbox` ghi vào bảng `OutgoingEmail`, xem ở back-office mục Hộp thư mô phỏng. Đặt `smtp` cùng các biến `SMTP_*` để gửi thật.
 - **Kho file**: `STORAGE_DRIVER=local` lưu ở `storage/`. Đặt `s3` cùng `S3_*` để dùng UniMinIO (demo trên máy Dell), SeaweedFS hoặc Garage (khi chạy thật).
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.

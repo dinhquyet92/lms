@@ -1,3 +1,4 @@
+import { vnpayHashSecret } from '../../common/config.js';
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
@@ -70,13 +71,13 @@ export class CommerceController {
   /** Return URL chỉ để kiểm tra chữ ký hiển thị; KHÔNG đổi trạng thái đơn. */
   @Public() @Get('payments/vnpay/verify-return')
   verifyReturn(@Query() q: Record<string, string>) {
-    return { validSignature: vnpay.verify(q, process.env.VNPAY_HASH_SECRET ?? 'dev-only'), responseCode: q.vnp_ResponseCode };
+    return { validSignature: vnpay.verify(q, vnpayHashSecret()), responseCode: q.vnp_ResponseCode };
   }
 
   @Get('payments/vnpay/mock')
   async mockInfo(@Query() q: Record<string, string>) {
     this.svc.assertMock();
-    return { valid: vnpay.verify(q, process.env.VNPAY_HASH_SECRET ?? 'dev-only'), amountVnd: Number(q.vnp_Amount) / 100, txnRef: q.vnp_TxnRef, orderInfo: q.vnp_OrderInfo, tmnCode: q.vnp_TmnCode };
+    return { valid: vnpay.verify(q, vnpayHashSecret()), amountVnd: Number(q.vnp_Amount) / 100, txnRef: q.vnp_TxnRef, orderInfo: q.vnp_OrderInfo, tmnCode: q.vnp_TmnCode };
   }
 
   @Post('payments/vnpay/mock')

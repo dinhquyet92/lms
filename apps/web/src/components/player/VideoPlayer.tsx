@@ -1,30 +1,105 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { Maximize, Minimize } from 'lucide-react';
 import { api } from '@/lib/api';
 
+/** Chữ ký URL video hết hạn sau 10 phút; xin chữ ký mới sớm hơn thế. */
+const REFRESH_MS = 8 * 60_000;
+
+/** Thay chữ ký `t` trong mọi URL video của LMS bằng chữ ký mới nhất. */
+function withToken(url: string, t: string) {
+  const u = new URL(url, window.location.href);
+  if (!u.pathname.startsWith('/api/media/')) return url;
+  u.searchParams.set('t', t);
+  return u.toString();
+}
+
 /**
- * Trình phát HLS (hls.js). Khóa giải mã gửi kèm cookie phiên. Hình mờ email người học chạy quanh khung hình
- * để truy được nguồn nếu bị quay màn hình. Vị trí xem gửi về máy chủ mỗi 15 giây (máy chủ ghi vào Valkey).
+ * Trình phát HLS (hls.js; Safari dùng trình phát sẵn có).
+ * - Khóa giải mã gửi kèm cookie phiên.
+ * - Chữ ký URL được xin lại định kỳ và khi gặp lỗi 403, nên video dài hay tạm dừng lâu vẫn xem tiếp được.
+ * - Hình mờ email người học nằm trong cùng khung với video, kể cả khi xem toàn màn hình
+ *   (toàn màn hình áp cho cả khung, không cho riêng thẻ video).
+ * - Vị trí xem gửi về máy chủ mỗi 15 giây (máy chủ ghi vào Valkey).
  */
 export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, onEnded }: {
   slug: string; lessonId: string; src: string; startAt: number; watermark: string; onTime: (s: number) => void; onEnded: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const token = useRef<string>('');
   const [wm, setWm] = useState({ top: '12%', left: '8%' });
+  // native: toàn màn hình của trình duyệt; pseudo: phủ kín cửa sổ (iPhone, trình duyệt không cho toàn màn hình)
+  const [mode, setMode] = useState<'none' | 'native' | 'pseudo'>('none');
+  const full = mode !== 'none';
+  const [err, setErr] = useState<string | null>(null);
+
+  const refreshToken = async () => {
+    const r = await api<{ t: string }>(`/learn/${slug}/lessons/${lessonId}/media-token`);
+    token.current = r.t;
+    return r.t;
+  };
+
+  // Nạp video và giữ chữ ký luôn còn hạn
   useEffect(() => {
     const v = ref.current!;
+    token.current = new URL(src, window.location.href).searchParams.get('t') ?? '';
+    setErr(null);
     let hls: any;
+    let disposed = false;
+    let retries = 0;
+    const timer = setInterval(() => { void refreshToken().catch(() => {}); }, REFRESH_MS);
+
+    const recover = async (resume: () => void) => {
+      if (retries++ >= 3) { setErr('Không tải được video. Tải lại trang để thử lại.'); return; }
+      try { await refreshToken(); } catch { setErr('Phiên học đã hết hạn hoặc bạn không còn quyền xem bài này. Tải lại trang để thử lại.'); return; }
+      if (!disposed) resume();
+    };
+
     (async () => {
       const Hls = (await import('hls.js')).default;
+      if (disposed) return;
       if (Hls.isSupported()) {
-        hls = new Hls({ xhrSetup: (xhr: XMLHttpRequest) => { xhr.withCredentials = true; } });
-        hls.loadSource(src);
+        hls = new Hls({
+          xhrSetup: (xhr: XMLHttpRequest, url: string) => {
+            xhr.open('GET', withToken(url, token.current), true);
+            xhr.withCredentials = true;
+          },
+        });
+        hls.on(Hls.Events.ERROR, (_e: unknown, data: any) => {
+          const code = data?.response?.code;
+          if (data?.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            void recover(() => hls.startLoad(v.currentTime));
+          } else if (data?.fatal && data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else if (code === 403) {
+            void refreshToken().catch(() => {}); // lỗi chưa nghiêm trọng: hls.js tự thử lại với chữ ký mới
+          }
+        });
+        hls.on(Hls.Events.FRAG_LOADED, () => { retries = 0; });
+        hls.loadSource(withToken(src, token.current));
         hls.attachMedia(v);
-      } else if (v.canPlayType('application/vnd.apple.mpegurl')) v.src = src;
+      } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
+        // Safari: trình phát sẵn có tự tải các đoạn; khi chữ ký hết hạn thì nạp lại nguồn và xem tiếp từ chỗ cũ
+        v.src = withToken(src, token.current);
+        v.addEventListener('error', () => {
+          const at = v.currentTime;
+          const playing = !v.paused;
+          void recover(() => {
+            v.src = withToken(src, token.current);
+            v.addEventListener('loadedmetadata', () => { v.currentTime = at; if (playing) void v.play().catch(() => {}); }, { once: true });
+          });
+        });
+      } else {
+        setErr('Trình duyệt này không phát được video. Hãy dùng Chrome, Edge, Firefox hoặc Safari bản mới.');
+      }
       v.addEventListener('loadedmetadata', () => { if (startAt > 3 && startAt < v.duration - 3) v.currentTime = startAt; }, { once: true });
     })();
-    return () => hls?.destroy();
+    return () => { disposed = true; clearInterval(timer); hls?.destroy(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, startAt]);
+
+  // Hình mờ đổi chỗ, nhịp tiến độ
   useEffect(() => {
     const move = setInterval(() => setWm({ top: `${8 + Math.random() * 75}%`, left: `${5 + Math.random() * 60}%` }), 8000);
     const beat = setInterval(() => {
@@ -33,10 +108,48 @@ export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, o
     }, 15000);
     return () => { clearInterval(move); clearInterval(beat); };
   }, [slug, lessonId]);
+
+  // Không để riêng thẻ video vào toàn màn hình (hình mờ sẽ mất): chuyển sang toàn màn hình cả khung
+  useEffect(() => {
+    const v = ref.current!;
+    const onChange = () => {
+      const fe = document.fullscreenElement;
+      if (fe === v) void document.exitFullscreen().then(() => wrap.current?.requestFullscreen()).catch(() => {});
+      setMode((m) => (fe === wrap.current ? 'native' : m === 'native' ? 'none' : m));
+    };
+    // Safari trên iPhone chỉ cho toàn màn hình riêng thẻ video: thoát ra và phủ kín cửa sổ thay thế
+    const onIosFull = () => { (v as any).webkitExitFullscreen?.(); setMode('pseudo'); };
+    document.addEventListener('fullscreenchange', onChange);
+    v.addEventListener('webkitbeginfullscreen', onIosFull);
+    return () => { document.removeEventListener('fullscreenchange', onChange); v.removeEventListener('webkitbeginfullscreen', onIosFull); };
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'pseudo') return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMode('none'); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode]);
+
+  const toggleFull = async () => {
+    const el = wrap.current!;
+    if (mode === 'native') { await document.exitFullscreen().catch(() => {}); return; }
+    if (mode === 'pseudo') { setMode('none'); return; }
+    if (el.requestFullscreen) await el.requestFullscreen().catch(() => setMode('pseudo'));
+    else setMode('pseudo');
+  };
+
   return (
-    <>
-      <video ref={ref} controls playsInline controlsList="nodownload" onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} onEnded={onEnded} onContextMenu={(e) => e.preventDefault()} />
+    <div ref={wrap} className={`vp${mode === 'pseudo' ? ' vp-pseudo-full' : ''}`} onDoubleClick={(e) => { e.preventDefault(); void toggleFull(); }}>
+      <video
+        ref={ref} controls playsInline disablePictureInPicture controlsList="nodownload nofullscreen noremoteplayback"
+        onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} onEnded={onEnded} onContextMenu={(e) => e.preventDefault()}
+      />
       <span className="wm" style={wm} aria-hidden="true">{watermark}</span>
-    </>
+      <button type="button" className="vp-full" onClick={() => void toggleFull()} aria-label={full ? 'Thoát toàn màn hình' : 'Xem toàn màn hình'} title={full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}>
+        {full ? <Minimize size={18} /> : <Maximize size={18} />}
+      </button>
+      {err && <div className="vp-err" role="alert">{err}</div>}
+    </div>
   );
 }

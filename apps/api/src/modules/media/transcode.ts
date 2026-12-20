@@ -30,7 +30,8 @@ const RENDITIONS = [
 
 /**
  * Chuyển mã sang HLS nhiều chất lượng, mã hóa AES-128 (một khóa cho mỗi video).
- * Kết quả trong kho file: <prefix>/master.m3u8, <prefix>/v0/index.m3u8, <prefix>/v0/seg_000.ts, ..., <prefix>/enc.key
+ * Kết quả trong kho file: <prefix>/master.m3u8, <prefix>/v0/index.m3u8, <prefix>/v0/seg_000.ts, ...
+ * Khóa giải mã KHÔNG được ghi vào kho file: hàm trả khóa về để người gọi mã hóa bằng khóa chủ và lưu vào cơ sở dữ liệu.
  */
 export async function transcodeToHls(storage: Storage, originalKey: string, prefix: string) {
   const work = await mkdtemp(join(tmpdir(), 'lms-hls-'));
@@ -61,8 +62,7 @@ export async function transcodeToHls(storage: Storage, originalKey: string, pref
     for (const f of await walk(out)) {
       await storage.put(`${prefix}/${relative(out, f)}`, await readFile(f), f.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t');
     }
-    await storage.put(`${prefix}/enc.key`, key, 'application/octet-stream');
-    return { durationSec: info.durationSec, renditions: rends.map((r) => r.name) };
+    return { durationSec: info.durationSec, renditions: rends.map((r) => r.name), key };
   } finally {
     await rm(work, { recursive: true, force: true });
   }

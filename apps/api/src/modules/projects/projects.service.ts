@@ -1,3 +1,4 @@
+import { SETUP_TOKEN_TTL_MS } from '../identity/identity.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { PrismaService, type Tx } from '../../common/prisma.service.js';
@@ -148,7 +149,7 @@ export class ProjectsService {
         let setupToken: string | null = null;
         if (!user) {
           setupToken = randomToken();
-          user = await tx.user.create({ data: { id: newId(), email: r.email, fullName: r.fullName || r.email, orgId: p.orgId, setupTokenHash: sha256(setupToken) } });
+          user = await tx.user.create({ data: { id: newId(), email: r.email, fullName: r.fullName || r.email, orgId: p.orgId, setupTokenHash: sha256(setupToken), setupTokenExpiresAt: new Date(Date.now() + SETUP_TOKEN_TTL_MS) } });
           result.newAccounts++;
         }
         await tx.projectMember.upsert({
@@ -164,7 +165,7 @@ export class ProjectsService {
             to: r.email,
             subject: `Bạn được cấp quyền học: ${p.name}`,
             body: setupToken
-              ? `Xin chào ${r.fullName || r.email},\n\nĐơn vị của bạn đã cấp quyền học trong dự án "${p.name}" đến ngày ${p.endsAt.toLocaleDateString('vi-VN')}.\nĐặt mật khẩu để bắt đầu: ${web()}/setup/${setupToken}`
+              ? `Xin chào ${r.fullName || r.email},\n\nĐơn vị của bạn đã cấp quyền học trong dự án "${p.name}" đến ngày ${p.endsAt.toLocaleDateString('vi-VN')}.\nĐặt mật khẩu để bắt đầu (liên kết dùng được trong 7 ngày): ${web()}/setup/${setupToken}`
               : `Xin chào ${r.fullName || r.email},\n\nTài khoản của bạn vừa được thêm vào dự án "${p.name}". Đăng nhập tại ${web()}/me để vào học.`,
           },
         });

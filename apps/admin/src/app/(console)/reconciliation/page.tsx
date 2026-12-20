@@ -37,7 +37,9 @@ export default async function Recon() {
         ))}
         {!runs.length && <div className="card empty"><h4>Chưa có lần đối soát nào</h4>Chọn ngày và bấm Đối soát.</div>}
       </div>
-      <p className="small muted" style={{ marginTop: 16 }}>Bản demo dùng sổ giao dịch giả lập của cổng VNPay. Khi có mã TMN và khóa bí mật sandbox, đặt VNPAY_MODE=querydr để tra thật.</p>
+      {process.env.VNPAY_MODE !== 'sandbox' && process.env.VNPAY_MODE !== 'production' && (
+        <p className="small muted" style={{ marginTop: 16 }}>Đang dùng sổ giao dịch giả lập của cổng VNPay. Khi có mã TMN và khóa bí mật sandbox, đặt VNPAY_MODE=sandbox để tra thật.</p>
+      )}
     </div>
   );
 }

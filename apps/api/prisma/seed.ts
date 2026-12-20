@@ -204,7 +204,7 @@ async function main() {
       data: {
         id: newId(), orgId: platform.id, slug: c.slug, title: c.title, summary: c.summary, instructor: c.instructor, level: c.level, category: c.category,
         description: `${c.summary}\n\nKhóa học gồm video bài giảng, bài đọc và bài kiểm tra. Học theo tiến độ của bạn, xem lại bao nhiêu lần cũng được trong thời hạn học, nhận chứng chỉ khi hoàn thành.`,
-        coverColor: c.color, accessMode: c.mode, priceVnd: BigInt(c.price), outcomes: c.outcomes, requirements: c.requirements, createdAt: ago(60 - vi),
+        ownerId: instructor.id, coverColor: c.color, accessMode: c.mode, priceVnd: BigInt(c.price), outcomes: c.outcomes, requirements: c.requirements, createdAt: ago(60 - vi),
       },
     });
     for (const [si, [stitle, lessons]] of c.sections.entries()) {

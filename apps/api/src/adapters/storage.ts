@@ -17,6 +17,7 @@ export interface Storage {
   get(key: string): Promise<Readable>;
   getBuffer(key: string): Promise<Buffer>;
   exists(key: string): Promise<boolean>;
+  remove(key: string): Promise<void>;
   removePrefix(prefix: string): Promise<void>;
 }
 
@@ -46,6 +47,9 @@ export class LocalStorage implements Storage {
   }
   async exists(key: string) {
     return stat(this.path(key)).then(() => true, () => false);
+  }
+  async remove(key: string) {
+    await rm(this.path(key), { force: true });
   }
   async removePrefix(prefix: string) {
     await rm(this.path(prefix), { recursive: true, force: true });
@@ -80,6 +84,9 @@ export class S3Storage implements Storage {
   }
   async exists(key: string) {
     return this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: safeKey(key) })).then(() => true, () => false);
+  }
+  async remove(key: string) {
+    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: safeKey(key) }));
   }
   async removePrefix(prefix: string) {
     const list = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: safeKey(prefix) }));

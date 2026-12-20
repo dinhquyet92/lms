@@ -8,7 +8,7 @@ const DEMO = [
   ['ketoan@demo.vn', 'Kế toán', 'đơn hàng, đối soát, hóa đơn'], ['quanly@abc.vn', 'Quản lý đơn vị ABC', 'báo cáo dự án của đơn vị'],
 ];
 
-export function LoginForm({ learner, siteUrl }: { learner: string | null; siteUrl: string }) {
+export function LoginForm({ learner, siteUrl, demo = false }: { learner: string | null; siteUrl: string; demo?: boolean }) {
   const [f, setF] = useState({ email: '', password: '' });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,7 +35,8 @@ export function LoginForm({ learner, siteUrl }: { learner: string | null; siteUr
             <button className="btn btn-lg btn-block" disabled={busy}>{busy ? <span className="spinner" /> : 'Đăng nhập'}</button>
           </form>
         </div>
-        <div className="card card-pad demo-users">
+        {/* Tài khoản mẫu chỉ hiện khi DEMO_MODE=on */}
+        {demo && <div className="card card-pad demo-users">
           <h4>Tài khoản mẫu của bản demo</h4>
           <p className="small muted">Mật khẩu chung Demo@1234</p>
           {DEMO.map(([email, role, what]) => (
@@ -43,7 +44,7 @@ export function LoginForm({ learner, siteUrl }: { learner: string | null; siteUr
               <span><span className="strong">{role}</span><br /><span className="small muted">{email}</span></span><span className="small muted right">{what}</span>
             </button>
           ))}
-        </div>
+        </div>}
         <p className="small muted" style={{ textAlign: 'center' }}><a href={siteUrl}>Về trang học viên</a></p>
       </div>
     </div>

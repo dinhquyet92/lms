@@ -172,11 +172,11 @@ ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, {})).status ==
 ok(await waitFor(async () => (await u2.get(`/orders/${o3.body.code}`)).body.accessGranted), 'cấp quyền sau khi kế toán xác nhận');
 
 console.log('8. Đối soát VNPay');
-const rec = await acc.post('/admin/reconciliation', { date: '2026-12-18' });
-const miss = rec.body.details?.find((d) => d.code === 'LMS261218000311');
+const rec = await acc.post('/admin/reconciliation', { date: new Date(Date.now()+7*3600e3-86400e3).toISOString().slice(0,10) });
+const miss = rec.body.details?.find((d) => d.lmsStatus === 'EXPIRED');
 ok(rec.status === 201 && miss?.lmsStatus === 'EXPIRED', 'đối soát phát hiện đơn VNPay đã trừ tiền nhưng LMS ghi hết hạn', rec.body);
 ok((await acc.post(`/admin/orders/${miss.id}/resolve-from-gateway`)).status === 201, 'kế toán ghi nhận thanh toán theo kết quả tra cứu VNPay');
-ok((await acc.post('/admin/reconciliation', { date: '2026-12-18' })).body.mismatched === 0, 'đối soát lại: không còn lệch');
+ok((await acc.post('/admin/reconciliation', { date: new Date(Date.now()+7*3600e3-86400e3).toISOString().slice(0,10) })).body.mismatched === 0, 'đối soát lại: không còn lệch');
 ok((await acc.post(`/admin/orders/${miss.id}/resolve-from-gateway`)).status === 409, 'không ghi nhận hai lần');
 
 console.log('9. Mã giảm giá 100%');
@@ -310,6 +310,71 @@ ok(dash.body.revenue30d.length === 30 && dash.body.topCourses.length === 5, 't�
 const audit = (await admin.get('/admin/audit')).body;
 ok(['order.refund', 'order.resolve_gateway', 'course.publish', 'privacy.delete_done'].every((a) => audit.some((x) => x.action === a)), 'nhật ký ghi lại hoàn tiền, đối soát, xuất bản, xóa dữ liệu');
 ok((await anon.get('/docs-json', { raw: true })).status === 200, 'có tài liệu OpenAPI');
+
+console.log('17. Các lỗi sửa ngày 20/12/2026');
+// Video dài: chữ ký URL hết hạn sau 10 phút, trình phát xin chữ ký mới
+const mt = await u.get(`/learn/${SEC}/lessons/${v1.id}/media-token`);
+ok(mt.status === 200 && typeof mt.body.t === 'string', 'người học xin được chữ ký video mới');
+const keyNew = await u.get(keyPath.replace(/t=[^&]+/, `t=${encodeURIComponent(mt.body.t)}`), { raw: true });
+ok(keyNew.status === 200 && (await keyNew.arrayBuffer()).byteLength === 16, 'chữ ký mới dùng được để lấy khóa giải mã');
+ok((await other.get(`/learn/${SEC}/lessons/${v1.id}/media-token`)).status === 403, 'người chưa ghi danh không xin được chữ ký');
+
+// Khóa giải mã video không còn nằm trong kho file
+const { readdirSync } = await import('node:fs');
+const walk = (d) => { try { return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [e.name])); } catch { return []; } };
+ok(!walk(join(process.cwd(), 'storage', 'hls')).includes('enc.key'), 'kho file không còn tệp khóa giải mã nào (khóa nằm trong cơ sở dữ liệu, đã mã hóa)');
+
+// Tài khoản do đơn vị tạo sẵn: người lạ không đăng ký chiếm được
+const thief = client();
+const steal = await thief.post('/auth/register', { email: 'moi2@abc.vn', fullName: 'Người lạ', password: 'MatKhau@123' });
+ok(steal.status === 409, 'đăng ký bằng email nhân viên đã nhập từ Excel bị từ chối', steal.body);
+ok((await thief.get('/me/courses')).status === 401, 'người lạ không có phiên, không thấy khóa của dự án');
+ok((await nv.post(`/auth/setup/${setupToken}`, { password: 'MatKhau@456' })).status === 400, 'liên kết đặt mật khẩu chỉ dùng một lần');
+
+// Xóa bài trong bản nháp: chỉ ẩn đi, tiến độ người học giữ nguyên
+const u6 = await newLearner('Học Git hai');
+await u6.post(`/courses/${nc.body.slug}/enroll-free`);
+await u6.post(`/learn/${nc.body.slug}/lessons/${l1.body.id}/complete`);
+const beforeDel = (await u6.get(`/learn/${nc.body.slug}`)).body;
+ok((await gv.del(`/admin/lessons/${l1.body.id}`)).status === 200, 'giảng viên xóa bài người học đã hoàn thành');
+const afterDel = (await u6.get(`/learn/${nc.body.slug}`)).body;
+ok(afterDel.completed === beforeDel.completed && afterDel.completed >= 1, 'tiến độ người học không mất khi xóa bài khỏi bản nháp', { beforeDel: beforeDel.completed, afterDel: afterDel.completed });
+ok(!(await gv.get(`/admin/courses/${cid}`)).body.sections.flatMap((x) => x.lessons).some((l) => l.id === l1.body.id), 'bài đã xóa không còn trong bản nháp');
+ok((await gv.patch(`/admin/lessons/${l1.body.id}`, { title: 'Sửa bài đã xóa' })).status === 404, 'không sửa được bài đã xóa');
+
+// Giảng viên chỉ sửa khóa của mình
+const gv2New = await newLearner('Giảng viên Hai');
+const gv2Id = (await admin.get(`/admin/users?q=${encodeURIComponent(gv2New.email)}`)).body[0].id;
+ok((await admin.patch(`/admin/users/${gv2Id}/role`, { role: 'INSTRUCTOR' })).status === 200, 'quản trị cấp vai trò giảng viên');
+const gv2 = await login(gv2New.email, 'MatKhau@123'); // đổi vai trò thì phải đăng nhập lại
+ok(!(await gv2.get('/admin/courses')).body.some((c) => c.id === cid), 'giảng viên khác không thấy khóa của người khác trong danh sách');
+ok((await gv2.get(`/admin/courses/${cid}`)).status === 403, 'giảng viên khác không mở được trình soạn khóa của người khác');
+ok((await gv2.patch(`/admin/courses/${cid}`, { title: 'Bị sửa trộm' })).status === 403, 'giảng viên khác không sửa được thông tin khóa');
+ok((await gv2.post(`/admin/sections/${secId}/lessons`, { title: 'Chèn bài', kind: 'TEXT' })).status === 403, 'giảng viên khác không thêm bài được');
+ok((await gv2.del(`/admin/lessons/${ql.body.id}`)).status === 403, 'giảng viên khác không xóa bài được');
+ok((await gv2.post(`/admin/courses/${cid}/publish`)).status === 403, 'giảng viên khác không xuất bản được');
+ok(!(await gv2.get('/admin/media')).body.some((m) => m.id === up.body.id), 'giảng viên khác không thấy video người khác tải lên');
+const gv2Course = await gv2.post('/admin/courses', { title: 'Khóa của giảng viên hai' });
+const gv2Sec = (await gv2.get(`/admin/courses/${gv2Course.body.id}`)).body.sections[0].id;
+const gv2Les = await gv2.post(`/admin/sections/${gv2Sec}/lessons`, { title: 'Bài video', kind: 'VIDEO' });
+ok((await gv2.patch(`/admin/lessons/${gv2Les.body.id}`, { mediaAssetId: up.body.id })).status === 403, 'không gắn được video của người khác vào bài');
+ok((await gv.patch(`/admin/courses/${cid}`, { ownerId: gv2Id })).status === 403, 'giảng viên không tự đổi người phụ trách');
+ok((await admin.patch(`/admin/courses/${cid}`, { ownerId: gv2Id })).status === 200, 'quản trị giao khóa cho giảng viên khác');
+ok((await gv2.patch(`/admin/courses/${cid}`, { summary: 'Đã nhận bàn giao' })).status === 200 && (await gv.get(`/admin/courses/${cid}`)).status === 403, 'người phụ trách mới sửa được, người cũ hết quyền');
+
+// Chạy thật (NODE_ENV=production): thiếu khóa bí mật hoặc dùng cổng giả lập mà không bật DEMO_MODE thì dừng ngay
+const { spawnSync } = await import('node:child_process');
+const boot = (env) => spawnSync(process.execPath, ['dist/main.js'], {
+  env: { PATH: process.env.PATH, NODE_ENV: 'production', DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://x@127.0.0.1:1/x', PORT: '4999', DOTENV_CONFIG_PATH: '/nonexistent', ...env },
+  encoding: 'utf8', timeout: 20000,
+});
+const strong = { MEDIA_SIGNING_SECRET: 'a'.repeat(64), MEDIA_MASTER_KEY: 'b'.repeat(64), VNPAY_HASH_SECRET: 'c'.repeat(32), WEB_ORIGIN: 'https://hocvien.example.vn' };
+const b1 = boot({});
+ok(b1.status !== 0 && /MEDIA_SIGNING_SECRET/.test(b1.stderr) && /MEDIA_MASTER_KEY/.test(b1.stderr) && /VNPAY_HASH_SECRET/.test(b1.stderr), 'chạy thật mà thiếu khóa bí mật: dừng ngay và nêu tên khóa thiếu', b1.stderr.slice(-300));
+const b2 = boot({ ...strong, VNPAY_MODE: 'mock' });
+ok(b2.status !== 0 && /DEMO_MODE/.test(b2.stderr), 'chạy thật với cổng VNPay giả lập mà không bật DEMO_MODE: dừng ngay', b2.stderr.slice(-300));
+const b3 = boot({ ...strong, VNPAY_HASH_SECRET: 'demo-secret-change-me-0123456789abcdef', VNPAY_MODE: 'sandbox' });
+ok(b3.status !== 0 && /VNPAY_HASH_SECRET/.test(b3.stderr), 'khóa bí mật còn là giá trị mẫu thì không khởi động', b3.stderr.slice(-300));
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

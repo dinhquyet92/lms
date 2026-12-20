@@ -1,7 +1,8 @@
+import { mediaSigningSecret } from '../../common/config.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 // Khóa ký URL media. Demo: lấy từ biến môi trường; thật: nằm trong kho bí mật.
-const secret = () => process.env.MEDIA_SIGNING_SECRET ?? process.env.VNPAY_HASH_SECRET ?? 'dev-only';
+const secret = () => mediaSigningSecret();
 
 /** URL có chữ ký, hết hạn sau vài phút, gắn với người dùng và đúng một bài của một khóa. */
 export function signMedia(courseId: string, lessonId: string, userId: string, ttlSec = 600): string {

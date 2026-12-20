@@ -7,7 +7,10 @@ import { OutboxService } from './common/outbox.service.js';
 import { AuditService } from './common/audit.service.js';
 import { EnrollmentService } from './modules/enrollment/enrollment.service.js';
 import { CommerceService } from './modules/commerce/commerce.service.js';
-import { expireProjects, flushHeartbeats, handleEvent } from './worker/handlers.js';
+import { assertRuntimeConfig } from './common/config.js';
+import { expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
+
+assertRuntimeConfig();
 
 /**
  * Tiến trình nền, chạy tách khỏi API:
@@ -72,6 +75,7 @@ async function loop() {
     await new Promise((r) => setTimeout(r, 500));
   }
 }
+migrateLegacyMediaKeys(prisma).catch((e) => log.error(e?.message ?? e));
 every(Number(process.env.HEARTBEAT_FLUSH_MS ?? 30_000), () => flushHeartbeats(prisma, redis));
 every(60_000, () => commerce.expireOrders());
 every(60 * 60_000, () => expireProjects(prisma));

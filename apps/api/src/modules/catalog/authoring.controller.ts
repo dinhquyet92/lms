@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
@@ -8,6 +8,7 @@ import { AuditService } from '../../common/audit.service.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import { publishCourse } from './version.js';
+import { courseForEdit, ownedCourses } from '../../common/ownership.js';
 
 class CreateCourseDto {
   @IsString() @MinLength(3) @MaxLength(160) title: string;
@@ -24,6 +25,8 @@ class UpdateCourseDto {
   @IsOptional() @IsArray() @ArrayMaxSize(8) @IsString({ each: true }) @MaxLength(200, { each: true }) requirements?: string[];
   @IsOptional() @IsIn(['FREE', 'PAID', 'PRIVATE']) accessMode?: 'FREE' | 'PAID' | 'PRIVATE';
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) priceVnd?: number;
+  /** Giảng viên phụ trách; chỉ quản trị đổi được. */
+  @IsOptional() @IsUUID() ownerId?: string;
 }
 class TitleDto {
   @IsString() @MinLength(1) @MaxLength(200) title: string;
@@ -71,20 +74,25 @@ export class AuthoringController {
   private touch(courseId: string) {
     return this.prisma.course.update({ where: { id: courseId }, data: { hasDraftChanges: true } });
   }
-  private async courseOfSection(sectionId: string) {
+  /** Chương còn hiệu lực (chưa xóa) của khóa mà người này được sửa. */
+  private async courseOfSection(sectionId: string, u: AuthUser) {
     const s = await this.prisma.section.findUnique({ where: { id: sectionId } });
-    if (!s) throw new NotFoundException('Không tìm thấy chương');
+    if (!s || s.deletedAt) throw new NotFoundException('Không tìm thấy chương');
+    await courseForEdit(this.prisma, u, s.courseId);
     return s;
   }
-  private async lessonWithCourse(lessonId: string) {
+  /** Bài còn hiệu lực (chưa xóa) của khóa mà người này được sửa. */
+  private async lessonWithCourse(lessonId: string, u: AuthUser) {
     const l = await this.prisma.lesson.findUnique({ where: { id: lessonId }, include: { section: true } });
-    if (!l) throw new NotFoundException('Không tìm thấy bài học');
+    if (!l || l.deletedAt || l.section.deletedAt) throw new NotFoundException('Không tìm thấy bài học');
+    await courseForEdit(this.prisma, u, l.section.courseId);
     return l;
   }
 
   @Get('courses')
-  async list() {
+  async list(@CurrentUser() u: AuthUser) {
     const cs = await this.prisma.course.findMany({
+      where: ownedCourses(u),
       orderBy: { createdAt: 'asc' },
       include: { _count: { select: { enrollments: true } }, versions: { select: { id: true, number: true, lessonCount: true } } },
     });
@@ -105,7 +113,7 @@ export class AuthoringController {
     const platform = await this.prisma.organization.findFirst({ where: { isPlatform: true } });
     const c = await this.prisma.course.create({
       data: {
-        id: newId(), orgId: platform?.id ?? u.orgId!, slug, title: dto.title, summary: '', description: '', instructor: u.fullName,
+        id: newId(), orgId: platform?.id ?? u.orgId!, slug, title: dto.title, summary: '', description: '', instructor: u.fullName, ownerId: u.id,
         accessMode: 'PAID', priceVnd: 0n, outcomes: [], requirements: [],
         sections: { create: [{ id: newId(), title: 'Chương 1', position: 0 }] },
       },
@@ -115,20 +123,22 @@ export class AuthoringController {
   }
 
   @Get('courses/:id')
-  async get(@Param('id') id: string) {
+  async get(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
     const c = await this.prisma.course.findUnique({
       where: { id },
       include: {
-        sections: { orderBy: { position: 'asc' }, include: { lessons: { orderBy: { position: 'asc' }, include: { quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } },
+        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } },
         versions: { orderBy: { number: 'desc' }, select: { id: true, number: true, lessonCount: true, totalSec: true, publishedAt: true } },
         _count: { select: { enrollments: true } },
       },
     });
     if (!c) throw new NotFoundException('Không tìm thấy khóa học');
     const assetIds = c.sections.flatMap((s) => s.lessons.map((l) => l.mediaAssetId)).filter(Boolean) as string[];
-    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: assetIds } } });
+    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: assetIds } }, omit: { encKey: true } });
+    const owner = c.ownerId ? await this.prisma.user.findUnique({ where: { id: c.ownerId }, select: { id: true, fullName: true, email: true } }) : null;
     return {
-      ...c, enrollments: c._count.enrollments,
+      ...c, enrollments: c._count.enrollments, owner,
       sections: c.sections.map((s) => ({
         ...s, lessons: s.lessons.map((l) => ({ ...l, media: assets.find((a) => a.id === l.mediaAssetId) ?? null })),
       })),
@@ -137,6 +147,12 @@ export class AuthoringController {
 
   @Patch('courses/:id')
   async update(@Param('id') id: string, @Body() dto: UpdateCourseDto, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
+    if (dto.ownerId !== undefined) {
+      if (u.role !== 'ADMIN') throw new ForbiddenException('Chỉ quản trị đổi được giảng viên phụ trách');
+      const o = await this.prisma.user.findUnique({ where: { id: dto.ownerId } });
+      if (!o || o.deletedAt || !['INSTRUCTOR', 'ADMIN'].includes(o.role)) throw new BadRequestException('Người phụ trách phải là giảng viên hoặc quản trị');
+    }
     const data: any = { ...dto, hasDraftChanges: true };
     if (dto.priceVnd !== undefined) data.priceVnd = BigInt(dto.priceVnd);
     // Chế độ truy cập và giá có hiệu lực ngay (không cần xuất bản lại nội dung)
@@ -147,6 +163,7 @@ export class AuthoringController {
 
   @Post('courses/:id/publish')
   async publish(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
     const v = await this.prisma.$transaction((tx) => publishCourse(tx, id, u.id));
     await this.audit.log(u, 'course.publish', 'Course', id, { version: v.number });
     return { ok: true, version: v.number };
@@ -154,38 +171,49 @@ export class AuthoringController {
 
   @Post('courses/:id/unpublish')
   async unpublish(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
     await this.prisma.course.update({ where: { id }, data: { status: 'DRAFT' } });
     await this.audit.log(u, 'course.unpublish', 'Course', id);
     return { ok: true };
   }
 
   @Post('courses/:id/sections')
-  async addSection(@Param('id') id: string, @Body() dto: TitleDto) {
-    const n = await this.prisma.section.count({ where: { courseId: id } });
+  async addSection(@Param('id') id: string, @Body() dto: TitleDto, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
+    const last = await this.prisma.section.findFirst({ where: { courseId: id }, orderBy: { position: 'desc' } });
+    const n = (last?.position ?? -1) + 1;
     const s = await this.prisma.section.create({ data: { id: newId(), courseId: id, title: dto.title, position: n } });
     await this.touch(id);
     return { id: s.id };
   }
 
   @Patch('sections/:id')
-  async renameSection(@Param('id') id: string, @Body() dto: TitleDto) {
+  async renameSection(@Param('id') id: string, @Body() dto: TitleDto, @CurrentUser() u: AuthUser) {
+    await this.courseOfSection(id, u);
     const s = await this.prisma.section.update({ where: { id }, data: { title: dto.title } });
     await this.touch(s.courseId);
     return { ok: true };
   }
 
   @Delete('sections/:id')
-  async deleteSection(@Param('id') id: string) {
-    const s = await this.courseOfSection(id);
-    await this.prisma.section.delete({ where: { id } });
+  async deleteSection(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    const s = await this.courseOfSection(id, u);
+    // Xóa mềm: chương và bài chỉ bị ẩn khỏi bản nháp. Tiến độ người học gắn với mã bài nên được giữ nguyên;
+    // phiên bản đang bán không đổi cho đến khi xuất bản lại.
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.lesson.updateMany({ where: { sectionId: id, deletedAt: null }, data: { deletedAt: now } }),
+      this.prisma.section.update({ where: { id }, data: { deletedAt: now } }),
+    ]);
     await this.touch(s.courseId);
     return { ok: true };
   }
 
   @Post('sections/:id/lessons')
-  async addLesson(@Param('id') id: string, @Body() dto: NewLessonDto) {
-    const s = await this.courseOfSection(id);
-    const n = await this.prisma.lesson.count({ where: { sectionId: id } });
+  async addLesson(@Param('id') id: string, @Body() dto: NewLessonDto, @CurrentUser() u: AuthUser) {
+    const s = await this.courseOfSection(id, u);
+    const last = await this.prisma.lesson.findFirst({ where: { sectionId: id }, orderBy: { position: 'desc' } });
+    const n = (last?.position ?? -1) + 1;
     const l = await this.prisma.lesson.create({
       data: {
         id: newId(), sectionId: id, title: dto.title, kind: dto.kind, position: n,
@@ -197,12 +225,13 @@ export class AuthoringController {
   }
 
   @Patch('lessons/:id')
-  async updateLesson(@Param('id') id: string, @Body() dto: UpdateLessonDto) {
-    const l = await this.lessonWithCourse(id);
+  async updateLesson(@Param('id') id: string, @Body() dto: UpdateLessonDto, @CurrentUser() u: AuthUser) {
+    const l = await this.lessonWithCourse(id, u);
     const data: any = { ...dto };
     if (dto.mediaAssetId) {
       const a = await this.prisma.mediaAsset.findUnique({ where: { id: dto.mediaAssetId } });
       if (!a) throw new BadRequestException('Không tìm thấy video');
+      if (u.role === 'INSTRUCTOR' && a.createdById !== u.id) throw new ForbiddenException('Bạn chỉ gắn được video do mình tải lên');
       // Gắn video; khi worker chuyển mã xong mediaKey được điền (xem worker)
       data.mediaKey = a.status === 'READY' ? a.hlsKey : null;
       if (a.status === 'READY') data.durationSec = a.durationSec;
@@ -213,9 +242,9 @@ export class AuthoringController {
   }
 
   @Post('lessons/:id/move')
-  async move(@Param('id') id: string, @Body() dto: MoveDto) {
-    const l = await this.lessonWithCourse(id);
-    const sib = await this.prisma.lesson.findMany({ where: { sectionId: l.sectionId }, orderBy: { position: 'asc' } });
+  async move(@Param('id') id: string, @Body() dto: MoveDto, @CurrentUser() u: AuthUser) {
+    const l = await this.lessonWithCourse(id, u);
+    const sib = await this.prisma.lesson.findMany({ where: { sectionId: l.sectionId, deletedAt: null }, orderBy: { position: 'asc' } });
     const i = sib.findIndex((x) => x.id === id);
     const j = dto.dir === 'up' ? i - 1 : i + 1;
     if (j < 0 || j >= sib.length) return { ok: true };
@@ -226,16 +255,17 @@ export class AuthoringController {
   }
 
   @Delete('lessons/:id')
-  async deleteLesson(@Param('id') id: string) {
-    const l = await this.lessonWithCourse(id);
-    await this.prisma.lesson.delete({ where: { id } });
+  async deleteLesson(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    const l = await this.lessonWithCourse(id, u);
+    // Xóa mềm: giữ tiến độ của người đang học bài này (thiết kế, vấn đề 1)
+    await this.prisma.lesson.update({ where: { id }, data: { deletedAt: new Date() } });
     await this.touch(l.section.courseId);
     return { ok: true };
   }
 
   @Put('lessons/:id/quiz')
-  async saveQuiz(@Param('id') id: string, @Body() dto: QuizDto) {
-    const l = await this.lessonWithCourse(id);
+  async saveQuiz(@Param('id') id: string, @Body() dto: QuizDto, @CurrentUser() u: AuthUser) {
+    const l = await this.lessonWithCourse(id, u);
     if (l.kind !== 'QUIZ') throw new BadRequestException('Bài này không phải bài kiểm tra');
     for (const [i, q] of dto.questions.entries()) {
       const ids = new Set(q.options.map((o) => o.id));

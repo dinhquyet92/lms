@@ -1,3 +1,4 @@
+import { sealMediaKey } from '../common/media-crypto.js';
 import { Logger } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 import type { PrismaService } from '../common/prisma.service.js';
@@ -93,7 +94,10 @@ export async function processMedia(prisma: PrismaService, assetId: string) {
   try {
     const hlsKey = `hls/${assetId}`;
     const r = await transcodeToHls(storage(), a.originalKey, hlsKey);
-    await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'READY', hlsKey, durationSec: r.durationSec, renditions: r.renditions } });
+    await prisma.mediaAsset.update({
+      where: { id: assetId },
+      data: { status: 'READY', hlsKey, encKey: new Uint8Array(sealMediaKey(r.key)), durationSec: r.durationSec, renditions: r.renditions },
+    });
     const lessons = await prisma.lesson.findMany({ where: { mediaAssetId: assetId }, include: { section: true } });
     for (const l of lessons) {
       await prisma.lesson.update({ where: { id: l.id }, data: { mediaKey: hlsKey, durationSec: r.durationSec } });
@@ -170,4 +174,24 @@ export async function flushHeartbeats(prisma: PrismaService, redis: any) {
 export async function expireProjects(prisma: PrismaService) {
   const r = await prisma.project.updateMany({ where: { status: 'ACTIVE', endsAt: { lt: new Date() } }, data: { status: 'EXPIRED' } });
   if (r.count) log.log(`Đã chuyển ${r.count} dự án sang hết hạn`);
+}
+
+/**
+ * Video chuyển mã bằng bản cũ có khóa giải mã nằm cạnh file video (<hlsKey>/enc.key).
+ * Chuyển khóa đó vào cơ sở dữ liệu (đã mã hóa bằng khóa chủ) rồi xóa khỏi kho file. Chạy mỗi lần worker khởi động.
+ */
+export async function migrateLegacyMediaKeys(prisma: PrismaService) {
+  const assets = await prisma.mediaAsset.findMany({ where: { hlsKey: { not: null }, encKey: null }, select: { id: true, hlsKey: true, filename: true } });
+  for (const a of assets) {
+    const legacy = `${a.hlsKey}/enc.key`;
+    try {
+      if (!(await storage().exists(legacy))) continue;
+      const raw = await storage().getBuffer(legacy);
+      await prisma.mediaAsset.update({ where: { id: a.id }, data: { encKey: new Uint8Array(sealMediaKey(raw)) } });
+      await storage().remove(legacy);
+      log.log(`[Media] ${a.filename}: đã chuyển khóa giải mã vào cơ sở dữ liệu`);
+    } catch (e: any) {
+      log.error(`[Media] ${a.filename}: chưa chuyển được khóa giải mã: ${e.message}`);
+    }
+  }
 }
