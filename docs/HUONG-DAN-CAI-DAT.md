@@ -1,0 +1,250 @@
+# Hướng dẫn cài đặt LMS lên hạ tầng thật
+
+Cập nhật 20/12/2026, theo mã ở nhánh `main` (commit ced3ed1). Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
+
+> Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) đã được viết nhưng chưa từng được dựng và chạy thử trên máy có Docker. Bộ kiểm thử đầu-cuối chạy trên tiến trình Node trực tiếp. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
+
+## 1. Thành phần
+
+| Thành phần | Vai trò | Cổng nội bộ |
+|---|---|---|
+| `api` | NestJS, mọi nghiệp vụ, IPN VNPay, phát video HLS | 4000 |
+| `worker` | Đẩy sự kiện, chuyển mã video (ffmpeg), cấp chứng chỉ PDF, xuất hóa đơn, gộp tiến độ xem, hết hạn đơn và dự án, đối soát VNPay hằng ngày | không mở cổng |
+| `web` | Trang học viên (Next.js) | 3000 |
+| `admin` | Back-office (Next.js) | 3001 |
+| PostgreSQL 16 trở lên | Dữ liệu chính | 5432 |
+| Valkey 8 hoặc Redis 7 | Hàng đợi BullMQ, nhịp tiến độ xem video | 6379 |
+| Kho file | Video gốc, HLS đã mã hóa, chứng chỉ PDF: thư mục trên đĩa hoặc S3 (UniMinIO, SeaweedFS, Garage, AWS S3) | |
+| Nginx | HTTPS, hai tên miền, chặn back-office với Internet | 80, 443 |
+
+Hai tên miền (đổi theo đơn vị của bạn):
+
+- `hocvien.example.vn`: trang học viên, mở công khai.
+- `quantri.example.vn`: back-office, chỉ mở trong mạng nội bộ hoặc VPN.
+
+Trình duyệt chỉ nói chuyện với `web` và `admin`. Mọi yêu cầu `/api/*` được chuyển sang `api`, nên cookie phiên dùng chung một nguồn, không cần CORS.
+
+## 2. Chuẩn bị máy chủ
+
+Cách khuyên dùng: Docker Engine 24 trở lên và Docker Compose v2.
+
+```bash
+git clone https://github.com/dinhquyet92/lms.git /opt/lms
+cd /opt/lms
+cp apps/api/.env.example .env
+```
+
+Cấu hình tối thiểu cho một máy chạy cả bộ: 4 vCPU, 8 GB RAM. Chuyển mã video dùng nhiều CPU nhất, worker chạy mỗi lần một video.
+
+Nếu không dùng Docker, máy cần: Node 22, pnpm 10, ffmpeg, phông DejaVu (`fonts-dejavu-core`). Cách chạy giống mục "Chạy trên máy" trong README, với `NODE_ENV=production` cho API và worker.
+
+## 3. Điền file `.env`
+
+File `.env` ở thư mục gốc được `docker-compose.yml` nạp cho `api`, `worker` và `migrate`. Mỗi khóa bí mật tạo bằng:
+
+```bash
+openssl rand -hex 32
+```
+
+### Bắt buộc khi chạy thật
+
+| Biến | Giá trị |
+|---|---|
+| `DEMO_MODE` | Để trống. `on` chỉ dùng cho bản demo: bật cổng VNPay giả lập và nút đăng nhập tài khoản mẫu |
+| `WEB_ORIGIN` | `https://hocvien.example.vn`. Dùng cho Return URL VNPay, liên kết trong email, mã QR chứng chỉ. Phải là `https://` |
+| `DATABASE_URL` | `postgresql://lms:<mật khẩu>@<máy CSDL>:5432/lms` |
+| `MEDIA_SIGNING_SECRET` | Chuỗi ngẫu nhiên, ít nhất 32 ký tự. Ký URL video |
+| `MEDIA_MASTER_KEY` | Đúng 64 ký tự hex (32 byte). Mã hóa khóa giải mã của từng video |
+| `VNPAY_MODE` | `sandbox` khi thử với VNPay, `production` khi bán thật |
+| `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | Do VNPay cấp |
+| `ADMIN_URL` | `https://quantri.example.vn` (nút "Trang quản trị" trên trang học viên) |
+
+Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, hoặc `WEB_ORIGIN` không phải `https://`. Log ghi rõ khóa nào sai.
+
+**Cất `MEDIA_MASTER_KEY` ở nơi an toàn, ngoài máy chủ.** Mất khóa này thì mọi video đã chuyển mã không phát được nữa, phải tải lên và chuyển mã lại.
+
+### Các biến khác
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `REDIS_URL` | `redis://valkey:6379` trong compose | Valkey hoặc Redis |
+| `TRUST_PROXY` | `loopback, uniquelocal` trong compose | Địa chỉ proxy được tin để đọc IP thật của khách |
+| `RATE_LIMIT_PER_MIN` | 600 | Giới hạn chung mỗi IP; đăng nhập, đăng ký, nhập mã có giới hạn riêng chặt hơn |
+| `MAX_SESSIONS` | 3 | Số thiết bị đăng nhập cùng lúc cho một tài khoản |
+| `OPENAPI` | `on` | Đặt `off` để tắt trang tài liệu API `/docs` khi chạy thật |
+| `EMAIL_DRIVER` | `mailbox` | Đặt `smtp` và các biến `SMTP_*` để gửi email thật (mục 9) |
+| `STORAGE_DRIVER` | `local` | `local` (thư mục `STORAGE_DIR`) hoặc `s3` (mục 5) |
+| `BANK_NAME`, `BANK_BIN`, `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | Tài khoản mẫu | Tài khoản nhận chuyển khoản, in trên mã VietQR. `BANK_BIN` là mã BIN của ngân hàng theo NAPAS |
+| `BANK_IS_SAMPLE` | `true` | Đặt `false` khi dùng tài khoản thật để ẩn dòng cảnh báo "tài khoản mẫu" |
+| `INVOICE_PROVIDER` | `mock` | Hiện chỉ có nhà cung cấp giả lập (mục 11) |
+| `INVOICE_ISSUE_AT` | `payment` | `payment`: xuất hóa đơn khi thanh toán; `completion`: khi học xong |
+| `HEARTBEAT_FLUSH_MS` | 30000 | Chu kỳ ghi tiến độ xem video từ Valkey xuống PostgreSQL |
+| `CERT_FONT`, `CERT_FONT_BOLD` | Trống | Đường dẫn phông TTF có tiếng Việt cho chứng chỉ; trống thì dùng DejaVu Sans |
+
+## 4. PostgreSQL
+
+Có hai cách.
+
+**Dùng PostgreSQL có sẵn (ví dụ VM PostgreSQL_18).** Tạo người dùng và cơ sở dữ liệu riêng:
+
+```sql
+CREATE ROLE lms LOGIN PASSWORD '<mật khẩu mạnh>';
+CREATE DATABASE lms OWNER lms;
+```
+
+Migration đầu tiên chạy `CREATE EXTENSION unaccent` và `CREATE EXTENSION pg_trgm` (cho tìm kiếm tiếng Việt không dấu). Từ PostgreSQL 13, chủ cơ sở dữ liệu tự tạo được hai extension này. Nếu máy CSDL không cho, nhờ quản trị CSDL chạy hai lệnh đó trong cơ sở dữ liệu `lms` trước.
+
+Đặt `DATABASE_URL` trong `.env` trỏ tới máy đó, và bỏ dịch vụ `postgres` trong `docker-compose.yml` (xóa khối `postgres:` và dòng `postgres: { condition: service_healthy }` ở `migrate`, `api`).
+
+**Dùng PostgreSQL trong compose.** Giữ nguyên dịch vụ `postgres`, đổi `POSTGRES_PASSWORD` và mật khẩu trong `DATABASE_URL` cho khớp.
+
+## 5. Kho file
+
+**Thư mục trên đĩa** (`STORAGE_DRIVER=local`): compose gắn volume `storage` vào `/data/storage` cho `api`, `worker`, `migrate`. API và worker phải dùng chung một thư mục, nên nếu chạy trên nhiều máy thì dùng S3.
+
+**S3** (`STORAGE_DRIVER=s3`):
+
+```env
+STORAGE_DRIVER=s3
+S3_ENDPOINT=http://<máy UniMinIO hoặc Garage>:9000
+S3_REGION=us-east-1
+S3_BUCKET=lms
+S3_ACCESS_KEY=...
+S3_SECRET_KEY=...
+```
+
+Tạo bucket `lms` trước. Mã dùng kiểu đường dẫn (path-style), hợp với MinIO, SeaweedFS và Garage. Bucket không cần mở công khai: học viên chỉ xem video qua API, bằng URL có chữ ký hết hạn sau 5 phút.
+
+## 6. Dựng và chạy
+
+```bash
+cd /opt/lms
+docker compose build
+docker compose run --rm migrate          # tạo bảng
+docker compose up -d
+docker compose logs -f api worker        # xem log khởi động
+```
+
+Log worker có dòng `Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ` là ổn.
+
+**Không chạy lệnh nạp dữ liệu mẫu** (`prisma db seed`) trên máy thật: nó xóa dữ liệu và tạo các tài khoản mẫu dùng chung mật khẩu `Demo@1234`.
+
+## 7. Tạo quản trị đầu tiên
+
+Cơ sở dữ liệu mới chưa có quản trị nào, và chưa có bản ghi đơn vị chủ nền tảng. Thiếu bản ghi này thì tạo khóa học sẽ lỗi.
+
+1. Mở `https://hocvien.example.vn/register`, tạo tài khoản cho người quản trị.
+2. Chạy trong cơ sở dữ liệu `lms` (đổi email cho đúng):
+
+```sql
+INSERT INTO "Organization" (id, name, "isPlatform")
+VALUES (gen_random_uuid(), 'Học Viện LMS', true);
+
+UPDATE "User" SET role = 'ADMIN' WHERE email = 'quantri@donvi.vn';
+```
+
+3. Đăng nhập ở `https://quantri.example.vn`. Từ đây quản trị đổi vai trò cho người khác ở mục **Người dùng**: người đó tự đăng ký ở trang học viên, rồi quản trị đổi sang Giảng viên, Kế toán hoặc Quản lý đơn vị.
+
+Các bước này đã chạy thử trên cơ sở dữ liệu trống ngày 20/12/2026: đăng ký, nâng quyền, đăng nhập và tạo khóa học đều được.
+
+## 8. Nginx và HTTPS
+
+Cấu hình mẫu ở `deploy/nginx/lms.conf`, đã gắn vào dịch vụ `nginx` trong compose.
+
+1. Đổi `hocvien.example.vn` và `quantri.example.vn` thành tên miền thật ở cả ba khối `server`.
+2. Đặt chứng chỉ vào `deploy/tls/`: `hocvien.crt`, `hocvien.key`, `quantri.crt`, `quantri.key`. Dùng chứng chỉ của đơn vị, hoặc Let's Encrypt: khối cổng 80 đã có sẵn đường dẫn `/.well-known/acme-challenge/` trỏ tới `/var/www/acme` (cần gắn thêm thư mục đó vào container nginx nếu dùng cách này).
+3. Back-office chỉ cho phép dải `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. Sửa các dòng `allow` cho khớp mạng nội bộ và dải VPN của bạn.
+4. Khi đã có dải IP do VNPay công bố, bỏ dấu `#` ở dòng `allow ... deny all;` trong khối `location = /api/payments/vnpay/ipn` và điền đúng các IP đó.
+
+Cấu hình có sẵn: chuyển hướng HTTP sang HTTPS, HSTS, giới hạn 20 lần đăng nhập hoặc đăng ký mỗi phút mỗi IP, tải video gốc tới 4 GB qua back-office, không đệm đoạn video HLS.
+
+## 9. Email
+
+```env
+EMAIL_DRIVER=smtp
+SMTP_HOST=smtp.donvi.vn
+SMTP_PORT=587
+SMTP_SECURE=false        # true khi dùng cổng 465
+SMTP_USER=...
+SMTP_PASS=...
+SMTP_FROM="Học Viện LMS <no-reply@donvi.vn>"
+```
+
+Hệ thống gửi: liên kết đặt mật khẩu cho tài khoản nhập từ Excel, lời mời dự án, biên nhận thanh toán, chứng chỉ. Với `EMAIL_DRIVER=mailbox`, email chỉ nằm trong mục Hộp thư mô phỏng của back-office.
+
+## 10. VNPay thật
+
+1. Ký hợp đồng với VNPay để nhận mã TMN (`vnp_TmnCode`) và khóa bí mật (`vnp_HashSecret`) cho môi trường sandbox, rồi cho môi trường thật.
+2. Đăng ký với VNPay IPN URL: `https://hocvien.example.vn/api/payments/vnpay/ipn`. Return URL do hệ thống tự gửi theo từng đơn (`<WEB_ORIGIN>/orders/<mã đơn>`), không cần đăng ký riêng.
+3. Chạy thử sandbox:
+
+```env
+VNPAY_MODE=sandbox
+VNPAY_TMN_CODE=<mã TMN sandbox>
+VNPAY_HASH_SECRET=<khóa sandbox>
+VNPAY_PAY_URL=https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+VNPAY_API_URL=https://sandbox.vnpayment.vn/merchant_webapi/api/transaction
+```
+
+4. Khi bán thật: `VNPAY_MODE=production`, mã TMN và khóa thật, và đổi `VNPAY_PAY_URL`, `VNPAY_API_URL` sang địa chỉ VNPay cấp.
+5. Khởi động lại `api` và `worker` sau mỗi lần đổi `.env`: `docker compose up -d api worker`.
+
+Đơn VNPay giữ 15 phút, đơn chuyển khoản giữ 3 ngày. Mỗi lần worker chạy sau 6 giờ sáng (giờ Việt Nam), nó đối soát mọi đơn VNPay của ngày hôm trước bằng API querydr của VNPay, nếu ngày đó chưa đối soát. Kết quả xem ở mục Đối soát VNPay.
+
+## 11. Hóa đơn điện tử
+
+Hiện chỉ có nhà cung cấp giả lập (`INVOICE_PROVIDER=mock`): sinh số hóa đơn và mã tra cứu, không gửi tới cơ quan thuế. Kết nối VNPT Invoice, Viettel hoặc MISA cần viết thêm một adapter trong `apps/api/src/adapters/` khi có hợp đồng và tài liệu API của nhà cung cấp.
+
+## 12. Nâng cấp phiên bản
+
+```bash
+cd /opt/lms
+git pull
+docker compose build
+docker compose run --rm migrate
+docker compose up -d
+```
+
+Khi nâng cấp cơ sở dữ liệu tạo từ bản trước ngày 20/12/2026 (trước commit c302e94):
+
+- Các khóa học cũ chưa có giảng viên phụ trách, nên chỉ quản trị sửa được. Quản trị vào từng khóa, thẻ **Thông tin và giá**, khung **Giảng viên phụ trách**, chọn người và bấm **Lưu**.
+- Worker tự chuyển khóa giải mã video cũ vào cơ sở dữ liệu (mã hóa bằng `MEDIA_MASTER_KEY`) khi khởi động. Phải đặt `MEDIA_MASTER_KEY` trước lần khởi động đó.
+
+## 13. Sao lưu
+
+Mã chưa có việc sao lưu tự động. Cần lên lịch ở máy chủ những phần sau:
+
+| Phần | Cách sao lưu | Gợi ý tần suất |
+|---|---|---|
+| PostgreSQL | `pg_dump -Fc -h <máy CSDL> -U lms lms > lms-$(date +%F).dump` | Hằng ngày, giữ ít nhất 14 bản |
+| Kho file | Thư mục: sao chép volume `storage` (`docker run --rm -v lms_storage:/s -v /backup:/b alpine tar czf /b/storage-$(date +%F).tgz -C /s .`). S3: bật versioning hoặc sao chép bucket | Hằng ngày |
+| `.env` và `MEDIA_MASTER_KEY` | Lưu trong kho bí mật của đơn vị, ngoài máy chủ | Mỗi lần đổi |
+| Valkey | Không bắt buộc. Mất Valkey chỉ mất tối đa vài chục giây tiến độ xem video chưa ghi xuống CSDL và các việc đang xếp hàng | |
+
+Tên volume thật có tiền tố theo tên thư mục dự án; xem bằng `docker volume ls`.
+
+Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<ngày>.dump`, chép lại kho file, dùng đúng `.env` cũ (nhất là `MEDIA_MASTER_KEY`), rồi `docker compose up -d`.
+
+## 14. Kiểm tra sau khi cài
+
+1. `https://hocvien.example.vn` mở được, không còn dải "Bản demo" ở đầu trang.
+2. Từ ngoài mạng nội bộ, `https://quantri.example.vn` bị chặn (403).
+3. Quản trị đăng nhập được, tạo một khóa học thử.
+4. Giảng viên tải một video ngắn lên Thư viện video; trạng thái chuyển sang **Sẵn sàng** sau vài phút.
+5. Gắn video vào bài, xuất bản, mở bằng tài khoản học viên: video phát được, có hình mờ email.
+6. Mua thử một khóa qua VNPay sandbox: đơn chuyển sang Đã thanh toán và khóa học mở ngay.
+7. Tạo đơn chuyển khoản: mã VietQR hiện đúng tài khoản thật; kế toán bấm **Xác nhận nhận tiền** thì khóa mở.
+8. Học xong một khóa ngắn: chứng chỉ PDF được cấp và gửi email.
+
+## 15. Chưa có trong mã
+
+Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn bị riêng khi triển khai:
+
+- Row Level Security của PostgreSQL.
+- CDN phía trước video.
+- Cấu hình VPN cho back-office (Nginx chỉ lọc theo dải IP).
+- Giám sát (Prometheus, Grafana) và cảnh báo.
+- Sao lưu tự động (mục 13).
+- Nhà cung cấp hóa đơn điện tử thật (mục 11).
+- Quên mật khẩu, đổi mật khẩu, xác minh email. Người dùng quên mật khẩu hiện chưa tự lấy lại được.
+- Trang thanh toán (dòng "Mã thử: GIAM20 ...") và trang nhập mã kích hoạt (dòng "Bản demo: thử ABCD-...") vẫn hiện gợi ý mã thử kể cả khi tắt `DEMO_MODE`. Nên sửa trước khi mở cho người học thật.
