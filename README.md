@@ -64,7 +64,9 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Một dịch vụ cấp quyền học (`EnrollmentService`) cho mọi nguồn, cấp lũy đẳng.
 - Transactional outbox: sự kiện ghi cùng giao dịch, worker đẩy sang BullMQ (`FOR UPDATE SKIP LOCKED`), mỗi bộ xử lý chạy đúng một lần (`ProcessedEvent`).
 - Adapter cho dịch vụ bên ngoài: cổng thanh toán, email (hộp thư mô phỏng hoặc SMTP), kho file (thư mục hoặc S3: UniMinIO, SeaweedFS, Garage), hóa đơn điện tử.
-- Phiên lưu ở máy chủ (cookie httpOnly chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id, phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất, helmet, kiểm tra dữ liệu đầu vào.
+- Phiên lưu ở máy chủ (cookie httpOnly `__Host-` chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id, phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất, helmet, kiểm tra dữ liệu đầu vào.
+- Xác thực hai lớp TOTP cho nhân viên (bắt buộc khi chạy thật, phiên 12 giờ), xác minh email khi đăng ký, quên và đổi mật khẩu (đăng xuất các thiết bị khác).
+- Nhập tệp zip (gói SCORM, Common Cartridge, QTI, Excel) đếm dung lượng giải nén thật, không tin số liệu tệp tự khai; LTI chỉ mở khóa quản trị chọn cho từng nền tảng và không gọi ra địa chỉ nội bộ.
 - Dữ liệu cá nhân theo Luật 91/2025: người học tải toàn bộ dữ liệu của mình; yêu cầu xóa được quản trị ẩn danh hóa, giữ chứng từ kế toán.
 - Nhật ký kiểm toán cho xác nhận tiền, hoàn tiền, đối soát, xuất bản khóa, dự án, đổi vai trò, xóa dữ liệu.
 - Tài liệu API OpenAPI ở `/docs`.
@@ -90,7 +92,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 386 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 430 bước qua HTTP
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
@@ -120,6 +122,10 @@ DEMO_MODE=on pnpm --filter @lms/admin start   # back-office, cổng 3001
 
 pnpm test                                # kiểm thử đơn vị: VNPay, chấm điểm, VietQR
 pnpm smoke                               # kiểm thử đầu-cuối (cần API và worker, chạy trên dữ liệu mẫu vừa nạp)
+# Kiểm thử đầu-cuối cần thêm trong .env của API và worker: các biến BANK_* như .env.example,
+# XAPI_FORWARD_ENDPOINT=http://127.0.0.1:4950/xapi/ XAPI_FORWARD_KEY=k XAPI_FORWARD_SECRET=s XAPI_FORWARD_MS=3000,
+# LTI_GRADE_SYNC_MS=3000 và LTI_ALLOW_INSECURE=on (nền tảng LTI và LRS giả lập chạy ở 127.0.0.1).
+# Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 
 Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`.
@@ -139,7 +145,8 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 ## Chế độ demo và chạy thật
 
 - `DEMO_MODE=on` bật cổng VNPay giả lập, nút đăng nhập tài khoản mẫu và dải "Bản demo" trên trang học viên. Mặc định tắt.
-- Khi `NODE_ENV=production` (các image Docker), API và worker dừng ngay lúc khởi động nếu thiếu `MEDIA_SIGNING_SECRET`, `MEDIA_MASTER_KEY`, `VNPAY_HASH_SECRET`, nếu khóa còn là giá trị mẫu, nếu chưa đặt `VNPAY_MODE`, hoặc nếu dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`. Tạo khóa bằng `openssl rand -hex 32`.
+- Khi `NODE_ENV=production` (các image Docker), phải đặt `DEPLOY_ENV` là `demo`, `staging` hoặc `production`. API và worker dừng ngay lúc khởi động nếu thiếu `MEDIA_SIGNING_SECRET`, `MEDIA_MASTER_KEY`, `VNPAY_HASH_SECRET`, nếu khóa còn là giá trị mẫu, hoặc nếu cấu hình không khớp `DEPLOY_ENV`: chỉ `demo` được bật `DEMO_MODE` và cổng giả lập; `production` bắt buộc VNPay thật, email SMTP, hóa đơn không phải giả lập và xác thực hai lớp cho nhân viên. Tạo khóa bằng `openssl rand -hex 32`.
+- Nginx ghi header `X-LMS-Edge` theo tên miền: API chỉ phục vụ API quản trị qua tên miền quản trị, nội dung gói SCORM và kho xAPI qua tên miền nội dung.
 - Khi có người học thật: tắt `DEMO_MODE`, không nạp dữ liệu mẫu (`db:seed` tạo các tài khoản mật khẩu `Demo@1234`), đặt `WEB_ORIGIN` là địa chỉ https.
 - `CONTENT_ORIGIN` là miền chạy nội dung gói SCORM, cmi5 và kho xAPI. Chạy thật phải là https và khác tên miền trang học, nếu không API dừng lúc khởi động, vì mã trong gói do bên ngoài soạn.
 - `MEDIA_MASTER_KEY` mã hóa khóa giải mã của từng video trong cơ sở dữ liệu. Cần sao lưu khóa này ở nơi an toàn: mất khóa thì phải chuyển mã lại toàn bộ video.

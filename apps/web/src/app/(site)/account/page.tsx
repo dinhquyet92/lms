@@ -1,12 +1,13 @@
 import { redirect } from 'next/navigation';
 import { ROLE_LABEL } from '@lms/ui/format';
 import { AccountActions } from '@/components/AccountActions';
-import { getMe, serverApi } from '@/lib/server';
+import { ChangePassword, VerifyBanner } from '@/components/SecurityForms';
+import { getSession, serverApi } from '@/lib/server';
 
 export const metadata = { title: 'Tài khoản và bảo mật' };
 
 export default async function Account() {
-  const me = await getMe();
+  const { user: me, mfa } = await getSession();
   if (!me) redirect('/login?next=/account');
   const [sessions, del] = await Promise.all([serverApi<any[]>('/me/sessions'), serverApi<any>('/me/delete-request')]);
   return (
@@ -16,6 +17,8 @@ export default async function Account() {
         <h3>Hồ sơ</h3>
         <dl className="kv" style={{ marginTop: 12 }}><dt>Họ tên</dt><dd>{me.fullName}</dd><dt>Email</dt><dd>{me.email}</dd><dt>Vai trò</dt><dd>{ROLE_LABEL[me.role]}</dd></dl>
       </div>
+      {mfa && !mfa.emailVerified && <VerifyBanner />}
+      <ChangePassword />
       <AccountActions sessions={sessions} deleteRequest={del} />
     </div>
   );

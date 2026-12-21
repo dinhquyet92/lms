@@ -8,7 +8,14 @@ const DEMO = [
   ['hocvien@demo.vn', 'Người học', 'Trần Thu Hà'], ['admin@demo.vn', 'Quản trị', 'vào trang quản trị'],
   ['ketoan@demo.vn', 'Kế toán', 'xác nhận chuyển khoản, đối soát'], ['giangvien@demo.vn', 'Giảng viên', 'soạn khóa học'], ['quanly@abc.vn', 'Quản lý đơn vị ABC', 'xem báo cáo dự án'],
 ];
-const safeNext = (n: string | null) => (n && n.startsWith('/') && !n.startsWith('//') ? n : null);
+/** Chỉ quay lại trang cùng nguồn: chặn //trang-la, /\trang-la (trình duyệt hiểu là trang khác) và mọi địa chỉ tuyệt đối. */
+export function safeNext(n: string | null): string | null {
+  if (!n || !n.startsWith('/') || n.startsWith('//') || n.includes('\\')) return null;
+  try {
+    const u = new URL(n, window.location.origin);
+    return u.origin === window.location.origin ? u.pathname + u.search + u.hash : null;
+  } catch { return null; }
+}
 
 export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 'register'; adminUrl: string; demo?: boolean }) {
   const router = useRouter();
@@ -16,14 +23,26 @@ export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 're
   const [f, setF] = useState({ email: '', fullName: '', password: '' });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Tài khoản đã bật xác thực hai lớp: bước 2 nhập mã từ ứng dụng xác thực
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const done = (r: { role?: string }) => {
+    const next = safeNext(sp.get('next'));
+    if (!next && r.role && r.role !== 'LEARNER') { window.location.href = adminUrl; return; }
+    router.push(next ?? '/my-learning'); router.refresh();
+  };
   const submit = async (data = f) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ role?: string }>(`/auth/${mode}`, { body: mode === 'login' ? { email: data.email, password: data.password } : data });
-      const next = safeNext(sp.get('next'));
-      if (!next && r.role && r.role !== 'LEARNER') { window.location.href = adminUrl; return; }
-      router.push(next ?? '/my-learning'); router.refresh();
+      const r = await api<{ role?: string; mfa?: string; ticket?: string }>(`/auth/${mode}`, { body: mode === 'login' ? { email: data.email, password: data.password } : data });
+      if (r.mfa && r.ticket) { setTicket(r.ticket); setBusy(false); return; }
+      done(r);
     } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  const submitCode = async () => {
+    setBusy(true); setErr(null);
+    try { done(await api<{ role?: string }>('/auth/login/totp', { body: { ticket, code } })); }
+    catch (e: any) { setErr(e.message); setBusy(false); if (/đăng nhập lại|hết hạn/.test(e.message)) { setTicket(null); setCode(''); } }
   };
   const q = sp.toString() ? `?${sp}` : '';
   return (
@@ -32,14 +51,25 @@ export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 're
         <div className="card card-pad">
           <h1 style={{ fontSize: 26 }}>{mode === 'login' ? 'Chào mừng bạn trở lại' : 'Tạo tài khoản miễn phí'}</h1>
           <p className="muted" style={{ margin: '6px 0 20px' }}>{mode === 'login' ? 'Đăng nhập để tiếp tục học.' : 'Học thử các khóa miễn phí ngay sau khi đăng ký.'}</p>
-          {err && <div className="notice notice-bad" style={{ marginBottom: 16 }}>{err}</div>}
+          {err && <div className="notice notice-bad" style={{ marginBottom: 16 }} role="alert">{err}</div>}
+          {sp.get('done') === 'reset' && !err && <div className="notice notice-ok" style={{ marginBottom: 16 }}>Đã đặt mật khẩu mới. Hãy đăng nhập lại.</div>}
+          {ticket ? (
+            <form onSubmit={(e) => { e.preventDefault(); void submitCode(); }}>
+              <div className="field"><label className="label" htmlFor="otp">Mã xác thực 6 số</label>
+                <input id="otp" className="input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+                <div className="hint">Mở ứng dụng xác thực trên điện thoại (Google Authenticator, Microsoft Authenticator...) và nhập mã đang hiện.</div></div>
+              <button className="btn btn-lg btn-block" disabled={busy}>{busy ? <span className="spinner" /> : 'Xác nhận'}</button>
+            </form>
+          ) : (
           <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
             {mode === 'register' && <div className="field"><label className="label" htmlFor="fn">Họ và tên</label><input id="fn" className="input" required autoComplete="name" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></div>}
             <div className="field"><label className="label" htmlFor="em">Email</label><input id="em" className="input" type="email" required autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
             <div className="field"><label className="label" htmlFor="pw">Mật khẩu</label><input id="pw" className="input" type="password" required minLength={mode === 'register' ? 8 : 1} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
               {mode === 'register' && <div className="hint">Ít nhất 8 ký tự</div>}</div>
             <button className="btn btn-lg btn-block" disabled={busy}>{busy ? <span className="spinner" /> : mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</button>
+            {mode === 'login' && <p className="small" style={{ marginTop: 12, textAlign: 'right' }}><Link href="/forgot">Quên mật khẩu?</Link></p>}
           </form>
+          )}
           <p className="small muted" style={{ marginTop: 16, textAlign: 'center' }}>
             {mode === 'login' ? <>Chưa có tài khoản? <Link href={`/register${q}`}>Đăng ký</Link></> : <>Đã có tài khoản? <Link href={`/login${q}`}>Đăng nhập</Link></>}
           </p>

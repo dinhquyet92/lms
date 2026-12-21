@@ -10,6 +10,17 @@ export const isProduction = () => process.env.NODE_ENV === 'production';
 /** DEMO_MODE=on: bật cổng VNPay giả lập và nút đăng nhập tài khoản mẫu. Mặc định tắt. */
 export const demoMode = () => process.env.DEMO_MODE === 'on';
 
+/**
+ * Xác thực hai lớp cho nhân viên (mọi vai trò trừ học viên) khi vào back-office:
+ * required = phải bật TOTP mới dùng được API /admin; optional = ai đã bật thì phải nhập mã.
+ * Mặc định required khi chạy thật (trừ máy demo), optional trên máy lập trình.
+ */
+export function staffMfaMode(): 'required' | 'optional' {
+  const v = process.env.STAFF_MFA;
+  if (v === 'required' || v === 'optional') return v;
+  return isProduction() && !demoMode() ? 'required' : 'optional';
+}
+
 const SAMPLE_VALUES = new Set([
   'dev-only', 'doi-chuoi-nay-khi-chay-that', 'demo-secret-change-me-0123456789abcdef', 'change-me', 'changeme',
 ]);
@@ -60,22 +71,51 @@ function fail(name: string, hint = 'đặt một chuỗi ngẫu nhiên đủ dà
   throw new Error(`Cấu hình thiếu hoặc không an toàn: ${name} (${hint})`);
 }
 
-/** Gọi lúc khởi động API và worker: dừng ngay nếu cấu hình chạy thật chưa an toàn, thay vì lỗi lúc có người dùng. */
-export function assertRuntimeConfig() {
-  if (!isProduction()) return;
+/**
+ * Môi trường triển khai, bắt buộc khi NODE_ENV=production:
+ * - demo: máy demo, được bật DEMO_MODE (cổng VNPay giả lập, tài khoản mẫu), không có người học thật.
+ * - staging: thử với VNPay sandbox, chưa nhận tiền thật; không được bật DEMO_MODE.
+ * - production: nhận người học và tiền thật; mọi thứ giả lập đều bị từ chối.
+ */
+export type DeployEnv = 'demo' | 'staging' | 'production';
+export function deployEnv(): DeployEnv | null {
+  const v = process.env.DEPLOY_ENV;
+  return v === 'demo' || v === 'staging' || v === 'production' ? v : null;
+}
+
+/** Danh sách lỗi cấu hình khi chạy thật (NODE_ENV=production). Tách riêng để kiểm thử. */
+export function runtimeConfigProblems(): string[] {
+  if (!isProduction()) return [];
   const problems: string[] = [];
   for (const check of [vnpayHashSecret, mediaSigningSecret, mediaMasterKey, vnpayMode]) {
     try { check(); } catch (e: any) { problems.push(e.message); }
   }
-  if (process.env.VNPAY_MODE === 'mock' && !demoMode()) problems.push('VNPAY_MODE=mock chỉ được dùng khi DEMO_MODE=on');
-  if (!process.env.WEB_ORIGIN?.startsWith('https://') && !demoMode()) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
-  if (!demoMode()) {
-    // Gói SCORM, cmi5 chạy mã của bên thứ ba: phải ở miền khác trang học để không đọc được cookie phiên.
-    const content = process.env.CONTENT_ORIGIN ?? '';
-    let sameHost = true;
-    try { sameHost = new URL(content).hostname === new URL(process.env.WEB_ORIGIN ?? '').hostname; } catch { /* để kiểm tra bên dưới báo */ }
-    if (!content.startsWith('https://')) problems.push('CONTENT_ORIGIN phải là địa chỉ https:// của miền phục vụ nội dung gói (SCORM, cmi5)');
-    else if (sameHost) problems.push('CONTENT_ORIGIN phải là tên miền khác WEB_ORIGIN (ví dụ https://noidung.tenmien.vn)');
+  const env = deployEnv();
+  if (!env) problems.push('DEPLOY_ENV phải là demo, staging hoặc production');
+  if (demoMode() && env !== 'demo') problems.push('DEMO_MODE=on chỉ được dùng khi DEPLOY_ENV=demo');
+  if (process.env.VNPAY_MODE === 'mock' && !(demoMode() && env === 'demo')) problems.push('VNPAY_MODE=mock chỉ được dùng khi DEPLOY_ENV=demo và DEMO_MODE=on');
+  if (env === 'production') {
+    if (process.env.VNPAY_MODE !== 'production') problems.push('DEPLOY_ENV=production cần VNPAY_MODE=production (sandbox để thử, không nhận tiền thật)');
+    for (const k of ['VNPAY_PAY_URL', 'VNPAY_API_URL']) {
+      const u = process.env[k] ?? '';
+      if (!u.startsWith('https://') || /sandbox/i.test(u)) problems.push(`${k} phải là địa chỉ https:// của cổng VNPay thật do VNPay cấp`);
+    }
+    if ((process.env.INVOICE_PROVIDER ?? 'mock') === 'mock') problems.push('INVOICE_PROVIDER=mock phát hóa đơn giả; khi chạy thật dùng nhà cung cấp thật, hoặc none để kế toán xuất hóa đơn ngoài hệ thống');
+    if (process.env.EMAIL_DRIVER !== 'smtp') problems.push('DEPLOY_ENV=production cần EMAIL_DRIVER=smtp (hộp thư mô phỏng không gửi thư thật)');
+    if (process.env.STAFF_MFA === 'optional') problems.push('STAFF_MFA=optional không được dùng khi DEPLOY_ENV=production');
   }
+  if (!process.env.WEB_ORIGIN?.startsWith('https://')) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
+  // Gói SCORM, cmi5 chạy mã của bên thứ ba: luôn phải ở miền khác trang học (kể cả máy demo) để không đọc được phiên đăng nhập.
+  const content = process.env.CONTENT_ORIGIN ?? '';
+  let sameHost = true;
+  try { sameHost = new URL(content).hostname === new URL(process.env.WEB_ORIGIN ?? '').hostname; } catch { /* báo ở dưới */ }
+  if (!content.startsWith('https://')) problems.push('CONTENT_ORIGIN phải là địa chỉ https:// của miền phục vụ nội dung gói (SCORM, cmi5)');
+  else if (sameHost) problems.push('CONTENT_ORIGIN phải là tên miền khác WEB_ORIGIN (ví dụ https://noidung.tenmien.vn)');
+  return problems;
+}
+
+/** Gọi lúc khởi động API và worker: dừng ngay nếu cấu hình chạy thật chưa an toàn, thay vì lỗi lúc có người dùng. */
+export function assertRuntimeConfig() {
+  const problems = runtimeConfigProblems();
   if (problems.length) throw new Error(`Không khởi động được:\n- ${problems.join('\n- ')}`);
 }

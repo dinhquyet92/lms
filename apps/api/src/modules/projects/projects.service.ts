@@ -1,5 +1,6 @@
 import { SETUP_TOKEN_TTL_MS } from '../identity/identity.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertXlsxSafe } from '../../common/zip-limits.js';
 import ExcelJS from 'exceljs';
 import { PrismaService, type Tx } from '../../common/prisma.service.js';
 import { OutboxService } from '../../common/outbox.service.js';
@@ -117,6 +118,7 @@ export class ProjectsService {
   async importExcel(actor: AuthUser, projectId: string, buf: Buffer) {
     const wb = new ExcelJS.Workbook();
     try {
+      await assertXlsxSafe(buf);
       await wb.xlsx.load(buf as any);
     } catch {
       throw new BadRequestException('Không đọc được file. Hãy dùng file .xlsx theo mẫu.');
@@ -151,6 +153,13 @@ export class ProjectsService {
           setupToken = randomToken();
           user = await tx.user.create({ data: { id: newId(), email: r.email, fullName: r.fullName || r.email, orgId: p.orgId, setupTokenHash: sha256(setupToken), setupTokenExpiresAt: new Date(Date.now() + SETUP_TOKEN_TTL_MS) } });
           result.newAccounts++;
+        } else if (!user.emailVerifiedAt && user.passwordHash && !user.deletedAt) {
+          // Tài khoản tự đăng ký nhưng chưa xác minh email: có thể do người khác đăng ký trước bằng email nhân viên.
+          // Lấy lại cho chủ hộp thư: bỏ mật khẩu, đăng xuất mọi thiết bị, gửi liên kết đặt mật khẩu vào chính email đó.
+          setupToken = randomToken();
+          user = await tx.user.update({ where: { id: user.id }, data: { passwordHash: null, emailVerifyTokenHash: null, setupTokenHash: sha256(setupToken), setupTokenExpiresAt: new Date(Date.now() + SETUP_TOKEN_TTL_MS) } });
+          await tx.session.deleteMany({ where: { userId: user.id } });
+          await this.audit.log(actor, 'user.reclaim_unverified', 'User', user.id, { projectId }, tx);
         }
         await tx.projectMember.upsert({
           where: { projectId_email: { projectId, email: r.email } },

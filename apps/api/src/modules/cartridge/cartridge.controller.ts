@@ -15,6 +15,7 @@ import { RESOURCE_TYPES, slugify } from '../catalog/authoring.controller.js';
 import { sendDownload } from '../learning/learning.controller.js';
 import { webOrigin } from '../packages/token.js';
 import { exportCc, importCc } from './cc.js';
+import { withImportSlot } from '../../common/zip-limits.js';
 
 @Roles('INSTRUCTOR') @Controller('admin')
 export class CartridgeController {
@@ -55,7 +56,7 @@ export class CartridgeController {
     if (!file) throw new BadRequestException('Chưa chọn tệp .imscc');
     try {
       let cc;
-      try { cc = await importCc(await readFile(file.path)); } catch (e: any) { throw new BadRequestException(e.message); }
+      try { cc = await withImportSlot(async () => importCc(await readFile(file.path))); } catch (e: any) { throw new BadRequestException(e.message); }
       const skipped = [...cc.skipped];
       let slug = slugify(cc.title) || 'khoa-hoc';
       if (await this.prisma.course.findUnique({ where: { slug } })) slug = `${slug}-${Date.now().toString(36)}`;

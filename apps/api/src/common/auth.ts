@@ -3,12 +3,56 @@ import {
   UnauthorizedException, createParamDecorator,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { Role } from '../generated/prisma/enums.js';
 import { PrismaService } from './prisma.service.js';
 import { sha256 } from './ids.js';
+import { staffMfaMode } from './config.js';
 
-export const SESSION_COOKIE = 'lms_sid';
+/**
+ * Tên cookie phiên. Khi chạy thật dùng tiền tố __Host- : trình duyệt chỉ nhận cookie này khi có Secure, Path=/
+ * và không có Domain, nên trang ở tên miền con khác (ví dụ miền nội dung gói) không ghi đè được phiên của trang học.
+ */
+export const SESSION_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-lms_sid' : 'lms_sid';
+
+/** Phiên của nhân viên ngắn hơn phiên học viên. */
+export const STAFF_SESSION_HOURS = 12;
+export const isStaffRole = (r: Role) => r !== 'LEARNER';
+/** Đường dẫn back-office: mọi API quản trị, soạn khóa, chấm bài, bán hàng đều nằm dưới /admin. */
+export const isBackofficePath = (p: string) => p === '/admin' || p.startsWith('/admin/');
+/** Đường dẫn chạy nội dung bên thứ ba: gói SCORM, cmi5 và kho xAPI. */
+export const isContentPath = (p: string) => p === '/pkg' || p.startsWith('/pkg/') || p === '/xapi' || p.startsWith('/xapi/');
+
+/**
+ * Nginx ghi header X-LMS-Edge theo tên miền khách gọi vào (ghi đè giá trị khách gửi):
+ * public (trang học viên), backoffice (quản trị, sau VPN), content (miền nội dung gói).
+ * API chỉ phục vụ /admin qua backoffice và /pkg, /xapi qua content, kể cả khi Nginx lỡ cấu hình chuyển tiếp nhầm.
+ * Yêu cầu không có header là gọi nội bộ (máy chủ Next gọi thẳng API trong mạng Docker).
+ */
+export type Edge = 'public' | 'backoffice' | 'content';
+export function edgeAllows(edge: string | undefined, path: string): boolean {
+  if (edge === undefined) return true;
+  const docs = path === '/docs' || path.startsWith('/docs/') || path.startsWith('/docs-json');
+  if (edge === 'public') return !isBackofficePath(path) && !isContentPath(path) && !docs;
+  if (edge === 'backoffice') return !isContentPath(path);
+  if (edge === 'content') return isContentPath(path);
+  return false;
+}
+export function edgeFilter(req: Request, res: Response, next: NextFunction) {
+  const edge = req.headers['x-lms-edge'];
+  if (!edgeAllows(Array.isArray(edge) ? edge[0] : edge, req.path)) {
+    res.status(404).json({ statusCode: 404, message: 'Không tìm thấy' });
+    return;
+  }
+  next();
+}
+
+/** Nhân viên vào back-office phải qua bước TOTP khi chế độ bắt buộc, hoặc khi chính họ đã bật TOTP. */
+export function mfaBlocks(role: Role, path: string, totpEnabled: boolean, sessionMfaAt: Date | null, mode = staffMfaMode()) {
+  if (!isStaffRole(role) || !isBackofficePath(path)) return false;
+  if (sessionMfaAt) return false;
+  return mode === 'required' || totpEnabled;
+}
 
 export interface AuthUser {
   id: string;
@@ -59,7 +103,11 @@ export class SessionGuard implements CanActivate {
         // cập nhật "lần cuối dùng" tối đa mỗi 5 phút để không ghi DB mỗi yêu cầu
         if (Date.now() - s.lastSeenAt.getTime() > 300_000) void this.prisma.session.update({ where: { id: s.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
         (req as any).sessionId = s.id;
+        (req as any).sessionMfaAt = s.mfaAt;
         req.user = { id: u.id, email: u.email, fullName: u.fullName, role: u.role, orgId: u.orgId };
+        if (mfaBlocks(u.role, req.path, !!u.totpEnabledAt, s.mfaAt)) {
+          throw new ForbiddenException({ statusCode: 403, code: 'MFA_REQUIRED', message: 'Cần xác thực hai lớp trước khi vào trang quản trị' });
+        }
       }
     }
     if (isPublic) return true;

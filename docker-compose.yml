@@ -1,8 +1,9 @@
 # Chạy đủ bộ LMS trên một máy: PostgreSQL, Valkey, API, worker, web học viên, back-office, Nginx.
 #   cp apps/api/.env.example .env
-#   Điền MEDIA_SIGNING_SECRET, MEDIA_MASTER_KEY, VNPAY_HASH_SECRET (openssl rand -hex 32), WEB_ORIGIN, CONTENT_ORIGIN.
-#   API và worker chạy NODE_ENV=production nên sẽ dừng ngay nếu thiếu khóa hoặc khóa còn là giá trị mẫu.
-#   DEMO_MODE=on để chạy demo với cổng VNPay giả lập và tài khoản mẫu; tắt khi có người học thật.
+#   Điền MEDIA_SIGNING_SECRET, MEDIA_MASTER_KEY, VNPAY_HASH_SECRET (openssl rand -hex 32), WEB_ORIGIN, CONTENT_ORIGIN, DEPLOY_ENV.
+#   API và worker chạy NODE_ENV=production nên sẽ dừng ngay nếu thiếu khóa, khóa còn là giá trị mẫu, hoặc cấu hình
+#   không khớp DEPLOY_ENV (demo | staging | production; xem apps/api/.env.example).
+#   DEMO_MODE=on chỉ dùng với DEPLOY_ENV=demo (cổng VNPay giả lập, tài khoản mẫu); không bao giờ bật khi có người học thật.
 #   docker compose up -d --build
 #   docker compose run --rm migrate          # tạo bảng
 #   docker compose run --rm migrate pnpm --filter @lms/api exec prisma db seed   # nạp dữ liệu mẫu (tùy chọn)

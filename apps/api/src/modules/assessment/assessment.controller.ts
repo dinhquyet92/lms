@@ -20,6 +20,7 @@ import { gradeAttempt, normalizeQuestion } from './grade.js';
 import { applyResult, bestScores, weightedGrade } from './gradebook.js';
 import { exportExcel, exportQti, importExcel, importQti } from './bankio.js';
 import { sendDownload } from '../learning/learning.controller.js';
+import { withImportSlot } from '../../common/zip-limits.js';
 
 class GradeAttemptDto {
   /** Điểm giảng viên cho các câu tự luận: { [questionId]: điểm } */
@@ -153,8 +154,8 @@ export class AssessmentController {
       const buf = await readFile(file.path);
       let r;
       try {
-        if (/\.xlsx$/i.test(file.originalname)) r = await importExcel(buf);
-        else if (/\.(zip|xml)$/i.test(file.originalname)) r = await importQti(buf, file.originalname);
+        if (/\.xlsx$/i.test(file.originalname)) r = await withImportSlot(() => importExcel(buf));
+        else if (/\.(zip|xml)$/i.test(file.originalname)) r = await withImportSlot(() => importQti(buf, file.originalname));
         else throw new Error('Chỉ nhận gói QTI (.zip, .xml) hoặc tệp Excel (.xlsx)');
       } catch (e: any) { throw new BadRequestException(e.message); }
       const extra = tag?.trim() ? [tag.trim().slice(0, 40)] : [];

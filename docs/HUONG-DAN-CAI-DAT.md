@@ -50,7 +50,8 @@ openssl rand -hex 32
 
 | Biến | Giá trị |
 |---|---|
-| `DEMO_MODE` | Để trống. `on` chỉ dùng cho bản demo: bật cổng VNPay giả lập và nút đăng nhập tài khoản mẫu |
+| `DEPLOY_ENV` | `production` khi có người học và tiền thật; `staging` khi thử với VNPay sandbox; `demo` cho máy demo. API và worker không khởi động nếu thiếu, hoặc nếu cấu hình không khớp (bảng dưới) |
+| `DEMO_MODE` | Để trống. `on` chỉ dùng khi `DEPLOY_ENV=demo`: bật cổng VNPay giả lập và nút đăng nhập tài khoản mẫu |
 | `WEB_ORIGIN` | `https://hocvien.example.vn`. Dùng cho Return URL VNPay, liên kết trong email, mã QR chứng chỉ. Phải là `https://` |
 | `DATABASE_URL` | `postgresql://lms:<mật khẩu>@<máy CSDL>:5432/lms` |
 | `MEDIA_SIGNING_SECRET` | Chuỗi ngẫu nhiên, ít nhất 32 ký tự. Ký URL video |
@@ -58,7 +59,17 @@ openssl rand -hex 32
 | `VNPAY_MODE` | `sandbox` khi thử với VNPay, `production` khi bán thật |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | Do VNPay cấp |
 | `ADMIN_URL` | `https://quantri.example.vn` (nút "Trang quản trị" trên trang học viên) |
-| `CONTENT_ORIGIN` | `https://noidung.example.vn`. Miền phục vụ gói SCORM, cmi5 và kho xAPI. Phải là `https://` và khác tên miền của `WEB_ORIGIN`, vì mã trong gói do bên ngoài soạn |
+| `CONTENT_ORIGIN` | `https://noidung.example.vn`. Miền phục vụ gói SCORM, cmi5 và kho xAPI. Phải là `https://` và khác tên miền của `WEB_ORIGIN`, vì mã trong gói do bên ngoài soạn. Áp dụng cả với máy demo. Nên dùng một tên miền gốc khác hẳn (ví dụ `noidung-lms.vn`) để mã trong gói không đặt được cookie cho trang học |
+
+Kiểm tra theo `DEPLOY_ENV` lúc khởi động:
+
+| | `demo` | `staging` | `production` |
+|---|---|---|---|
+| `DEMO_MODE=on` | được | không | không |
+| `VNPAY_MODE` | `mock`, `sandbox`, `production` | `sandbox`, `production` | chỉ `production`, `VNPAY_PAY_URL` và `VNPAY_API_URL` là địa chỉ https thật (không chứa "sandbox") |
+| `INVOICE_PROVIDER=mock` | được | được | không; dùng nhà cung cấp thật, hoặc `none` để kế toán xuất hóa đơn ngoài hệ thống |
+| `EMAIL_DRIVER` | tùy | tùy | chỉ `smtp` |
+| `STAFF_MFA` | mặc định `optional` khi bật `DEMO_MODE`, ngược lại `required` | `required` | `required` (không nhận `optional`) |
 
 Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, `WEB_ORIGIN` không phải `https://`, hoặc `CONTENT_ORIGIN` không phải `https://` hay trùng tên miền với `WEB_ORIGIN`. Log ghi rõ khóa nào sai.
 
@@ -77,7 +88,9 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `STORAGE_DRIVER` | `local` | `local` (thư mục `STORAGE_DIR`) hoặc `s3` (mục 5) |
 | `BANK_NAME`, `BANK_BIN`, `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | Tài khoản mẫu | Tài khoản nhận chuyển khoản, in trên mã VietQR. `BANK_BIN` là mã BIN của ngân hàng theo NAPAS |
 | `BANK_IS_SAMPLE` | `true` | Đặt `false` khi dùng tài khoản thật để ẩn dòng cảnh báo "tài khoản mẫu" |
-| `INVOICE_PROVIDER` | `mock` | Hiện chỉ có nhà cung cấp giả lập (mục 11) |
+| `INVOICE_PROVIDER` | `mock` | `mock` (giả lập, chỉ demo và staging) hoặc `none` (hệ thống không tự xuất hóa đơn; kế toán xuất ngoài). Mục 11 |
+| `STAFF_MFA` | `required` khi chạy thật | Xác thực hai lớp cho nhân viên (mục 7a) |
+| `TOTP_ISSUER` | `Học Viện LMS` | Tên hiện trong ứng dụng xác thực trên điện thoại |
 | `INVOICE_ISSUE_AT` | `payment` | `payment`: xuất hóa đơn khi thanh toán; `completion`: khi học xong |
 | `HEARTBEAT_FLUSH_MS` | 30000 | Chu kỳ ghi tiến độ xem video từ Valkey xuống PostgreSQL |
 | `CERT_FONT`, `CERT_FONT_BOLD` | Trống | Đường dẫn phông TTF có tiếng Việt cho chứng chỉ; trống thì dùng DejaVu Sans |
@@ -146,7 +159,19 @@ VALUES (gen_random_uuid(), 'Học Viện LMS', true);
 UPDATE "User" SET role = 'ADMIN' WHERE email = 'quantri@donvi.vn';
 ```
 
-3. Đăng nhập ở `https://quantri.example.vn`. Từ đây quản trị đổi vai trò cho người khác ở mục **Người dùng**: người đó tự đăng ký ở trang học viên, rồi quản trị đổi sang Giảng viên, Kế toán hoặc Quản lý đơn vị.
+3. Đăng nhập ở `https://quantri.example.vn`. Lần đầu, trang quản trị chuyển sang trang **Xác thực hai lớp**: quét mã QR bằng ứng dụng xác thực trên điện thoại (Google Authenticator, Microsoft Authenticator, 1Password...) và nhập mã 6 số. Từ đây quản trị đổi vai trò cho người khác ở mục **Người dùng**: người đó tự đăng ký ở trang học viên, rồi quản trị đổi sang Giảng viên, Kế toán hoặc Quản lý đơn vị.
+
+### 7a. Xác thực hai lớp cho nhân viên
+
+- Khi chạy thật (`STAFF_MFA=required`), mọi tài khoản không phải học viên phải bật mã TOTP trước khi dùng API quản trị. Chưa bật thì back-office tự chuyển sang trang bật mã.
+- Đã bật thì mỗi lần đăng nhập phải nhập thêm mã 6 số. Phiên của nhân viên hết hạn sau 12 giờ (học viên 14 ngày).
+- Mất hoặc đổi điện thoại: một quản trị khác vào **Người dùng**, cột **Xác thực hai lớp**, bấm **Đặt lại**. Người đó bị đăng xuất mọi thiết bị và bật lại mã khi đăng nhập.
+- Nên có ít nhất hai quản trị. Nếu quản trị duy nhất mất điện thoại, chạy trong cơ sở dữ liệu (đổi email):
+
+```sql
+UPDATE "User" SET "totpSecret" = NULL, "totpEnabledAt" = NULL, "totpLastStep" = NULL WHERE email = 'quantri@donvi.vn';
+DELETE FROM "Session" WHERE "userId" = (SELECT id FROM "User" WHERE email = 'quantri@donvi.vn');
+```
 
 Các bước này đã chạy thử trên cơ sở dữ liệu trống ngày 20/12/2026: đăng ký, nâng quyền, đăng nhập và tạo khóa học đều được.
 
@@ -158,6 +183,7 @@ Cấu hình mẫu ở `deploy/nginx/lms.conf`, đã gắn vào dịch vụ `ngin
 2. Đặt chứng chỉ vào `deploy/tls/`: `hocvien.crt`, `hocvien.key`, `quantri.crt`, `quantri.key`, `noidung.crt`, `noidung.key`. Dùng chứng chỉ của đơn vị, hoặc Let's Encrypt: khối cổng 80 đã có sẵn đường dẫn `/.well-known/acme-challenge/` trỏ tới `/var/www/acme` (cần gắn thêm thư mục đó vào container nginx nếu dùng cách này).
 3. Back-office chỉ cho phép dải `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. Sửa các dòng `allow` cho khớp mạng nội bộ và dải VPN của bạn.
 4. Khi đã có dải IP do VNPay công bố, bỏ dấu `#` ở dòng `allow ... deny all;` trong khối `location = /api/payments/vnpay/ipn` và điền đúng các IP đó.
+5. Giữ nguyên các dòng `proxy_set_header X-LMS-Edge ...` ở mỗi khối `server`. API dựa vào header này để chỉ phục vụ API quản trị (`/admin`) qua tên miền quản trị và nội dung gói, kho xAPI (`/pkg`, `/xapi`) qua tên miền nội dung; Nginx ghi đè giá trị khách gửi lên. Nếu thêm `proxy_set_header` trong một `location`, chép lại cả dòng `X-LMS-Edge` vào đó, vì Nginx không kế thừa các dòng này. Không mở cổng 4000 của API ra ngoài; mọi truy cập phải đi qua Nginx.
 
 Cấu hình có sẵn: chuyển hướng HTTP sang HTTPS, HSTS, giới hạn 20 lần đăng nhập hoặc đăng ký mỗi phút mỗi IP, tải video gốc tới 4 GB qua back-office, không đệm đoạn video HLS.
 
@@ -173,7 +199,7 @@ SMTP_PASS=...
 SMTP_FROM="Học Viện LMS <no-reply@donvi.vn>"
 ```
 
-Hệ thống gửi: liên kết đặt mật khẩu cho tài khoản nhập từ Excel, lời mời dự án, biên nhận thanh toán, chứng chỉ. Với `EMAIL_DRIVER=mailbox`, email chỉ nằm trong mục Hộp thư mô phỏng của back-office.
+Hệ thống gửi: xác minh email khi đăng ký, liên kết đặt lại mật khẩu (quên mật khẩu), liên kết đặt mật khẩu cho tài khoản nhập từ Excel, lời mời dự án, biên nhận thanh toán, chứng chỉ. `DEPLOY_ENV=production` bắt buộc `EMAIL_DRIVER=smtp`. Với `EMAIL_DRIVER=mailbox`, email chỉ nằm trong mục Hộp thư mô phỏng của back-office.
 
 ## 10. VNPay thật
 
@@ -196,7 +222,7 @@ VNPAY_API_URL=https://sandbox.vnpayment.vn/merchant_webapi/api/transaction
 
 ## 11. Hóa đơn điện tử
 
-Hiện chỉ có nhà cung cấp giả lập (`INVOICE_PROVIDER=mock`): sinh số hóa đơn và mã tra cứu, không gửi tới cơ quan thuế. Kết nối VNPT Invoice, Viettel hoặc MISA cần viết thêm một adapter trong `apps/api/src/adapters/` khi có hợp đồng và tài liệu API của nhà cung cấp.
+Hiện chỉ có nhà cung cấp giả lập (`INVOICE_PROVIDER=mock`): sinh số hóa đơn và mã tra cứu, không gửi tới cơ quan thuế, nên `DEPLOY_ENV=production` không nhận giá trị này. Khi chưa có hợp đồng, đặt `INVOICE_PROVIDER=none`: hệ thống không tạo hóa đơn, kế toán xuất hóa đơn ở phần mềm đang dùng. Kết nối VNPT Invoice, Viettel hoặc MISA cần viết thêm một adapter trong `apps/api/src/adapters/` khi có hợp đồng và tài liệu API của nhà cung cấp.
 
 ## 12. Nâng cấp phiên bản
 
@@ -214,6 +240,15 @@ Khi nâng cấp cơ sở dữ liệu tạo từ bản trước ngày 20/12/2026 
 - Worker tự chuyển khóa giải mã video cũ vào cơ sở dữ liệu (mã hóa bằng `MEDIA_MASTER_KEY`) khi khởi động. Phải đặt `MEDIA_MASTER_KEY` trước lần khởi động đó.
 
 Khi nâng cấp từ bản trước ngày 21/12/2026 (trước commit b1f66b4): `docker compose run --rm migrate` chạy thêm các migration học liệu theo chuẩn (giai đoạn 1 đến 4). Cần thêm `CONTENT_ORIGIN`, một tên miền nội dung trên Nginx và chứng chỉ của nó (mục 3 và mục 8) trước khi khởi động lại.
+
+Khi nâng cấp từ bản trước commit đợt sửa bảo mật 1 (21/12/2026):
+
+- `docker compose run --rm migrate` thêm cột xác minh email, xác thực hai lớp, danh sách khóa cho nền tảng LTI. Tài khoản đã có mật khẩu được coi là đã xác minh email.
+- Thêm `DEPLOY_ENV` vào `.env` (mục 3) trước khi khởi động lại; thiếu thì API và worker không chạy.
+- Chép lại `deploy/nginx/lms.conf` mới (có header `X-LMS-Edge`), nếu không API quản trị vẫn mở ra tên miền học viên.
+- Cookie phiên đổi tên thành `__Host-lms_sid`: mọi người bị đăng xuất một lần.
+- Nhân viên phải bật xác thực hai lớp ở lần đăng nhập tiếp theo (mục 7a).
+- Nền tảng LTI đã đăng ký chưa có khóa nào được mở: quản trị vào **Kết nối LTI**, bấm **Chọn khóa** ở từng nền tảng. Địa chỉ đăng nhập, token, JWKS của nền tảng phải là `https://` và trỏ tới địa chỉ công cộng.
 
 ## 13. Sao lưu
 
@@ -233,7 +268,7 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 ## 14. Kiểm tra sau khi cài
 
 1. `https://hocvien.example.vn` mở được, không còn dải "Bản demo" ở đầu trang, và trang thanh toán, trang nhập mã kích hoạt không còn gợi ý mã thử.
-2. Từ ngoài mạng nội bộ, `https://quantri.example.vn` bị chặn (403).
+2. Từ ngoài mạng nội bộ, `https://quantri.example.vn` bị chặn (403). `https://hocvien.example.vn/api/admin/users` và `https://hocvien.example.vn/api/docs` trả 404.
 3. Quản trị đăng nhập được, tạo một khóa học thử.
 4. Giảng viên tải một video ngắn lên Thư viện video; trạng thái chuyển sang **Sẵn sàng** sau vài phút.
 5. Gắn video vào bài, xuất bản, mở bằng tài khoản học viên: video phát được, có hình mờ email.
@@ -241,7 +276,8 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 7. Tạo đơn chuyển khoản: mã VietQR hiện đúng tài khoản thật; kế toán bấm **Xác nhận nhận tiền** thì khóa mở.
 8. Học xong một khóa ngắn: chứng chỉ PDF được cấp và gửi email. Trang xác minh chứng chỉ có huy hiệu, bấm **Tải huy hiệu đã ký** tải được tệp.
 9. Tải gói mẫu `apps/api/samples/mat-khau-scorm12.zip` vào một bài loại **Gói SCORM, cmi5**, xuất bản, mở bằng tài khoản học viên: nội dung hiện trong khung, học xong thì bài được đánh dấu hoàn thành.
-10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI.
+10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI. `https://hocvien.example.vn/api/xapi/about` trả 404.
+11. Đăng ký một tài khoản học viên mới: có email xác minh. Bấm **Quên mật khẩu** ở trang đăng nhập: có email đặt lại, đặt xong thì đăng nhập bằng mật khẩu mới được.
 
 ## 15. Chưa có trong mã
 
@@ -253,4 +289,4 @@ Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn b�
 - Giám sát (Prometheus, Grafana) và cảnh báo.
 - Sao lưu tự động (mục 13).
 - Nhà cung cấp hóa đơn điện tử thật (mục 11).
-- Quên mật khẩu, đổi mật khẩu, xác minh email. Người dùng quên mật khẩu hiện chưa tự lấy lại được.
+- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 2 trở đi): luồng tiền (trả trùng một khóa, kiểm soát xác nhận chuyển khoản, hủy hóa đơn khi hoàn tiền), xóa dữ liệu cá nhân trọn vẹn, giới hạn tần suất theo tài khoản.

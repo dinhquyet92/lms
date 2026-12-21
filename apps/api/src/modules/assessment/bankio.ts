@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { assertXlsxSafe, loadZipSafely, SMALL_ZIP } from '../../common/zip-limits.js';
 import { XMLParser } from 'fast-xml-parser';
 import { newId } from '../../common/ids.js';
 import { normalizeQuestion, TRUE_FALSE_OPTIONS } from './grade.js';
@@ -169,8 +170,7 @@ export async function importQti(buf: Buffer, filename: string): Promise<ImportRe
   const out: ImportResult = { questions: [], skipped: [] };
   const files: { name: string; xml: string }[] = [];
   if (/\.zip$/i.test(filename)) {
-    let zip: JSZip;
-    try { zip = await JSZip.loadAsync(buf); } catch { throw new Error('Không mở được tệp ZIP'); }
+    const { zip } = await loadZipSafely(buf, SMALL_ZIP, 'Không mở được tệp ZIP');
     const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
     if (names.length > 2000) throw new Error('Gói có quá nhiều tệp');
     const man = names.find((n) => /(^|\/)imsmanifest\.xml$/i.test(n));
@@ -236,6 +236,7 @@ export async function exportExcel(questions: VQuestion[], template = false) {
 }
 
 export async function importExcel(buf: Buffer): Promise<ImportResult> {
+  await assertXlsxSafe(buf);
   const wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(buf as any); } catch { throw new Error('Không đọc được tệp Excel'); }
   const ws = wb.getWorksheet('Câu hỏi') ?? wb.worksheets[0];

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3, BookOpen, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
+  BarChart3, BookOpen, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
@@ -31,6 +31,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { href: '/xapi', label: 'Kho xAPI', icon: Database, roles: ['ADMIN'] },
     { href: '/audit', label: 'Nhật ký thao tác', icon: History, roles: ['ADMIN'] },
   ] },
+  { title: 'Tài khoản', items: [{ href: '/security', label: 'Xác thực hai lớp', icon: KeyRound, roles: ['ADMIN', 'ACCOUNTANT', 'INSTRUCTOR', 'ORG_MANAGER'] }] },
 ];
 
 export function Sidebar({ me, siteUrl, badges }: { me: { fullName: string; email: string; role: string }; siteUrl: string; badges: Record<string, number> }) {

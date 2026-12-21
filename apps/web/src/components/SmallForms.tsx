@@ -72,12 +72,17 @@ export function SetupPassword({ token, info }: { token: string; info: { email: s
   const [pw, setPw] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const submit = async () => {
-    try { await api(`/auth/setup/${token}`, { body: { password: pw } }); router.push('/my-learning'); router.refresh(); } catch (e: any) { setErr(e.message); }
+    try {
+      const r = await api<{ mfa?: string }>(`/auth/setup/${token}`, { body: { password: pw } });
+      // Tài khoản có xác thực hai lớp: đăng nhập lại để nhập mã
+      if (r.mfa) { router.push('/login?done=reset'); return; }
+      router.push('/my-learning'); router.refresh();
+    } catch (e: any) { setErr(e.message); }
   };
   return (
     <div className="auth-wrap"><form className="auth-card card card-pad" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <h1 style={{ fontSize: 24 }}>Đặt mật khẩu</h1>
-      <p className="sub" style={{ margin: '8px 0 20px' }}>Xin chào {info.fullName}. Công ty của bạn đã tạo tài khoản {info.email}. Đặt mật khẩu để bắt đầu học.</p>
+      <p className="sub" style={{ margin: '8px 0 20px' }}>Xin chào {info.fullName}. Đặt mật khẩu cho tài khoản {info.email}. Sau khi lưu, tài khoản sẽ được đăng xuất khỏi các thiết bị khác.</p>
       {err && <div className="notice notice-bad" style={{ marginBottom: 16 }}>{err}</div>}
       <div className="field"><label className="label" htmlFor="pw">Mật khẩu mới</label><input id="pw" className="input" type="password" minLength={8} required autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /><div className="hint">Ít nhất 8 ký tự</div></div>
       <button className="btn btn-lg btn-block">Lưu và vào học</button>

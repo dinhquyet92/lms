@@ -20,16 +20,20 @@ export interface GrantInput {
 export class EnrollmentService {
   constructor(private prisma: PrismaService) {}
 
-  /** Lũy đẳng: cấp lại cùng nguồn không tạo bản ghi trùng (khóa duy nhất user+course+source+ref). */
+  /**
+   * Lũy đẳng: cấp lại cùng nguồn không tạo bản ghi trùng (khóa duy nhất user+course+source+ref).
+   * Quyền từ đơn mua đã bị thu hồi (hoàn tiền) thì không mở lại: mua lại là một đơn mới với mã khác.
+   */
   async grant(input: GrantInput, tx?: Tx) {
     const db = tx ?? this.prisma;
+    const keep = input.source === 'PURCHASE';
     return db.enrollment.upsert({
       where: {
         userId_courseId_source_sourceRef: {
           userId: input.userId, courseId: input.courseId, source: input.source, sourceRef: input.sourceRef,
         },
       },
-      update: { revokedAt: null, expiresAt: input.expiresAt ?? null },
+      update: keep ? {} : { revokedAt: null, expiresAt: input.expiresAt ?? null },
       create: { id: newId(), ...input, expiresAt: input.expiresAt ?? null },
     });
   }

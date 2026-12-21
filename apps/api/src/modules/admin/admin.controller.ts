@@ -5,6 +5,7 @@ import { CurrentUser, Roles, type AuthUser } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
+import { IdentityService } from '../identity/identity.service.js';
 
 class RoleDto {
   @IsIn(['LEARNER', 'INSTRUCTOR', 'ADMIN', 'ACCOUNTANT', 'ORG_MANAGER']) role: 'LEARNER' | 'INSTRUCTOR' | 'ADMIN' | 'ACCOUNTANT' | 'ORG_MANAGER';
@@ -20,7 +21,7 @@ const vnDay = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().sl
 
 @Controller('admin')
 export class AdminController {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private identity: IdentityService) {}
 
   @Roles('ACCOUNTANT', 'INSTRUCTOR') @Get('dashboard')
   async dashboard(@CurrentUser() u: AuthUser) {
@@ -73,7 +74,7 @@ export class AdminController {
     });
     return us.map((u) => ({
       id: u.id, email: u.email, fullName: u.fullName, role: u.role, extraTimePercent: u.extraTimePercent, org: u.org?.name ?? null, createdAt: u.createdAt,
-      enrollments: u._count.enrollments, orders: u._count.orders, sessions: u._count.sessions, needsPassword: !u.passwordHash,
+      enrollments: u._count.enrollments, orders: u._count.orders, sessions: u._count.sessions, needsPassword: !u.passwordHash, totpEnabled: !!u.totpEnabledAt, emailVerified: !!u.emailVerifiedAt,
     }));
   }
 
@@ -84,6 +85,12 @@ export class AdminController {
     await this.prisma.session.deleteMany({ where: { userId: id } }); // đổi quyền thì đăng xuất mọi thiết bị
     await this.audit.log(actor, 'user.role', 'User', id, { role: dto.role });
     return { ok: true };
+  }
+
+  /** Đặt lại xác thực hai lớp cho nhân viên mất điện thoại: họ đăng nhập lại và bật TOTP mới. */
+  @Roles() @Post('users/:id/totp-reset')
+  resetTotp(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    return this.identity.adminResetTotp(actor, id);
   }
 
   /** Cộng thêm thời gian làm bài kiểm tra tính giờ cho một người học (WCAG 2.2.1). */

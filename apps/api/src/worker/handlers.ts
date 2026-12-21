@@ -6,7 +6,7 @@ import type { EnrollmentService } from '../modules/enrollment/enrollment.service
 import { newId } from '../common/ids.js';
 import { formatVnd } from '../common/money.js';
 import { emailSender } from '../adapters/email.js';
-import { invoiceIssueAt, invoiceProvider } from '../adapters/invoice.js';
+import { invoiceIssueAt, invoiceProvider, invoicesDisabled } from '../adapters/invoice.js';
 import { storage } from '../adapters/storage.js';
 import { transcodeToHls } from '../modules/media/transcode.js';
 import { renderCertificate } from '../modules/certificates/pdf.js';
@@ -36,6 +36,9 @@ const send = (tx: any, to: string, subject: string, text: string) => emailSender
 export async function issueInvoice(prisma: PrismaService, orderId: string) {
   const o = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true, user: true, invoice: true } });
   if (o.invoice?.status === 'ISSUED' || o.totalVnd === 0n) return;
+  // Đơn đã hoàn tiền hay hủy trước khi tới lượt xuất hóa đơn: không xuất
+  if (o.status !== 'PAID') return;
+  if (invoicesDisabled()) return;
   const p = invoiceProvider();
   const base = { orderId, provider: p.name, buyerName: o.buyerCompany || o.user.fullName, buyerTaxCode: o.buyerTaxCode, totalVnd: o.totalVnd };
   try {
@@ -55,6 +58,13 @@ export async function handleEvent(prisma: PrismaService, enroll: EnrollmentServi
   if (ev.type === 'OrderPaid') {
     const order = await prisma.order.findUniqueOrThrow({ where: { id: ev.payload.orderId }, include: { items: true, user: true } });
     await once(prisma, ev.id, 'enrollment.grant', async (tx) => {
+      // Khóa dòng đơn rồi xem lại trạng thái: nếu đơn đã bị hoàn tiền (hay hủy) trước khi worker kịp chạy thì không cấp quyền.
+      // Hoàn tiền khóa cùng dòng này nên hai việc không chen nhau.
+      const [cur] = await tx.$queryRaw<{ status: string }[]>`SELECT status::text AS status FROM "Order" WHERE id = ${order.id}::uuid FOR UPDATE`;
+      if (cur?.status !== 'PAID') {
+        log.warn(`OrderPaid ${order.code}: đơn đang ở trạng thái ${cur?.status ?? 'không rõ'}, không cấp quyền học`);
+        return;
+      }
       for (const it of order.items) {
         await enroll.grant({ userId: order.userId, courseId: it.courseId, orgId: order.orgId, source: 'PURCHASE', sourceRef: order.code }, tx);
       }

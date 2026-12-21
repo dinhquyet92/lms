@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { assertRuntimeConfig } from './common/config.js';
+import { edgeFilter } from './common/auth.js';
 
 // Tiền lưu BigInt; trả JSON dạng số (an toàn với số tiền VND thực tế)
 (BigInt.prototype as any).toJSON = function () {
@@ -17,6 +18,7 @@ async function bootstrap() {
   assertRuntimeConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback'); // chỉ tin X-Forwarded-For từ proxy nội bộ
+  app.use(edgeFilter); // chặn /admin, /pkg, /xapi, /docs khi đi vào qua tên miền không đúng
   app.use(helmet());
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
@@ -25,7 +27,7 @@ async function bootstrap() {
   if (process.env.OPENAPI !== 'off') {
     const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('LMS API').setVersion('0.2')
       .setDescription('API nền tảng LMS bán khóa học. Phiên đăng nhập bằng cookie lms_sid; mọi yêu cầu ghi cần header x-lms-csrf: 1.')
-      .addCookieAuth('lms_sid').build());
+      .addCookieAuth('lms_sid (chạy thật: __Host-lms_sid)').build());
     SwaggerModule.setup('docs', app, doc);
   }
   await app.listen(process.env.PORT ?? 4000, process.env.HOST ?? '127.0.0.1');

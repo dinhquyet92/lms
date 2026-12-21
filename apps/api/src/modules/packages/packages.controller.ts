@@ -24,6 +24,7 @@ import { contentType, PackageError, parsePackage, safePath } from './manifest.js
 import { deriveStatus, initialValues, parseDuration, persistent, sanitize, type Ver } from './runtime.js';
 import { contentOrigin, issueTicket, readTicket, webOrigin, type PkgTicket } from './token.js';
 import { wrapperPage } from './page.js';
+import { withImportSlot } from '../../common/zip-limits.js';
 
 const MAX_UPLOAD = 500 * 1024 * 1024;
 
@@ -53,10 +54,14 @@ export class PackagesController {
       if (!l || l.deletedAt) throw new NotFoundException('Không tìm thấy bài học');
       await courseForEdit(this.prisma, u, l.section.courseId);
       if (l.kind !== 'PACKAGE') throw new BadRequestException('Bài này không phải bài gói nội dung');
-      let p;
-      try { p = await parsePackage(await readFile(file.path)); } catch (e) { if (e instanceof PackageError) throw new BadRequestException(e.message); throw e; }
       const pkgId = newId();
-      for (const f of p.files) await storage().put(`packages/${pkgId}/${f.path}`, await f.entry.async('nodebuffer'), contentType(f.path));
+      // Mỗi tiến trình chỉ giải nén một gói một lúc; dung lượng giải nén thật đã được đếm trong parsePackage
+      const p = await withImportSlot(async () => {
+        let parsed;
+        try { parsed = await parsePackage(await readFile(file.path)); } catch (e) { if (e instanceof PackageError) throw new BadRequestException(e.message); throw e; }
+        for (const f of parsed.files) await storage().put(`packages/${pkgId}/${f.path}`, await f.entry.async('nodebuffer'), contentType(f.path));
+        return parsed;
+      });
       const name = Buffer.from(file.originalname, 'latin1').toString('utf8');
       const pkg = await this.prisma.contentPackage.create({
         data: {

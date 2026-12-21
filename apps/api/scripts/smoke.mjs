@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { SignJWT, generateKeyPair, exportJWK, jwtVerify, createLocalJWKSet } from 'jose';
 import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -950,7 +951,20 @@ const idToken = async (nonce, claims = {}, { key = pk.privateKey, kid = 'nen-tan
   [LC.nr]: { context_memberships_url: PF + '/members', service_versions: ['2.0'] }, ...claims,
 }).setProtectedHeader({ alg: 'RS256', kid }).setIssuer(ISS).setAudience(CID).setSubject(claims.sub ?? 'mu-42').setIssuedAt().setExpirationTime(exp).sign(key);
 const ltiLaunch = async (token, state) => fetch(API + '/lti/launch', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ id_token: token, state }), redirect: 'manual' });
-const st1 = lg.url.searchParams.get('state'), no1 = lg.url.searchParams.get('nonce');
+{ // Khóa chưa được quản trị mở cho nền tảng: không vào được, kể cả khi giáo viên tự ghi tên khóa trả phí vào tham số custom
+  const g0 = await ltiLogin();
+  const r0 = await ltiLaunch(await idToken(g0.url.searchParams.get('nonce')), g0.url.searchParams.get('state'));
+  const g1 = await ltiLogin();
+  const r1 = await ltiLaunch(await idToken(g1.url.searchParams.get('nonce'), { 'https://purl.imsglobal.org/spec/lti/claim/custom': { course: 'lap-trinh-nestjs-thuc-chien' } }), g1.url.searchParams.get('state'));
+  ok(r0.status === 403 && r1.status === 403, 'khóa chưa được mở cho nền tảng (kể cả khóa trả phí ghi trong tham số custom) bị từ chối', [r0.status, r1.status]);
+  ok((await admin.patch(`/admin/lti/platforms/${pfReg.body.id}`, { allowedCourseIds: [sc.body.id] })).status === 200
+    && (await admin.get('/admin/lti')).body.platforms[0].allowedCourseIds.includes(sc.body.id), 'quản trị chọn khóa được mở cho nền tảng');
+  const g2 = await ltiLogin();
+  const r2 = await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), { sub: 'mu-paid', 'https://purl.imsglobal.org/spec/lti/claim/custom': { course: 'lap-trinh-nestjs-thuc-chien' } }), g2.url.searchParams.get('state'));
+  ok(r2.status === 403, 'khóa trả phí ngoài danh sách vẫn bị từ chối sau khi mở khóa khác', r2.status);
+}
+const lgx = await ltiLogin();
+const st1 = lgx.url.searchParams.get('state'), no1 = lgx.url.searchParams.get('nonce');
 const tk1 = await idToken(no1);
 const la = await ltiLaunch(tk1, st1);
 const laCookie = (la.headers.get('set-cookie') ?? '').split(';')[0];
@@ -1118,6 +1132,121 @@ const a26 = (await u26.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`)).body;
 const s26 = (new Date(a26.deadlineAt) - new Date(a26.serverNow)) / 1000;
 ok(Math.abs(s26 - q26b.timeLimitSec) < 5, 'hạn nộp của lượt làm tính cả thời gian cộng thêm', s26);
 ok((await admin.get('/admin/audit')).body.some((x) => x.action === 'user.extraTime' && x.entityId === u26id), 'ghi nhật ký thao tác');
+
+console.log('27. Bảo mật đợt 1: tên miền vào, xác thực hai lớp, mật khẩu, xác minh email, hoàn tiền, tệp nén độc');
+// a) Nginx ghi header X-LMS-Edge theo tên miền; API chỉ phục vụ /admin qua quantri, /pkg và /xapi qua noidung
+const edgeGet = async (c, path, edge) => (await fetch(API + path, { headers: { cookie: c ? c.cookie : '', 'x-lms-edge': edge, 'x-forwarded-for': '10.27.0.1' } })).status;
+const adminCookie = { cookie: '' };
+{ const r = await fetch(API + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-lms-csrf': '1', 'x-forwarded-for': '10.27.0.2' }, body: JSON.stringify({ email: 'admin@demo.vn', password: 'Demo@1234' }) });
+  adminCookie.cookie = (r.headers.get('set-cookie') ?? '').split(';')[0]; }
+ok(await edgeGet(adminCookie, '/admin/users', 'public') === 404 && await edgeGet(adminCookie, '/admin/users', 'backoffice') === 200,
+  'API quản trị: trả 404 khi đi vào qua tên miền học viên, chạy khi đi qua tên miền quản trị');
+ok(await edgeGet(null, '/xapi/about', 'public') === 404 && await edgeGet(null, '/xapi/about', 'backoffice') === 404 && await edgeGet(null, '/xapi/about', 'content') === 200,
+  'kho xAPI chỉ trả lời qua miền nội dung');
+ok(await edgeGet(null, '/pkg/abc/c/index.html', 'public') === 404 && await edgeGet(null, '/courses', 'content') === 404 && await edgeGet(null, '/docs-json', 'public') === 404 && await edgeGet(null, '/courses', 'public') === 200,
+  'gói SCORM không phục vụ trên tên miền học viên; miền nội dung không phục vụ API khác; tài liệu API ẩn với bên ngoài');
+ok(await edgeGet(null, '/courses', 'la') === 404, 'giá trị header lạ bị từ chối');
+
+// b) Xác thực hai lớp (TOTP)
+const b32d = (s) => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = 0, v = 0; const out = []; for (const ch of s) { v = (v << 5) | A.indexOf(ch); bits += 5; if (bits >= 8) { out.push((v >>> (bits - 8)) & 255); bits -= 8; } } return Buffer.from(out); };
+const totp = (secret, offset = 0) => { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset)); const h = createHmac('sha1', b32d(secret)).update(c).digest(); const o = h[19] & 15; return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1e6).padStart(6, '0'); };
+const st27 = await newLearner('Nhân viên bảo mật');
+const st27id = (await admin.get(`/admin/users?q=${encodeURIComponent(st27.email)}`)).body[0].id;
+await admin.patch(`/admin/users/${st27id}/role`, { role: 'INSTRUCTOR' });
+const s27 = await login(st27.email, 'MatKhau@123');
+const me27 = (await s27.get('/auth/me')).body;
+ok(me27.mfa && me27.mfa.enabled === false && me27.mfa.required === false && (await s27.get('/admin/courses')).status === 200, 'chưa bật TOTP: máy lập trình (STAFF_MFA optional) vẫn vào được', me27.mfa);
+const setup27 = await s27.post('/auth/totp/setup');
+ok(setup27.status === 201 && /^[A-Z2-7]{32}$/.test(setup27.body.secret) && setup27.body.otpauthUrl.startsWith('otpauth://totp/') && setup27.body.qrDataUrl.startsWith('data:image/png'), 'tạo khóa TOTP kèm mã QR', setup27.body.otpauthUrl);
+ok((await s27.post('/auth/totp/enable', { code: '000000' })).status === 400, 'mã sai không bật được');
+ok((await s27.post('/auth/totp/enable', { code: totp(setup27.body.secret) })).status === 201, 'nhập đúng mã thì bật TOTP');
+ok((await s27.get('/auth/me')).body.mfa.enabled && (await s27.get('/auth/me')).body.mfa.verified, 'phiên hiện tại tính là đã xác thực');
+ok((await s27.post('/auth/totp/setup')).status === 409, 'đã bật thì không tạo khóa mới được (phải nhờ quản trị đặt lại)');
+const c27 = client();
+const l27 = await c27.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+ok(l27.status === 201 && l27.body.mfa === 'totp' && l27.body.ticket && !(await c27.get('/auth/me')).body.user, 'đã bật TOTP: đăng nhập trả vé bước 2, chưa tạo phiên', l27.body);
+ok((await c27.post('/auth/login/totp', { ticket: l27.body.ticket, code: '123456' })).status === 401, 'mã sai ở bước 2 bị từ chối');
+const code27 = totp(setup27.body.secret, 1);
+ok((await c27.post('/auth/login/totp', { ticket: l27.body.ticket, code: code27 })).status === 201 && (await c27.get('/admin/courses')).status === 200, 'nhập đúng mã thì vào được back-office');
+const c27b = client();
+const l27b = await c27b.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+ok((await c27b.post('/auth/login/totp', { ticket: l27b.body.ticket, code: code27 })).status === 401, 'mã đã dùng không dùng lại được');
+const c27c = client();
+const l27c = await c27c.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+for (let i = 0; i < 4; i++) await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: '111111' });
+const last27 = await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: '111111' });
+ok(last27.status === 401 && (await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: totp(setup27.body.secret, 1) })).status === 401, 'sai 5 lần thì vé đăng nhập bị hủy');
+ok((await s27.post(`/admin/users/${st27id}/totp-reset`)).status === 403, 'giảng viên không đặt lại TOTP được');
+ok((await admin.post(`/admin/users/${(await admin.get('/auth/me')).body.user.id}/totp-reset`)).status === 403, 'quản trị không tự đặt lại TOTP của mình');
+ok((await admin.post(`/admin/users/${st27id}/totp-reset`)).status === 201 && !(await c27.get('/auth/me')).body.user, 'quản trị đặt lại TOTP: người đó bị đăng xuất mọi thiết bị');
+const l27d = await client().post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+ok(l27d.status === 201 && !l27d.body.mfa, 'sau khi đặt lại, đăng nhập không cần mã (phải bật lại)');
+ok((await admin.get('/admin/audit')).body.some((x) => x.action === 'auth.totp_reset' && x.entityId === st27id), 'ghi nhật ký đặt lại TOTP');
+
+// c) Xác minh email
+const mailTo = async (to, re) => { let m; await waitFor(async () => (m = (await admin.get('/admin/mailbox')).body.find((x) => x.to === to && re.test(x.subject + x.body)))); return m; };
+const v27 = await newLearner('Người cần xác minh');
+ok((await v27.get('/auth/me')).body.mfa.emailVerified === false, 'tài khoản mới đăng ký chưa xác minh email');
+const vm = await mailTo(v27.email, /verify-email\//);
+const vtok = vm?.body.match(/verify-email\/([A-Za-z0-9_-]+)/)?.[1];
+ok(!!vtok, 'đăng ký gửi email xác minh');
+ok((await anon.post(`/auth/verify-email/${vtok}`)).status === 201 && (await v27.get('/auth/me')).body.mfa.emailVerified === true, 'mở liên kết thì email được xác minh');
+ok((await anon.post(`/auth/verify-email/${vtok}`)).status === 400, 'liên kết xác minh chỉ dùng một lần');
+
+// d) Chiếm trước tài khoản bằng email nhân viên: đơn vị nhập Excel thì tài khoản chưa xác minh bị lấy lại cho chủ hộp thư
+const victim = `nv${Date.now()}@abc.vn`;
+const att = client();
+ok((await att.post('/auth/register', { email: victim, fullName: 'Kẻ giả mạo', password: 'KeGia@123' })).status === 201, 'người lạ đăng ký trước bằng email nhân viên');
+const courseIds27 = (await admin.get('/admin/courses')).body.slice(0, 1).map((x) => x.id);
+const proj27 = await admin.post('/admin/projects', { orgName: 'Công ty ABC', name: 'Dự án bảo mật', contractNo: 'HD-27', seats: 5, startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 30 * 86400_000).toISOString(), courseIds: courseIds27 });
+const wb27 = new ExcelJS.Workbook(); const ws27 = wb27.addWorksheet('x'); ws27.addRow(['Email', 'Họ tên']); ws27.addRow([victim, 'Nhân viên thật']);
+const fd27 = new FormData(); fd27.append('file', new Blob([await wb27.xlsx.writeBuffer()]), 'nv.xlsx');
+const imp27 = await admin.post(`/admin/projects/${proj27.body.id}/import`, undefined, { form: fd27 });
+ok(imp27.body.added === 1, 'nhập Excel thêm nhân viên', imp27.body);
+ok(!(await att.get('/auth/me')).body.user && (await client().post('/auth/login', { email: victim, password: 'KeGia@123' })).status === 401, 'kẻ đăng ký trước bị đăng xuất, mật khẩu của họ hết dùng được');
+const sm = await mailTo(victim, /setup\//);
+const stok = sm?.body.match(/setup\/([A-Za-z0-9_-]+)/)?.[1];
+const real = client();
+ok(!!stok && (await real.post(`/auth/setup/${stok}`, { password: 'ThatSu@123' })).status === 201 && (await real.get('/auth/me')).body.mfa.emailVerified, 'chủ hộp thư đặt mật khẩu qua email và nhận tài khoản (đã xác minh)');
+
+// e) Quên mật khẩu, đổi mật khẩu
+const f27 = await newLearner('Người quên mật khẩu');
+const f27b = await login(f27.email, 'MatKhau@123');
+ok((await anon.post('/auth/password/forgot', { email: f27.email })).status === 201 && (await anon.post('/auth/password/forgot', { email: `khong-co-${Date.now()}@x.vn` })).status === 201, 'quên mật khẩu trả lời như nhau dù email có hay không');
+const rm = await mailTo(f27.email, /Đặt lại mật khẩu/);
+const rtok = rm?.body.match(/setup\/([A-Za-z0-9_-]+)/)?.[1];
+const f27c = client();
+ok(!!rtok && (await f27c.post(`/auth/setup/${rtok}`, { password: 'MoiDat@123' })).status === 201, 'đặt mật khẩu mới qua liên kết trong email');
+ok(!(await f27.get('/auth/me')).body.user && !(await f27b.get('/auth/me')).body.user && (await f27c.get('/auth/me')).body.user, 'đặt lại mật khẩu thì các thiết bị cũ bị đăng xuất');
+ok((await anon.get(`/auth/setup/${rtok}`)).status === 400, 'liên kết đặt lại chỉ dùng một lần');
+const f27d = await login(f27.email, 'MoiDat@123');
+ok((await f27c.post('/auth/password/change', { current: 'sai-roi', password: 'DoiTiep@123' })).status === 400, 'đổi mật khẩu cần đúng mật khẩu hiện tại');
+ok((await f27c.post('/auth/password/change', { current: 'MoiDat@123', password: 'DoiTiep@123' })).status === 201 && (await f27c.get('/auth/me')).body.user && !(await f27d.get('/auth/me')).body.user, 'đổi mật khẩu: giữ phiên hiện tại, đăng xuất thiết bị khác');
+ok((await client().post('/auth/login', { email: f27.email, password: 'DoiTiep@123' })).status === 201, 'đăng nhập bằng mật khẩu mới');
+
+// f) Hoàn tiền trước khi worker kịp cấp quyền: quyền học không được mở lại
+const r27 = await newLearner('Người mua rồi hoàn');
+const o27 = await r27.post('/orders', { courseSlug: 'ky-nang-thuyet-trinh', method: 'BANK_TRANSFER' });
+const t27 = (await acc.get('/admin/orders?status=PENDING&method=BANK_TRANSFER')).body.find((x) => x.code === o27.body.code);
+await acc.post(`/admin/orders/${t27.id}/confirm-transfer`, { note: 'Đã nhận' });
+const rf27 = await acc.post(`/admin/orders/${t27.id}/refund`, { reason: 'Khách đổi ý' });
+ok(rf27.status === 201, 'kế toán hoàn tiền ngay sau khi xác nhận', rf27.body);
+await sleep(6000);
+const od27 = (await r27.get(`/orders/${o27.body.code}`)).body;
+ok(od27.status === 'REFUNDED' && od27.accessGranted === false, 'dù worker chạy trước hay sau hoàn tiền, đơn đã hoàn không còn quyền học', { status: od27.status, access: od27.accessGranted });
+
+// g) Tệp nén độc: kích thước khai trong zip là giả, giải nén thật vượt hạn mức thì bị từ chối mà API không phình bộ nhớ
+const bz = new JSZip(); bz.file('imsmanifest.xml', '<manifest/>'); bz.file('video.bin', Buffer.alloc(60 * 1024 * 1024));
+const bomb = Buffer.from(await bz.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } }));
+for (let i = 0; i < bomb.length - 4; i++) { const sg = bomb.readUInt32LE(i); if (sg === 0x04034b50) bomb.writeUInt32LE(1, i + 22); if (sg === 0x02014b50) bomb.writeUInt32LE(1, i + 24); }
+const fdb = new FormData(); fdb.append('file', new Blob([bomb], { type: 'application/zip' }), 'bom.zip');
+const bres = await gv.post(`/admin/lessons/${p12.body.id}/package`, undefined, { form: fdb });
+ok(bres.status === 400 && /Tỉ lệ nén|lớn hơn|hỏng/.test(bres.body.message), 'gói zip khai sai kích thước bị từ chối', bres.body);
+const fdc = new FormData(); fdc.append('file', new Blob([bomb], { type: 'application/zip' }), 'bom.imscc');
+ok((await gv.post('/admin/courses/import-cc', undefined, { form: fdc })).status === 400, 'Common Cartridge zip độc bị từ chối');
+const fdx = new FormData(); fdx.append('file', new Blob([bomb]), 'bom.xlsx');
+ok((await gv.post(`/admin/courses/${sc.body.id}/bank/import`, undefined, { form: fdx })).status === 400, 'tệp Excel giả (zip độc) bị từ chối');
+ok((await anon.get('/courses')).status === 200, 'API vẫn chạy sau các tệp độc');
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

@@ -4,6 +4,7 @@ import { getMe, serverApi } from '@/lib/server';
 import { PageHead } from '@/components/PageHead';
 import { RoleSelect } from './RoleSelect';
 import { ExtraTimeSelect } from './ExtraTimeSelect';
+import { TotpReset } from './TotpReset';
 
 export const metadata = { title: 'Người dùng' };
 
@@ -24,14 +25,15 @@ export default async function Users({ searchParams }: { searchParams: Promise<{ 
       </form>
       <div className="card table-wrap">
         <table className="table">
-          <thead><tr><th>Người dùng</th><th>Đơn vị</th><th>Vai trò</th><th>Thêm giờ thi</th><th className="right">Khóa học</th><th className="right">Đơn hàng</th><th className="right">Thiết bị</th><th>Tham gia</th></tr></thead>
+          <thead><tr><th>Người dùng</th><th>Đơn vị</th><th>Vai trò</th><th>Thêm giờ thi</th><th>Xác thực hai lớp</th><th className="right">Khóa học</th><th className="right">Đơn hàng</th><th className="right">Thiết bị</th><th>Tham gia</th></tr></thead>
           <tbody>
             {us.map((u) => (
               <tr key={u.id}>
-                <td><div className="row" style={{ flexWrap: 'nowrap' }}><span className="avatar avatar-sm">{initials(u.fullName || u.email)}</span><span>{u.fullName}<div className="tiny muted">{u.email}{u.needsPassword && ' · chưa đặt mật khẩu'}</div></span></div></td>
+                <td><div className="row" style={{ flexWrap: 'nowrap' }}><span className="avatar avatar-sm">{initials(u.fullName || u.email)}</span><span>{u.fullName}<div className="tiny muted">{u.email}{u.needsPassword && ' · chưa đặt mật khẩu'}{!u.needsPassword && !u.emailVerified && ' · chưa xác minh email'}</div></span></div></td>
                 <td className="small">{u.org ?? <span className="muted">Cá nhân</span>}</td>
                 <td>{u.id === me.id ? <span className="small">Quản trị (bạn)</span> : <RoleSelect id={u.id} role={u.role} name={u.fullName || u.email} />}</td>
                 <td><ExtraTimeSelect id={u.id} value={u.extraTimePercent ?? 0} name={u.fullName || u.email} /></td>
+                <td className="small">{u.totpEnabled ? <>Đã bật {u.id !== me.id && <TotpReset id={u.id} name={u.fullName || u.email} />}</> : u.role === 'LEARNER' ? <span className="muted">Không cần</span> : <span className="muted">Chưa bật</span>}</td>
                 <td className="right num">{u.enrollments}</td>
                 <td className="right num">{u.orders}</td>
                 <td className="right num">{u.sessions}</td>

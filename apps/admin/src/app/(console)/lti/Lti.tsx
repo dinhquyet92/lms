@@ -22,6 +22,9 @@ export function Lti({ data }: { data: any }) {
   const toast = useToast();
   const [f, setF] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
+  // Chọn khóa được mở cho một nền tảng: nền tảng chỉ mở được các khóa trong danh sách này
+  const [editing, setEditing] = useState<{ id: string; ids: string[] } | null>(null);
+  const courseTitle = (id: string) => data.courses.find((c: any) => c.id === id)?.title ?? id;
   const run = async (fn: () => Promise<any>, done: string | ((r: any) => string)) => {
     setBusy(true);
     try { const r = await fn(); toast.show(typeof done === 'string' ? done : done(r)); router.refresh(); return true; } catch (e: any) { toast.show(e.message); return false; } finally { setBusy(false); }
@@ -51,18 +54,35 @@ export function Lti({ data }: { data: any }) {
         <div className="card-head"><h3>Nền tảng đã đăng ký ({data.platforms.length})</h3></div>
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Tên</th><th>Issuer, Client ID</th><th>Deployment</th><th>Trạng thái</th><th /></tr></thead>
+            <thead><tr><th>Tên</th><th>Issuer, Client ID</th><th>Deployment</th><th>Khóa được mở</th><th>Trạng thái</th><th /></tr></thead>
             <tbody>
               {data.platforms.map((p: any) => (
                 <tr key={p.id}><td className="strong">{p.name}</td><td className="small"><div className="num">{p.issuer}</div><div className="muted num">{p.clientId}</div></td>
                   <td className="small num">{p.deploymentIds.join(', ') || <span className="muted">Mọi deployment</span>}</td>
+                  <td className="small">{p.allowedCourseIds.length ? p.allowedCourseIds.map(courseTitle).join(', ') : <span className="muted">Chưa mở khóa nào</span>}
+                    <div><button className="btn btn-text btn-sm" disabled={busy} onClick={() => setEditing({ id: p.id, ids: [...p.allowedCourseIds] })}>Chọn khóa</button></div></td>
                   <td>{p.active ? <span className="tag tag-ok">Đang bật</span> : <span className="tag">Đã tắt</span>}</td>
                   <td className="right"><button className="btn btn-text btn-sm" disabled={busy} onClick={() => run(() => api(`/admin/lti/platforms/${p.id}`, { method: 'PATCH', body: { active: !p.active } }), p.active ? 'Đã tắt nền tảng' : 'Đã bật nền tảng')}>{p.active ? 'Tắt' : 'Bật'}</button></td></tr>
               ))}
-              {!data.platforms.length && <tr><td colSpan={5} className="muted">Chưa có nền tảng nào.</td></tr>}
+              {!data.platforms.length && <tr><td colSpan={6} className="muted">Chưa có nền tảng nào.</td></tr>}
             </tbody>
           </table>
         </div>
+        {editing && (
+          <form className="card-body stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api(`/admin/lti/platforms/${editing.id}`, { method: 'PATCH', body: { allowedCourseIds: editing.ids } }), 'Đã lưu danh sách khóa')) setEditing(null); }}>
+            <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend className="strong">Khóa được mở cho {data.platforms.find((x: any) => x.id === editing.id)?.name}</legend>
+              <p className="small muted">Giáo viên trên nền tảng chỉ chọn và mở được các khóa đánh dấu ở đây. Học viên vào qua LTI được học miễn phí khóa đó, kể cả khóa trả phí, nên chỉ mở khóa thuộc hợp đồng với đơn vị.</p>
+              {data.courses.map((c: any) => (
+                <label key={c.id} className="row small" style={{ gap: 8 }}>
+                  <input type="checkbox" checked={editing.ids.includes(c.id)} onChange={(e) => setEditing({ ...editing, ids: e.target.checked ? [...editing.ids, c.id] : editing.ids.filter((x) => x !== c.id) })} />
+                  {c.title}{c.accessMode === 'PAID' ? <span className="tag">Trả phí</span> : null}
+                </label>
+              ))}
+            </fieldset>
+            <div className="row"><button className="btn" disabled={busy}>Lưu</button><button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Hủy</button></div>
+          </form>
+        )}
         <form className="card-body stack" onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('/admin/lti/platforms', { body: { ...f, deploymentIds: f.deploymentIds.split(',').map((x) => x.trim()).filter(Boolean) } }), 'Đã đăng ký nền tảng')) setF(EMPTY); }}>
           <h3 style={{ fontSize: 15 }}>Đăng ký nền tảng mới</h3>
           <div className="grid-2" style={{ gap: 12 }}>

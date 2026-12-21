@@ -1,4 +1,8 @@
 import JSZip from 'jszip';
+import { loadZipSafely, type ZipLimits } from '../../common/zip-limits.js';
+
+/** Hạn mức gói Common Cartridge khi nhập: đếm dung lượng giải nén thật. */
+const CC_LIMITS: ZipLimits = { maxFiles: 5000, maxTotalBytes: 300 * 1024 * 1024, maxEntryBytes: 100 * 1024 * 1024, maxRatio: 200 };
 import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
 import { renderBody } from '../content/markdown.js';
@@ -117,8 +121,7 @@ function htmlBody(html: string) {
 }
 
 export async function importCc(buf: Buffer): Promise<CcImport> {
-  let zip: JSZip;
-  try { zip = await JSZip.loadAsync(buf); } catch { throw new Error('Tệp không phải gói .imscc (zip) hợp lệ'); }
+  const { zip } = await loadZipSafely(buf, CC_LIMITS, 'Tệp không phải gói .imscc (zip) hợp lệ');
   for (const e of Object.values(zip.files)) if (!safePath((e as any).unsafeOriginalName ?? e.name) && !e.dir) throw new Error('Gói có đường dẫn không an toàn');
   const mf = zip.file('imsmanifest.xml');
   if (!mf) throw new Error('Không thấy imsmanifest.xml ở gốc gói');

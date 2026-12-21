@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
+import { loadZipSafely, ZipLimitError } from '../../common/zip-limits.js';
 
 export type Standard = 'SCORM12' | 'SCORM2004' | 'CMI5';
 export interface ParsedPackage {
@@ -33,20 +34,21 @@ export class PackageError extends Error {}
  * (imsmanifest.xml của SCORM 1.2 hoặc 2004, cmi5.xml của cmi5), tìm trang mở đầu.
  */
 export async function parsePackage(buf: Buffer): Promise<ParsedPackage> {
-  let zip: JSZip;
-  try { zip = await JSZip.loadAsync(buf); } catch { throw new PackageError('Tệp không phải gói .zip hợp lệ'); }
+  // Đếm dung lượng giải nén thật (không tin số liệu tệp zip tự khai) trước khi đọc bất kỳ tệp nào
+  let zip: JSZip, total: number;
+  try {
+    ({ zip, totalBytes: total } = await loadZipSafely(buf, { maxFiles: LIMITS.maxFiles, maxTotalBytes: LIMITS.maxBytes, maxEntryBytes: LIMITS.maxBytes, maxRatio: LIMITS.maxRatio }, 'Tệp không phải gói .zip hợp lệ'));
+  } catch (e) {
+    if (e instanceof ZipLimitError) throw new PackageError(e.message);
+    throw e;
+  }
   const entries = Object.values(zip.files).filter((f) => !f.dir);
   if (!entries.length) throw new PackageError('Gói rỗng');
-  if (entries.length > LIMITS.maxFiles) throw new PackageError(`Gói có quá ${LIMITS.maxFiles} tệp`);
-  let total = 0;
   for (const e of entries) {
     // JSZip tự đổi tên "../x" thành "x"; xét tên gốc để từ chối gói cố ghi ra ngoài thư mục
     const orig = (e as any).unsafeOriginalName ?? e.name;
     if (!safePath(orig) || !safePath(e.name)) throw new PackageError(`Gói có đường dẫn không an toàn: ${String(orig).slice(0, 120)}`);
-    total += (e as any)._data?.uncompressedSize ?? 0;
   }
-  if (total > LIMITS.maxBytes) throw new PackageError('Gói khi giải nén lớn hơn 500 MB');
-  if (buf.length && total / buf.length > LIMITS.maxRatio) throw new PackageError('Tỉ lệ nén bất thường, gói bị từ chối');
 
   // Manifest ở gốc, hoặc trong một thư mục bọc ngoài duy nhất
   const find = (name: string) => entries.filter((e) => posix.basename(e.name).toLowerCase() === name).sort((a, b) => a.name.split('/').length - b.name.split('/').length)[0];

@@ -147,6 +147,13 @@ model User {
   setupTokenHash String? @unique
   setupTokenExpiresAt DateTime? @db.Timestamptz // liên kết đặt mật khẩu hết hạn sau 7 ngày
   deletedAt    DateTime? @db.Timestamptz // đã xóa theo yêu cầu (ẩn danh hóa)
+  /// Đã chứng minh sở hữu hộp thư (mở liên kết xác minh, đặt mật khẩu qua email). Tài khoản chưa xác minh bị lấy lại khi đơn vị nhập email đó.
+  emailVerifiedAt DateTime? @db.Timestamptz
+  emailVerifyTokenHash String? @unique
+  /// Xác thực hai lớp TOTP: khóa bí mật mã hóa bằng khóa chủ (AES-256-GCM); bước thời gian dùng gần nhất để chặn dùng lại mã
+  totpSecret   Bytes?
+  totpEnabledAt DateTime? @db.Timestamptz
+  totpLastStep Int?
   createdAt    DateTime  @default(now()) @db.Timestamptz
   updatedAt    DateTime  @updatedAt @db.Timestamptz
   sessions     Session[]
@@ -164,6 +171,8 @@ model Session {
   createdAt  DateTime @default(now()) @db.Timestamptz
   lastSeenAt DateTime @default(now()) @db.Timestamptz
   expiresAt  DateTime @db.Timestamptz
+  /// Phiên đã qua bước xác thực hai lớp lúc nào; null là chưa
+  mfaAt      DateTime? @db.Timestamptz
 }
 
 // ───────────── Catalog ─────────────
@@ -844,6 +853,8 @@ model LtiPlatform {
   authLoginUrl  String
   authTokenUrl  String
   jwksUrl       String
+  /// Các khóa nền tảng này được mở qua LTI (quản trị chọn); khóa ngoài danh sách bị từ chối
+  allowedCourseIds String[] @default([]) @db.Uuid
   active        Boolean  @default(true)
   createdAt     DateTime @default(now()) @db.Timestamptz
   @@unique([issuer, clientId])
@@ -887,6 +898,9 @@ model LtiGrade {
   lastDone  Boolean  @default(false)
   sentAt    DateTime? @db.Timestamptz
   error     String?
+  /// Số lần gửi lỗi liên tiếp và lúc được thử lại (giãn dần, dừng sau 10 lần)
+  failures  Int       @default(0)
+  retryAt   DateTime? @db.Timestamptz
   @@id([linkId, userId])
 }
 

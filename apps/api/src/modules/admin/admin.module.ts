@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin.controller.js';
+import { IdentityModule } from '../identity/identity.module.js';
 
-@Module({ controllers: [AdminController] })
+@Module({ imports: [IdentityModule], controllers: [AdminController] })
 export class AdminModule {}

@@ -1,21 +1,35 @@
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
-import { PrismaService } from '../../common/prisma.service.js';
+import QRCode from 'qrcode';
+import { PrismaService, type Tx } from '../../common/prisma.service.js';
 import { OutboxService } from '../../common/outbox.service.js';
+import { RedisService } from '../../common/redis.service.js';
+import { AuditService } from '../../common/audit.service.js';
+import { isStaffRole, STAFF_SESSION_HOURS, type AuthUser } from '../../common/auth.js';
+import { staffMfaMode } from '../../common/config.js';
+import { openMediaKey, sealMediaKey } from '../../common/media-crypto.js';
+import { newTotpSecret, otpauthUrl, verifyTotp, base32Encode } from '../../common/totp.js';
 import { newId, randomToken, sha256 } from '../../common/ids.js';
+
 
 const SESSION_DAYS = 14;
 /** Liên kết đặt mật khẩu (tài khoản do đơn vị tạo sẵn) hết hạn sau 7 ngày. */
 export const SETUP_TOKEN_TTL_MS = 7 * 86400_000;
 /** Không gửi lại liên kết đặt mật khẩu quá một lần trong 10 phút cho cùng một tài khoản. */
 const SETUP_RESEND_GAP_MS = 10 * 60_000;
+/** Liên kết đặt lại mật khẩu (quên mật khẩu) hết hạn sau 1 giờ. */
+const RESET_TOKEN_TTL_MS = 60 * 60_000;
+/** Vé đăng nhập chờ nhập mã TOTP: 5 phút, tối đa 5 lần nhập sai. */
+const MFA_TICKET_TTL_S = 300;
+const MFA_TICKET_TRIES = 5;
+const ISSUER = () => process.env.TOTP_ISSUER ?? 'Học Viện LMS';
 const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
 // Argon2id, tham số theo khuyến nghị OWASP (19 MiB, 2 vòng)
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
 @Injectable()
 export class IdentityService {
-  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
+  constructor(private prisma: PrismaService, private outbox: OutboxService, private redis: RedisService, private audit: AuditService) {}
 
   hashPassword(pw: string) {
     return hash(pw, ARGON);
@@ -32,7 +46,43 @@ export class IdentityService {
       throw new ConflictException('Email này đã được đơn vị của bạn tạo tài khoản. Hãy mở liên kết đặt mật khẩu trong email để bắt đầu học.');
     }
     const passwordHash = await this.hashPassword(password);
-    return this.prisma.user.create({ data: { id: newId(), email, fullName, passwordHash } });
+    const token = randomToken();
+    return this.prisma.$transaction(async (tx) => {
+      const u = await tx.user.create({ data: { id: newId(), email, fullName, passwordHash, emailVerifyTokenHash: sha256(token) } });
+      await this.queueVerifyEmail(tx, u, token);
+      return u;
+    });
+  }
+
+  private queueVerifyEmail(tx: Tx, u: { email: string; fullName: string }, token: string) {
+    return this.outbox.add(tx, {
+      type: 'EmailRequested',
+      payload: {
+        to: u.email,
+        subject: 'Xác minh email tài khoản học',
+        body: `Xin chào ${u.fullName},\n\nMở liên kết sau để xác minh email của bạn: ${web()}/verify-email/${token}\n\nTài khoản chưa xác minh có thể bị lấy lại nếu chủ thật của email này được đơn vị cấp quyền học. Nếu bạn không tạo tài khoản, hãy bỏ qua email này.`,
+      },
+    });
+  }
+
+  /** Gửi lại email xác minh (tối đa mỗi 10 phút). */
+  async resendVerification(userId: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (u.emailVerifiedAt) return { ok: true, verified: true };
+    if (!(await this.redis.set(`lms:verify-sent:${u.id}`, '1', 'EX', 600, 'NX'))) return { ok: true };
+    const token = randomToken();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: u.id }, data: { emailVerifyTokenHash: sha256(token) } });
+      await this.queueVerifyEmail(tx, u, token);
+    });
+    return { ok: true };
+  }
+
+  async verifyEmail(token: string) {
+    const u = await this.prisma.user.findUnique({ where: { emailVerifyTokenHash: sha256(token) } });
+    if (!u || u.deletedAt) throw new BadRequestException('Liên kết xác minh không hợp lệ hoặc đã dùng');
+    await this.prisma.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date(), emailVerifyTokenHash: null } });
+    return { ok: true, email: u.email };
   }
 
   async login(email: string, password: string) {
@@ -46,18 +96,19 @@ export class IdentityService {
   /** Giới hạn số thiết bị đăng nhập cùng lúc để hạn chế chia sẻ tài khoản; phiên cũ nhất bị đăng xuất. */
   static MAX_SESSIONS = Number(process.env.MAX_SESSIONS ?? 3);
 
-  async createSession(userId: string, userAgent?: string) {
+  async createSession(userId: string, userAgent?: string, opts: { staff?: boolean; mfa?: boolean } = {}) {
     const old = await this.prisma.session.findMany({ where: { userId }, orderBy: { lastSeenAt: 'desc' }, select: { id: true } });
     const drop = old.slice(IdentityService.MAX_SESSIONS - 1).map((s) => s.id);
     if (drop.length) await this.prisma.session.deleteMany({ where: { id: { in: drop } } });
     const token = randomToken();
+    const maxAgeMs = opts.staff ? STAFF_SESSION_HOURS * 3600_000 : SESSION_DAYS * 86400_000;
     await this.prisma.session.create({
       data: {
         id: newId(), userId, tokenHash: sha256(token), userAgent: userAgent?.slice(0, 200),
-        expiresAt: new Date(Date.now() + SESSION_DAYS * 86400_000),
+        expiresAt: new Date(Date.now() + maxAgeMs), mfaAt: opts.mfa ? new Date() : null,
       },
     });
-    return { token, maxAgeMs: SESSION_DAYS * 86400_000 };
+    return { token, maxAgeMs };
   }
 
   async destroySession(token: string) {
@@ -90,12 +141,144 @@ export class IdentityService {
     return user;
   }
 
+  /** Đặt mật khẩu qua liên kết gửi vào email (tài khoản tạo sẵn hoặc quên mật khẩu): chứng minh sở hữu email, đăng xuất mọi thiết bị cũ. */
   async setupPassword(token: string, password: string) {
     const user = await this.userBySetupToken(token);
-    return this.prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash: await this.hashPassword(password), setupTokenHash: null, setupTokenExpiresAt: null },
+    const passwordHash = await this.hashPassword(password);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.session.deleteMany({ where: { userId: user.id } });
+      return tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, setupTokenHash: null, setupTokenExpiresAt: null, emailVerifiedAt: user.emailVerifiedAt ?? new Date(), emailVerifyTokenHash: null },
+      });
     });
+  }
+
+  /**
+   * Quên mật khẩu: luôn trả lời giống nhau dù email có tài khoản hay không. Có tài khoản thì gửi liên kết đặt lại (1 giờ),
+   * tối đa mỗi 10 phút một lần cho cùng tài khoản.
+   */
+  async forgotPassword(email: string) {
+    const u = await this.prisma.user.findFirst({ where: { email: email.trim().toLowerCase(), deletedAt: null } });
+    if (!u || u.email.endsWith('.invalid')) return { ok: true };
+    if (!(await this.redis.set(`lms:pwreset:${u.id}`, '1', 'EX', 600, 'NX'))) return { ok: true };
+    const token = randomToken();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: u.id }, data: { setupTokenHash: sha256(token), setupTokenExpiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) } });
+      await this.outbox.add(tx, {
+        type: 'EmailRequested',
+        payload: {
+          to: u.email,
+          subject: 'Đặt lại mật khẩu',
+          body: `Xin chào ${u.fullName},\n\nCó yêu cầu đặt lại mật khẩu cho tài khoản này. Mở liên kết sau trong 1 giờ để đặt mật khẩu mới: ${web()}/setup/${token}\n\nĐặt mật khẩu mới sẽ đăng xuất tài khoản trên mọi thiết bị. Nếu bạn không yêu cầu, hãy bỏ qua email này; mật khẩu cũ vẫn dùng được.`,
+        },
+      });
+    });
+    return { ok: true };
+  }
+
+  /** Đổi mật khẩu khi đang đăng nhập: cần mật khẩu hiện tại; các thiết bị khác bị đăng xuất. */
+  async changePassword(user: AuthUser, sessionId: string, current: string, next: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (!u.passwordHash || !(await verify(u.passwordHash, current))) throw new BadRequestException('Mật khẩu hiện tại không đúng');
+    if (current === next) throw new BadRequestException('Mật khẩu mới phải khác mật khẩu hiện tại');
+    const passwordHash = await this.hashPassword(next);
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id: u.id }, data: { passwordHash } }),
+      this.prisma.session.deleteMany({ where: { userId: u.id, id: { not: sessionId } } }),
+    ]);
+    await this.audit.log(user, 'auth.password_change', 'User', u.id);
+    return { ok: true };
+  }
+
+  // ─── Xác thực hai lớp (TOTP) ───
+
+  /** Bước 2 của đăng nhập cho tài khoản đã bật TOTP: cấp vé ngắn hạn, chưa tạo phiên. */
+  async issueMfaTicket(userId: string) {
+    const ticket = randomToken();
+    await this.redis.set(`lms:mfa:${sha256(ticket)}`, userId, 'EX', MFA_TICKET_TTL_S);
+    return ticket;
+  }
+
+  async completeMfaLogin(ticket: string, code: string) {
+    const key = `lms:mfa:${sha256(String(ticket))}`;
+    const userId = await this.redis.get(key);
+    if (!userId) throw new UnauthorizedException('Phiên đăng nhập đã hết hạn, hãy nhập lại email và mật khẩu');
+    const u = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!u || u.deletedAt || !u.totpSecret) { await this.redis.del(key); throw new UnauthorizedException('Phiên đăng nhập đã hết hạn, hãy nhập lại email và mật khẩu'); }
+    if (!(await this.checkTotp(u, code))) {
+      const n = await this.redis.incr(`${key}:n`);
+      await this.redis.expire(`${key}:n`, MFA_TICKET_TTL_S);
+      if (n >= MFA_TICKET_TRIES) { await this.redis.del(key, `${key}:n`); throw new UnauthorizedException('Nhập sai mã quá nhiều lần, hãy đăng nhập lại'); }
+      throw new UnauthorizedException('Mã xác thực không đúng');
+    }
+    await this.redis.del(key, `${key}:n`);
+    return u;
+  }
+
+  /** Kiểm tra mã của người đã bật TOTP và ghi lại bước đã dùng (không cho dùng lại cùng mã). */
+  private async checkTotp(u: { id: string; totpSecret: Uint8Array | null; totpLastStep: number | null }, code: string) {
+    if (!u.totpSecret) return false;
+    const step = verifyTotp(openMediaKey(u.totpSecret), code, u.totpLastStep);
+    if (step === null) return false;
+    // cập nhật có điều kiện để hai yêu cầu cùng mã gửi song song chỉ một cái qua
+    const r = await this.prisma.user.updateMany({ where: { id: u.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] }, data: { totpLastStep: step } });
+    return r.count === 1;
+  }
+
+  async mfaStatus(user: AuthUser | undefined, sessionMfaAt: Date | null | undefined) {
+    if (!user) return null;
+    const u = await this.prisma.user.findUnique({ where: { id: user.id }, select: { totpEnabledAt: true, emailVerifiedAt: true } });
+    return {
+      enabled: !!u?.totpEnabledAt,
+      verified: !!sessionMfaAt,
+      required: isStaffRole(user.role) && staffMfaMode() === 'required',
+      emailVerified: !!u?.emailVerifiedAt,
+    };
+  }
+
+  /** Tạo khóa bí mật mới (chưa bật) để người dùng quét vào ứng dụng xác thực; giữ 10 phút. */
+  async totpSetup(user: AuthUser) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (u.totpEnabledAt) throw new ConflictException('Tài khoản đã bật xác thực hai lớp. Nhờ quản trị đặt lại nếu đổi điện thoại.');
+    const secret = newTotpSecret();
+    await this.redis.set(`lms:totp-pending:${u.id}`, sealMediaKey(secret).toString('base64'), 'EX', 600);
+    const url = otpauthUrl(secret, u.email, ISSUER());
+    return { secret: base32Encode(secret), otpauthUrl: url, qrDataUrl: await QRCode.toDataURL(url, { margin: 1, width: 220 }) };
+  }
+
+  /** Bật TOTP sau khi người dùng nhập đúng mã đầu tiên; phiên hiện tại tính là đã xác thực, các thiết bị khác bị đăng xuất. */
+  async totpEnable(user: AuthUser, sessionId: string, code: string) {
+    const pending = await this.redis.get(`lms:totp-pending:${user.id}`);
+    if (!pending) throw new BadRequestException('Mã QR đã hết hạn, hãy tạo lại');
+    const sealed = Buffer.from(pending, 'base64');
+    const step = verifyTotp(openMediaKey(sealed), code, null);
+    if (step === null) throw new BadRequestException('Mã xác thực không đúng. Kiểm tra giờ trên điện thoại rồi thử mã mới.');
+    const r = await this.prisma.user.updateMany({ where: { id: user.id, totpEnabledAt: null }, data: { totpSecret: new Uint8Array(sealed), totpEnabledAt: new Date(), totpLastStep: step } });
+    if (!r.count) throw new ConflictException('Tài khoản đã bật xác thực hai lớp');
+    await this.redis.del(`lms:totp-pending:${user.id}`);
+    await this.prisma.session.update({ where: { id: sessionId }, data: { mfaAt: new Date() } });
+    await this.prisma.session.deleteMany({ where: { userId: user.id, id: { not: sessionId } } });
+    await this.audit.log(user, 'auth.totp_enable', 'User', user.id);
+    return { ok: true };
+  }
+
+  /** Xác thực phiên đang mở (ví dụ đăng nhập từ trước khi bật TOTP) bằng mã TOTP. */
+  async totpVerifySession(user: AuthUser, sessionId: string, code: string) {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (!u.totpEnabledAt) throw new BadRequestException('Tài khoản chưa bật xác thực hai lớp');
+    if (!(await this.checkTotp(u, code))) throw new BadRequestException('Mã xác thực không đúng');
+    await this.prisma.session.update({ where: { id: sessionId }, data: { mfaAt: new Date() } });
+    return { ok: true };
+  }
+
+  /** Quản trị đặt lại TOTP cho người mất điện thoại: xóa khóa, đăng xuất mọi thiết bị; họ phải bật lại khi đăng nhập. */
+  async adminResetTotp(actor: AuthUser, userId: string) {
+    if (userId === actor.id) throw new ForbiddenException('Không tự đặt lại xác thực hai lớp của chính mình; nhờ một quản trị khác');
+    await this.prisma.user.update({ where: { id: userId }, data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null } });
+    await this.prisma.session.deleteMany({ where: { userId } });
+    await this.audit.log(actor, 'auth.totp_reset', 'User', userId);
+    return { ok: true };
   }
 
   async setupInfo(token: string) {

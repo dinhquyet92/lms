@@ -19,6 +19,9 @@ export class MockInvoiceProvider implements InvoiceProvider {
 }
 
 let inst: InvoiceProvider | null = null;
+/** INVOICE_PROVIDER=none: hệ thống không tự xuất hóa đơn, kế toán xuất ngoài (chưa có hợp đồng với nhà cung cấp). */
+export const invoicesDisabled = () => process.env.INVOICE_PROVIDER === 'none';
+
 export function invoiceProvider(): InvoiceProvider {
   const name = process.env.INVOICE_PROVIDER ?? 'mock';
   if (name !== 'mock') throw new Error(`Chưa cấu hình nhà cung cấp hóa đơn "${name}"`);

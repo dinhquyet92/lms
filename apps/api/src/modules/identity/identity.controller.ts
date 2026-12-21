@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Post, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
-import { CurrentUser, Public, SESSION_COOKIE, type AuthUser } from '../../common/auth.js';
+import { CurrentUser, Public, Roles, SESSION_COOKIE, isStaffRole, type AuthUser } from '../../common/auth.js';
 import { IdentityService } from './identity.service.js';
 
 class RegisterDto {
@@ -17,13 +17,27 @@ class LoginDto {
 class SetupDto {
   @IsString() @MinLength(8, { message: 'Mật khẩu cần ít nhất 8 ký tự' }) @MaxLength(128) password: string;
 }
+class ForgotDto {
+  @IsEmail({}, { message: 'Email không hợp lệ' }) email: string;
+}
+class ChangePasswordDto {
+  @IsString() @MaxLength(128) current: string;
+  @IsString() @MinLength(8, { message: 'Mật khẩu mới cần ít nhất 8 ký tự' }) @MaxLength(128) password: string;
+}
+class TotpLoginDto {
+  @IsString() @MaxLength(100) ticket: string;
+  @IsString() @MaxLength(10) code: string;
+}
+class TotpCodeDto {
+  @IsString() @MaxLength(10) code: string;
+}
 
 @Controller('auth')
 export class IdentityController {
   constructor(private svc: IdentityService) {}
 
-  private async startSession(userId: string, req: Request, res: Response) {
-    const { token, maxAgeMs } = await this.svc.createSession(userId, req.headers['user-agent']);
+  private async startSession(u: { id: string; role: AuthUser['role'] }, req: Request, res: Response, mfa = false) {
+    const { token, maxAgeMs } = await this.svc.createSession(u.id, req.headers['user-agent'], { staff: isStaffRole(u.role), mfa });
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: maxAgeMs, path: '/',
     });
@@ -33,7 +47,7 @@ export class IdentityController {
   @Post('register')
   async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const u = await this.svc.register(dto.email, dto.fullName, dto.password);
-    await this.startSession(u.id, req, res);
+    await this.startSession(u, req, res);
     return { ok: true };
   }
 
@@ -41,8 +55,61 @@ export class IdentityController {
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const u = await this.svc.login(dto.email, dto.password);
-    await this.startSession(u.id, req, res);
+    // Đã bật xác thực hai lớp: chưa tạo phiên, trả vé để nhập mã ở bước 2
+    if (u.totpEnabledAt) return { ok: true, mfa: 'totp', ticket: await this.svc.issueMfaTicket(u.id) };
+    await this.startSession(u, req, res);
     return { ok: true, role: u.role };
+  }
+
+  @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('login/totp')
+  async loginTotp(@Body() dto: TotpLoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const u = await this.svc.completeMfaLogin(dto.ticket, dto.code);
+    await this.startSession(u, req, res, true);
+    return { ok: true, role: u.role };
+  }
+
+  /** Quên mật khẩu: luôn trả ok để không lộ email nào có tài khoản. */
+  @Public() @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('password/forgot')
+  forgot(@Body() dto: ForgotDto) {
+    return this.svc.forgotPassword(dto.email);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('password/change')
+  changePassword(@Body() dto: ChangePasswordDto, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.svc.changePassword(u, (req as any).sessionId, dto.current, dto.password);
+  }
+
+  @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('verify-email/:token')
+  verifyEmail(@Param('token') token: string) {
+    return this.svc.verifyEmail(token);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('verify-email-resend')
+  resendVerification(@CurrentUser() u: AuthUser) {
+    return this.svc.resendVerification(u.id);
+  }
+
+  /** Tạo khóa TOTP mới (mã QR) để bật xác thực hai lớp. */
+  @Post('totp/setup')
+  totpSetup(@CurrentUser() u: AuthUser) {
+    return this.svc.totpSetup(u);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('totp/enable')
+  totpEnable(@Body() dto: TotpCodeDto, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.svc.totpEnable(u, (req as any).sessionId, dto.code);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('totp/verify')
+  totpVerify(@Body() dto: TotpCodeDto, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.svc.totpVerifySession(u, (req as any).sessionId, dto.code);
   }
 
   @Public()
@@ -56,8 +123,8 @@ export class IdentityController {
 
   @Public()
   @Get('me')
-  me(@CurrentUser() user?: AuthUser) {
-    return { user: user ?? null };
+  async me(@Req() req: Request, @CurrentUser() user?: AuthUser) {
+    return { user: user ?? null, mfa: await this.svc.mfaStatus(user, (req as any).sessionMfaAt) };
   }
 
   @Public()
@@ -70,7 +137,9 @@ export class IdentityController {
   @Post('setup/:token')
   async setup(@Param('token') token: string, @Body() dto: SetupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const u = await this.svc.setupPassword(token, dto.password);
-    await this.startSession(u.id, req, res);
+    // Nhân viên đã bật TOTP vẫn phải qua bước nhập mã
+    if (u.totpEnabledAt) return { ok: true, mfa: 'totp', ticket: await this.svc.issueMfaTicket(u.id) };
+    await this.startSession(u, req, res);
     return { ok: true };
   }
 }

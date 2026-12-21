@@ -10,6 +10,7 @@ import {
 import type { Response } from 'express';
 import { CurrentUser, Public, Roles, type AuthUser } from '../../common/auth.js';
 import { ProjectsService } from './projects.service.js';
+import { withImportSlot } from '../../common/zip-limits.js';
 
 class CreateProjectDto {
   @IsString() @MinLength(2) @MaxLength(120) orgName: string;
@@ -62,7 +63,7 @@ export class ProjectsController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
   import(@Param('id') id: string, @UploadedFile() file: { buffer: Buffer } | undefined, @CurrentUser() u: AuthUser) {
     if (!file) throw new BadRequestException('Chưa chọn file');
-    return this.svc.importExcel(u, id, file.buffer);
+    return withImportSlot(() => this.svc.importExcel(u, id, file.buffer));
   }
 
   @Roles() @Post('admin/projects/:id/invite')

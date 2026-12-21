@@ -169,3 +169,24 @@ Kết quả sau khi sửa: 40/40 trang không còn lỗi axe; 58/58 thao tác ki
 Ngoài phần mã, giảng viên cần tự lo khi soạn: phụ đề cho mọi video (1.2.2, hệ thống đã nhắc video chưa có phụ đề), mô tả ảnh trong bài đọc (1.1.1), mô tả âm thanh cho video chỉ có hình (1.2.5), nội dung gói SCORM do bên ngoài soạn. Axe chỉ bắt được một phần lỗi; nên có người dùng trình đọc màn hình (NVDA, VoiceOver) thử trước khi mở cho người học thật.
 
 Nâng cấp cơ sở dữ liệu: `prisma migrate deploy` (migration `20261221060649_phase4_accessibility`).
+
+## 12. Rà soát an ninh, đợt 1 (21/12/2026)
+
+Sửa 11 mục của đợt 1 trong bản rà soát kiến trúc và tính năng:
+
+| Mục | Đã sửa |
+|---|---|
+| N1. API quản trị gọi được từ tên miền học viên, nhân viên không có xác thực hai lớp | Nginx gắn `X-LMS-Edge` (public, backoffice, content) cho từng tên miền và chặn đường `/api/admin`, `/api/pkg`, `/api/xapi`, `/api/docs` ở tên miền học viên; API tự lọc theo đầu này, đầu giả mạo không qua được. Nhân viên (quản trị, giảng viên, kế toán, quản lý đơn vị) dùng mã 6 số TOTP theo RFC 6238 (`STAFF_MFA`, mặc định bắt buộc khi chạy thật), phiên nhân viên 12 giờ, quản trị khác đặt lại được khi mất điện thoại. |
+| N2. Gói SCORM và kho xAPI chạy chung tên miền với trang học | `/pkg` và `/xapi` chỉ phục vụ trên tên miền nội dung; `CONTENT_ORIGIN` phải là tên miền https khác trang học ở mọi chế độ. |
+| N3. Hoàn tiền rồi worker vẫn mở lại quyền học | Worker khóa dòng đơn hàng và chỉ mở quyền khi đơn còn PAID; mở quyền theo đơn mua không gỡ trạng thái đã thu hồi; không xuất hóa đơn cho đơn không còn PAID. |
+| N4. Zip độc (zip bomb) | Đếm số byte giải nén thật (không tin kích thước khai trong tệp) cho gói SCORM, cmi5, Common Cartridge, QTI, tệp Excel; giới hạn số tệp, tổng dung lượng, từng tệp, tỉ lệ nén; mỗi lúc chỉ xử lý một tệp nhập lớn. |
+| N5. Cấu hình chạy thật vẫn bật thanh toán, hóa đơn, hộp thư giả | Thêm `DEPLOY_ENV` (demo, staging, production), bắt buộc. Production từ chối khởi động nếu VNPay mock hoặc sandbox, hóa đơn mock, thư không gửi qua SMTP, hoặc tắt 2FA nhân viên. |
+| C1. Không xác minh email, ai cũng đăng ký trước được email nhân viên | Gửi thư xác minh khi đăng ký (gửi lại được); nhập danh sách Excel gặp tài khoản tự đăng ký chưa xác minh thì thu hồi tài khoản đó, xóa phiên, gửi thư đặt mật khẩu cho chủ thật. |
+| C2. Không có quên mật khẩu, đổi mật khẩu | Trang Quên mật khẩu (liên kết 1 giờ, thông báo chung không lộ email có tồn tại), đổi mật khẩu ở trang Tài khoản; đặt hoặc đổi mật khẩu xóa các phiên khác. |
+| C7, T1. LTI mở mọi khóa, gọi được địa chỉ nội bộ | Mỗi nền tảng có danh sách khóa được mở (mục Kết nối LTI, nút "Chọn khóa"); mọi lời gọi ra ngoài chỉ https, đúng tên máy của nền tảng, chặn địa chỉ nội bộ, không theo chuyển hướng; gửi điểm lỗi thì thử lại giãn dần, tối đa 10 lần. |
+| T6. Chuyển hướng ra trang ngoài sau đăng nhập | Tham số `next` chỉ nhận đường trong trang. |
+| T13. Cookie phiên | Chạy thật dùng `__Host-lms_sid`. |
+
+Kiểm thử: 430/430 bước đầu-cuối (mục 27 mới và phần chọn khóa ở mục 23), 47/47 kiểm thử đơn vị (TOTP theo bộ mẫu RFC 6238, zip độc khai sai kích thước, chặn địa chỉ nội bộ, kiểm tra cấu hình). Trên Chromium thật 12/12 thao tác: quên mật khẩu, đổi mật khẩu, chặn `next` ra ngoài, bật 2FA bằng mã QR, đăng nhập hai bước, nút đặt lại 2FA, chọn khóa cho nền tảng LTI. Lần thử này bắt được một lỗi đã sửa: trang web và trang quản trị luôn chạy chế độ production nên tìm cookie `__Host-lms_sid` trong khi API chạy thử đặt `lms_sid`; nay hai trang nhận cả hai tên. Thử Nginx thật: tên miền học viên trả 404 cho `/api/admin` kể cả khi gửi đầu `X-LMS-Edge: backoffice` giả.
+
+Nâng cấp: `prisma migrate deploy` (migration `20261221092000_security_batch1`; tài khoản đã có mật khẩu được coi là đã xác minh). Đặt `DEPLOY_ENV`, cập nhật khối Nginx theo `deploy/nginx/lms.conf`. Đổi tên cookie làm mọi người phải đăng nhập lại một lần. Nhân viên phải bật 2FA ở lần vào trang quản trị đầu tiên. Nền tảng LTI đã khai phải chọn khóa được mở, nếu không học viên vào qua LTI sẽ bị chặn. Chưa thử với Moodle thật.

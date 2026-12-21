@@ -188,7 +188,7 @@ async function main() {
   const abc = await prisma.organization.create({ data: { id: newId(), name: 'Công ty Cổ phần ABC' } });
   const pw = await hash(PASSWORD, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
   const mkUser = (email: string, fullName: string, role: any, orgId: string | null = null, createdAt = ago(30)) =>
-    prisma.user.create({ data: { id: newId(), email, fullName, role, orgId, passwordHash: pw, createdAt } });
+    prisma.user.create({ data: { id: newId(), email, fullName, role, orgId, passwordHash: pw, emailVerifiedAt: createdAt, createdAt } });
 
   const admin = await mkUser('admin@demo.vn', 'Quản trị viên', 'ADMIN', platform.id);
   const accountant = await mkUser('ketoan@demo.vn', 'Kế toán Lan', 'ACCOUNTANT', platform.id);
