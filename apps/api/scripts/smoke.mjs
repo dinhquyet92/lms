@@ -1075,5 +1075,33 @@ ok(prevM.includes('Mô hình') && prevM.includes('OSI') && !prevM.includes('<scr
 ok((await gv.post('/admin/courses/import-cc', undefined, { form: form('x.imscc', await zipOf({ 'a.txt': 'x' }), 'application/zip') })).body.message?.includes('imsmanifest'), 'gói thiếu manifest bị từ chối');
 ok((await gv.post('/admin/courses/import-cc', undefined, { form: form('x.imscc', await zipOf({ 'imsmanifest.xml': '<manifest/>', '../x': 'y' }), 'application/zip') })).status === 400, 'gói có đường dẫn ../ bị từ chối');
 
+console.log('25. Open Badges 3.0: chứng nhận số ký VC-JWT cho chứng chỉ');
+ok(await waitFor(async () => (await u10.get('/me/certificates')).body.length >= 1), 'học viên khóa SCORM đã có chứng chỉ');
+const ob = (await u10.get('/me/certificates')).body[0];
+const obJson = await anon.get(`/badges/${ob.code}`, { raw: true });
+const vc = JSON.parse(await obJson.text());
+ok(obJson.status === 200 && /application\/vc\+ld\+json/.test(obJson.headers.get('content-type')) && vc['@context'][0] === 'https://www.w3.org/ns/credentials/v2' && vc['@context'][1].includes('ob/v3p0') && vc.type.join() === 'VerifiableCredential,OpenBadgeCredential', 'chứng nhận JSON-LD theo Open Badges 3.0', vc['@context']);
+const ach = vc.credentialSubject.achievement;
+ok(vc.issuer.id === 'http://localhost:3000/api/badges/issuer' && vc.validFrom && ach.type[0] === 'Achievement' && ach.name === 'Khóa SCORM kiểm thử' && ach.criteria.narrative && ach.image.id.endsWith('/image.svg'), 'có người cấp, thời điểm, thành tích, tiêu chí, ảnh huy hiệu', ach);
+const idEmail = vc.credentialSubject.identifier.find((x) => x.identityType === 'emailAddress');
+const u10me = (await u10.get('/auth/me')).body.user;
+const { createHash } = await import('node:crypto');
+ok(idEmail.hashed === true && idEmail.identityHash === 'sha256$' + createHash('sha256').update(u10me.email.toLowerCase() + idEmail.salt).digest('hex') && !JSON.stringify(vc).includes(u10me.email), 'người học định danh bằng email đã băm kèm muối, không lộ email');
+ok(vc.credentialSubject.identifier.some((x) => x.identityType === 'name' && x.identityHash === 'Học viên SCORM'), 'có họ tên như trên chứng chỉ');
+const jwtRes = await anon.get(`/badges/${ob.code}/jwt`, { raw: true });
+const obJwt = await jwtRes.text();
+const obKeys = createLocalJWKSet((await anon.get('/badges/jwks')).body);
+const { payload: obp, protectedHeader: obh } = await jwtVerify(obJwt, obKeys, { issuer: 'http://localhost:3000/api/badges/issuer' });
+ok(jwtRes.status === 200 && /attachment/.test(jwtRes.headers.get('content-disposition')) && obh.alg === 'RS256' && obp.vc.id === vc.id && obp.jti === vc.id && obp.sub.endsWith(`/certificates/${ob.code}`) && obp.nbf, 'VC-JWT ký RS256, kiểm tra được bằng JWKS công khai', obh);
+const parts = obJwt.split('.');
+const forged = [parts[0], Buffer.from(JSON.stringify({ ...obp, vc: { ...obp.vc, credentialSubject: { ...obp.vc.credentialSubject, achievement: { ...obp.vc.credentialSubject.achievement, name: 'Tiến sĩ' } } } })).toString('base64url'), parts[2]].join('.');
+let forgedOk = true; try { await jwtVerify(forged, obKeys); } catch { forgedOk = false; }
+ok(!forgedOk, 'sửa nội dung huy hiệu thì chữ ký không còn khớp');
+ok((await anon.get(`/badges/${ob.code}/verify`)).body.valid === true, 'trang kiểm tra huy hiệu báo hợp lệ');
+ok((await anon.get('/badges/issuer')).body.type[0] === 'Profile' && (await anon.get(`/badges/achievements/${sc.body.id}`)).body.achievementType === 'Course', 'hồ sơ người cấp và thành tích công khai');
+const svg = await anon.get(`/badges/achievements/${sc.body.id}/image.svg`, { raw: true });
+ok(svg.headers.get('content-type').startsWith('image/svg+xml') && (await svg.text()).includes('HOÀN THÀNH KHÓA HỌC'), 'ảnh huy hiệu SVG');
+ok((await anon.get('/badges/KHONG-CO')).status === 404 && (await anon.get(`/certificates/${ob.code}`)).body.courseId === sc.body.id, 'mã sai báo không có; trang chứng chỉ có mã khóa để hiện huy hiệu');
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

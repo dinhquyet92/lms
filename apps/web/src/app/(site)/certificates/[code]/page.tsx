@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { BadgeCheck, Download } from 'lucide-react';
+import { Award, BadgeCheck, Download, FileJson } from 'lucide-react';
 import { date } from '@lms/ui/format';
 import { serverApi, trySafe } from '@/lib/server';
 
-interface Cert { code: string; issuedAt: string; learnerName: string; courseTitle: string; courseSlug: string; instructor: string; hours: number; hasPdf: boolean }
+interface Cert { code: string; issuedAt: string; learnerName: string; courseTitle: string; courseSlug: string; instructor: string; hours: number; hasPdf: boolean; courseId: string }
 const load = (code: string) => trySafe(serverApi<Cert>(`/certificates/${encodeURIComponent(code)}`));
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
@@ -33,6 +33,14 @@ export default async function CertificatePage({ params }: { params: Promise<{ co
         <p className="small sub">Học Viện LMS xác nhận {c.learnerName} đã hoàn thành khóa học <Link href={`/courses/${c.courseSlug}`}>{c.courseTitle}</Link> ngày {date(c.issuedAt)}.</p>
         {c.hasPdf && <a className="btn btn-block" href={`/api/certificates/${c.code}/pdf`}><Download size={18} />Tải bản PDF</a>}
         <p className="tiny muted">Ai có đường dẫn hoặc quét mã QR trên bản PDF đều kiểm tra được chứng chỉ này.</p>
+        <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' }} />
+        <div className="row" style={{ alignItems: 'center' }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/api/badges/achievements/${c.courseId}/image.svg`} alt={`Huy hiệu khóa ${c.courseTitle}`} width={64} height={64} />
+          <div><div className="strong small">Huy hiệu số Open Badges 3.0</div><div className="tiny muted">Đã ký số, kiểm tra được ở mọi ví và hệ thống hỗ trợ chuẩn này</div></div>
+        </div>
+        <a className="btn btn-secondary btn-block" href={`/api/badges/${c.code}/jwt`}><Award size={18} />Tải huy hiệu đã ký</a>
+        <a className="btn btn-ghost btn-block" href={`/api/badges/${c.code}`} target="_blank" rel="noreferrer"><FileJson size={18} />Xem dữ liệu huy hiệu</a>
       </aside>
     </div>
   );

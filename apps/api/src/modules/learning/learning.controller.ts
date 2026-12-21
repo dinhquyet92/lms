@@ -660,7 +660,7 @@ export class LearningController {
   async verify(@Param('code') code: string) {
     const c = await this.prisma.certificate.findUnique({ where: { code } });
     if (!c) throw new NotFoundException('Không tìm thấy chứng chỉ với mã này');
-    return { code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey };
+    return { code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey, courseId: c.courseId };
   }
 
   @Public() @Get('certificates/:code/pdf')
