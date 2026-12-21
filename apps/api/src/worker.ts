@@ -9,6 +9,7 @@ import { EnrollmentService } from './modules/enrollment/enrollment.service.js';
 import { CommerceService } from './modules/commerce/commerce.service.js';
 import { assertRuntimeConfig } from './common/config.js';
 import { forwardXapi } from './modules/xapi/forward.js';
+import { syncLtiGrades } from './modules/lti/services.js';
 import { expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
 
 assertRuntimeConfig();
@@ -82,6 +83,7 @@ every(60_000, () => commerce.expireOrders());
 every(60 * 60_000, () => expireProjects(prisma));
 every(10 * 60_000, dailyReconcile);
 every(Number(process.env.XAPI_FORWARD_MS ?? 30_000), () => forwardXapi(prisma, log));
+every(Number(process.env.LTI_GRADE_SYNC_MS ?? 60_000), () => syncLtiGrades(prisma, log));
 log.log('Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ');
 void loop();
 

@@ -110,6 +110,7 @@ enum EnrollmentSource {
   PROJECT
   ACTIVATION_CODE
   MANUAL
+  LTI        // mở từ một nền tảng khác (Moodle, Canvas...) qua LTI 1.3
 }
 
 enum ProjectStatus {
@@ -830,4 +831,68 @@ model LrsClient {
   createdAt   DateTime  @default(now()) @db.Timestamptz
   lastUsedAt  DateTime? @db.Timestamptz
   revokedAt   DateTime? @db.Timestamptz
+}
+
+/// Nền tảng đã đăng ký dùng công cụ LTI 1.3 của hệ thống (Moodle, Canvas, Blackboard, Brightspace...).
+model LtiPlatform {
+  id            String   @id @db.Uuid
+  name          String
+  issuer        String
+  clientId      String
+  deploymentIds String[]
+  authLoginUrl  String
+  authTokenUrl  String
+  jwksUrl       String
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz
+  @@unique([issuer, clientId])
+}
+
+/// Một liên kết tài nguyên (resource link) trên nền tảng trỏ vào một khóa học; lưu địa chỉ dịch vụ điểm (AGS) và danh sách lớp (NRPS).
+model LtiLink {
+  id             String    @id @db.Uuid
+  platformId     String    @db.Uuid
+  deploymentId   String
+  resourceLinkId String
+  courseId       String    @db.Uuid
+  contextId      String?
+  contextTitle   String?
+  title          String?
+  lineItemsUrl   String?
+  lineItemUrl    String?
+  agsScopes      String[]
+  membershipsUrl String?
+  lastSyncAt     DateTime? @db.Timestamptz
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  @@unique([platformId, resourceLinkId])
+}
+
+/// Tài khoản trên nền tảng (sub) gắn với một tài khoản của hệ thống. Không gộp theo email để nền tảng không chiếm được tài khoản có sẵn.
+model LtiUser {
+  platformId String   @db.Uuid
+  sub        String
+  userId     String   @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz
+  @@id([platformId, sub])
+  @@index([userId])
+}
+
+/// Điểm đã gửi về nền tảng cho từng người trên từng liên kết (chỉ gửi lại khi thay đổi).
+model LtiGrade {
+  linkId    String   @db.Uuid
+  userId    String   @db.Uuid
+  sub       String
+  lastScore Int?
+  lastDone  Boolean  @default(false)
+  sentAt    DateTime? @db.Timestamptz
+  error     String?
+  @@id([linkId, userId])
+}
+
+/// Khóa RSA của công cụ (ký JWT gửi nền tảng). Khóa riêng được mã hóa bằng khóa chủ.
+model ToolKey {
+  kid        String   @id
+  publicJwk  Json
+  privateEnc String
+  createdAt  DateTime @default(now()) @db.Timestamptz
 }

@@ -60,7 +60,7 @@ export default async function Dashboard() {
             <h3>Nguồn ghi danh</h3>
             <div className="stack" style={{ marginTop: 16 }}>
               {Object.entries(src).map(([k, v]) => (
-                <div key={k}><div className="spread small"><span>{({ FREE: 'Tự đăng ký khóa miễn phí', PURCHASE: 'Mua khóa học', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Cấp tay' } as any)[k] ?? k}</span><b>{v}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${(v / Math.max(1, totalEnroll)) * 100}%` }} /></div></div>
+                <div key={k}><div className="spread small"><span>{({ FREE: 'Tự đăng ký khóa miễn phí', PURCHASE: 'Mua khóa học', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Cấp tay', LTI: 'Mở từ Moodle, Canvas (LTI)' } as any)[k] ?? k}</span><b>{v}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${(v / Math.max(1, totalEnroll)) * 100}%` }} /></div></div>
               ))}
             </div>
           </div>
@@ -89,7 +89,7 @@ export default async function Dashboard() {
             <div className="card-head"><h3>Nguồn ghi danh</h3></div>
             <div className="card-body stack">
               {Object.entries(src).map(([k, v]) => (
-                <div key={k}><div className="spread small"><span>{({ FREE: 'Tự đăng ký khóa miễn phí', PURCHASE: 'Mua khóa học', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Cấp tay' } as any)[k] ?? k}</span><b>{v}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${(v / Math.max(1, totalEnroll)) * 100}%` }} /></div></div>
+                <div key={k}><div className="spread small"><span>{({ FREE: 'Tự đăng ký khóa miễn phí', PURCHASE: 'Mua khóa học', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Cấp tay', LTI: 'Mở từ Moodle, Canvas (LTI)' } as any)[k] ?? k}</span><b>{v}</b></div><div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${(v / Math.max(1, totalEnroll)) * 100}%` }} /></div></div>
               ))}
             </div>
           </div>

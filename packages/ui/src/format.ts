@@ -16,7 +16,7 @@ export const relTime = (s?: string | Date | null) => {
   return date(s);
 };
 export const MODE_LABEL: Record<string, string> = { FREE: 'Miễn phí', PAID: 'Trả phí', PRIVATE: 'Riêng tư' };
-export const SOURCE_LABEL: Record<string, string> = { FREE: 'Tự đăng ký', PURCHASE: 'Đã mua', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Được cấp' };
+export const SOURCE_LABEL: Record<string, string> = { FREE: 'Tự đăng ký', PURCHASE: 'Đã mua', PROJECT: 'Doanh nghiệp cấp', ACTIVATION_CODE: 'Mã kích hoạt', MANUAL: 'Được cấp', LTI: 'Qua lớp học LTI' };
 export const METHOD_LABEL: Record<string, string> = { VNPAY: 'VNPay', BANK_TRANSFER: 'Chuyển khoản', FREE_COUPON: 'Mã ưu đãi 100%' };
 export const ORDER_STATUS: Record<string, [string, string]> = {
   PENDING: ['Chờ thanh toán', 'warn'], PAID: ['Đã thanh toán', 'ok'], CANCELLED: ['Đã hủy', 'bad'], EXPIRED: ['Hết hạn', ''], REFUNDED: ['Đã hoàn tiền', 'bad'],

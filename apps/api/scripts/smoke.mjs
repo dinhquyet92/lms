@@ -2,6 +2,7 @@
 // Chạy: node scripts/smoke.mjs   (API ở cổng 4000, worker đang chạy, dữ liệu mẫu vừa nạp bằng prisma db seed)
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { SignJWT, generateKeyPair, exportJWK, jwtVerify, createLocalJWKSet } from 'jose';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -889,6 +890,128 @@ ok(cf0 && cf0.auth === 'Basic ' + Buffer.from('k:s').toString('base64') && cf0.v
 const lrsInfo = (await admin.get('/admin/lrs')).body;
 ok(lrsInfo.statements >= 10 && lrsInfo.clients.length >= 2, 'trang quản trị LRS có số statement và danh sách khóa');
 fwdServer.close();
+
+console.log('23. LTI 1.3: nền tảng giả lập mở khóa học, Deep Linking, gửi điểm (AGS), đồng bộ lớp (NRPS)');
+const PF = 'http://127.0.0.1:4960', ISS = 'https://moodle.truong.edu.vn', CID = 'lms-tool';
+const pk = await generateKeyPair('RS256', { extractable: true });
+const pjwk = { ...(await exportJWK(pk.publicKey)), kid: 'nen-tang-1', alg: 'RS256', use: 'sig' };
+const otherKey = await generateKeyPair('RS256');
+const pfLog = { tokens: [], lineitems: [], scores: [], members: 0 };
+const toolJwks = async () => createLocalJWKSet(await (await fetch(API + '/lti/jwks')).json());
+const pfServer = createServer(async (req, res) => {
+  let b = ''; for await (const c of req) b += c;
+  const u = new URL(req.url, PF);
+  const json = (code, o, h = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...h }); res.end(JSON.stringify(o)); };
+  if (u.pathname === '/jwks') return json(200, { keys: [pjwk] });
+  if (u.pathname === '/token') {
+    const f = new URLSearchParams(b);
+    try { const { payload } = await jwtVerify(f.get('client_assertion'), await toolJwks(), { issuer: CID, audience: PF + '/token' }); pfLog.tokens.push({ scope: f.get('scope'), sub: payload.sub }); }
+    catch (e) { return json(401, { error: 'invalid_client', d: e.message }); }
+    return json(200, { access_token: 'tok-' + Buffer.from(f.get('scope')).toString('base64url'), token_type: 'Bearer', expires_in: 3600 });
+  }
+  if (u.pathname === '/lineitems' && req.method === 'POST') { pfLog.lineitems.push(JSON.parse(b)); return json(200, { id: PF + '/lineitems/7?lop=1', ...JSON.parse(b) }); }
+  if (u.pathname === '/lineitems/7/scores') { pfLog.scores.push({ auth: req.headers.authorization, type: req.headers['content-type'], q: u.search, body: JSON.parse(b) }); return json(200, {}); }
+  if (u.pathname === '/members') {
+    pfLog.members++;
+    if (u.searchParams.get('p') === '2') return json(200, { members: [{ user_id: 'mu-46', name: 'Vũ Minh Khang', roles: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Learner'] }] });
+    return json(200, { id: 'x', members: [
+      { user_id: 'mu-42', name: 'Ngô Bảo Châu', roles: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Learner'], status: 'Active' },
+      { user_id: 'mu-43', name: 'Đỗ Thùy Linh', roles: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Learner'] },
+      { user_id: 'mu-44', name: 'Cô Hạnh', roles: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor'] },
+      { user_id: 'mu-45', name: 'Đã nghỉ', roles: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Learner'], status: 'Inactive' },
+    ] }, { link: `<${PF}/members?p=2>; rel="next"` });
+  }
+  json(404, {});
+});
+await new Promise((r) => pfServer.listen(4960, '127.0.0.1', r));
+const plat = { name: 'Moodle Trường Đại học X', issuer: ISS, clientId: CID, deploymentIds: ['1'], authLoginUrl: PF + '/auth', authTokenUrl: PF + '/token', jwksUrl: PF + '/jwks' };
+ok((await gv.post('/admin/lti/platforms', plat)).status === 403, 'giảng viên không đăng ký nền tảng LTI được');
+const pfReg = await admin.post('/admin/lti/platforms', plat);
+ok(pfReg.status === 201 && (await admin.post('/admin/lti/platforms', plat)).status === 400, 'quản trị đăng ký nền tảng; đăng ký trùng bị từ chối');
+const ltiInfo = (await admin.get('/admin/lti')).body;
+ok(ltiInfo.tool.launchUrl === 'http://localhost:3000/api/lti/launch' && ltiInfo.tool.jwksUrl.endsWith('/api/lti/jwks'), 'trang LTI có địa chỉ cấu hình cho nền tảng', ltiInfo.tool);
+const jw = (await anon.get('/lti/jwks')).body;
+ok(jw.keys.length === 1 && jw.keys[0].kty === 'RSA' && jw.keys[0].n && !jw.keys[0].d && !jw.keys[0].p, 'JWKS của công cụ chỉ có khóa công khai');
+const ltiTarget = `http://localhost:3000/courses/${slugSc}`;
+const ltiLogin = async (extra = {}) => {
+  const r = await anon.get(`/lti/login?${new URLSearchParams({ iss: ISS, login_hint: 'hint-1', target_link_uri: ltiTarget, client_id: CID, lti_deployment_id: '1', ...extra })}`, { raw: true });
+  const loc = r.headers.get('location');
+  return { status: r.status, url: loc ? new URL(loc) : null };
+};
+const lg = await ltiLogin();
+ok(lg.status === 302 && lg.url.origin === PF && lg.url.pathname === '/auth' && lg.url.searchParams.get('redirect_uri') === 'http://localhost:3000/api/lti/launch' && lg.url.searchParams.get('response_mode') === 'form_post' && lg.url.searchParams.get('state') && lg.url.searchParams.get('nonce'), 'đăng nhập OIDC: chuyển về nền tảng kèm state, nonce, redirect_uri', lg.url?.search);
+ok((await ltiLogin({ iss: 'https://la.example' })).status === 403, 'nền tảng chưa đăng ký bị từ chối');
+const LC = { mt: 'https://purl.imsglobal.org/spec/lti/claim/message_type', v: 'https://purl.imsglobal.org/spec/lti/claim/version', dep: 'https://purl.imsglobal.org/spec/lti/claim/deployment_id', tl: 'https://purl.imsglobal.org/spec/lti/claim/target_link_uri', rl: 'https://purl.imsglobal.org/spec/lti/claim/resource_link', ro: 'https://purl.imsglobal.org/spec/lti/claim/roles', ctx: 'https://purl.imsglobal.org/spec/lti/claim/context', ags: 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint', nr: 'https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice', dl: 'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings' };
+const LEARNER = 'http://purl.imsglobal.org/vocab/lis/v2/membership#Learner', TEACHER = 'http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor';
+const idToken = async (nonce, claims = {}, { key = pk.privateKey, kid = 'nen-tang-1', exp = '5m' } = {}) => new SignJWT({
+  nonce, [LC.mt]: 'LtiResourceLinkRequest', [LC.v]: '1.3.0', [LC.dep]: '1', [LC.tl]: ltiTarget, [LC.rl]: { id: 'rl-1', title: 'Bảo mật cơ bản' }, [LC.ro]: [LEARNER],
+  [LC.ctx]: { id: 'lop-it1', title: 'Lớp IT1 K66' }, name: 'Ngô Bảo Châu',
+  [LC.ags]: { scope: ['https://purl.imsglobal.org/spec/lti-ags/scope/lineitem', 'https://purl.imsglobal.org/spec/lti-ags/scope/score'], lineitems: PF + '/lineitems' },
+  [LC.nr]: { context_memberships_url: PF + '/members', service_versions: ['2.0'] }, ...claims,
+}).setProtectedHeader({ alg: 'RS256', kid }).setIssuer(ISS).setAudience(CID).setSubject(claims.sub ?? 'mu-42').setIssuedAt().setExpirationTime(exp).sign(key);
+const ltiLaunch = async (token, state) => fetch(API + '/lti/launch', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ id_token: token, state }), redirect: 'manual' });
+const st1 = lg.url.searchParams.get('state'), no1 = lg.url.searchParams.get('nonce');
+const tk1 = await idToken(no1);
+const la = await ltiLaunch(tk1, st1);
+const laCookie = (la.headers.get('set-cookie') ?? '').split(';')[0];
+ok(la.status === 303 && la.headers.get('location') === `http://localhost:3000/learn/${slugSc}` && laCookie.startsWith('lms_sid='), 'mở từ nền tảng: tạo phiên, chuyển vào trang học', [la.status, la.headers.get('location')]);
+const ltiU = client();
+const meL = (await fetch(API + '/auth/me', { headers: { cookie: laCookie } }).then((r) => r.json())).user;
+ok(meL.fullName === 'Ngô Bảo Châu' && /@lti\.invalid$/.test(meL.email) && meL.role === 'LEARNER', 'tài khoản riêng theo người dùng của nền tảng', meL);
+const lrn = await fetch(`${API}/learn/${slugSc}`, { headers: { cookie: laCookie } });
+ok(lrn.status === 200, 'học viên từ nền tảng được ghi danh vào khóa');
+ok((await ltiLaunch(tk1, st1)).status === 401, 'gửi lại cùng state bị từ chối');
+let g2 = await ltiLogin();
+ok((await ltiLaunch(await idToken('nonce-khac'), g2.url.searchParams.get('state'))).status === 401, 'nonce không khớp bị từ chối');
+g2 = await ltiLogin();
+ok((await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), {}, { key: otherKey.privateKey }), g2.url.searchParams.get('state'))).status === 401, 'chữ ký không phải của nền tảng bị từ chối');
+g2 = await ltiLogin();
+ok((await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), { [LC.dep]: 'la' }), g2.url.searchParams.get('state'))).status === 403, 'deployment chưa đăng ký bị từ chối');
+g2 = await ltiLogin();
+ok((await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), {}, { exp: Math.floor(Date.now() / 1000) - 300 }), g2.url.searchParams.get('state'))).status === 401, 'id_token hết hạn bị từ chối');
+g2 = await ltiLogin();
+const la2 = await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), { sub: 'mu-99', email: 'admin@demo.vn', name: 'Kẻ mạo danh' }), g2.url.searchParams.get('state'));
+const me2 = (await fetch(API + '/auth/me', { headers: { cookie: (la2.headers.get('set-cookie') ?? '').split(';')[0] } }).then((r) => r.json())).user;
+ok(me2.role === 'LEARNER' && me2.email !== 'admin@demo.vn' && me2.fullName === 'Kẻ mạo danh', 'email do nền tảng báo không chiếm được tài khoản có sẵn', me2);
+// Học xong 2 bài gói để có điểm, worker gửi điểm về nền tảng
+for (const lid of [p12.body.id, p04.body.id]) {
+  const lesson = await fetch(`${API}/learn/${slugSc}/lessons/${lid}`, { headers: { cookie: laCookie } }).then((r) => r.json());
+  const b = new URL(lesson.package.launchUrl).pathname;
+  await anon.get(`${b}init`);
+  const vals = lesson.package.standard === 'SCORM12' ? { 'cmi.core.lesson_status': 'passed', 'cmi.core.score.raw': '80' } : { 'cmi.completion_status': 'completed', 'cmi.success_status': 'passed', 'cmi.score.scaled': '1' };
+  await anon.post(`${b}commit`, { values: vals, finish: true, elapsedSec: 30 }, { csrf: false });
+}
+ok(await waitFor(() => pfLog.scores.some((s) => s.body.userId === 'mu-42' && s.body.activityProgress === 'Completed'), 25000), 'worker gửi điểm về nền tảng khi học xong (AGS)', pfLog.scores.map((s) => s.body));
+const sc42 = pfLog.scores.filter((s) => s.body.userId === 'mu-42').pop();
+ok(sc42.body.scoreGiven === 90 && sc42.body.scoreMaximum === 100 && sc42.body.gradingProgress === 'FullyGraded' && sc42.q === '?lop=1' && sc42.type === 'application/vnd.ims.lis.v1.score+json' && /^Bearer tok-/.test(sc42.auth), 'điểm gửi đúng định dạng AGS: 90/100, hoàn thành, có token', sc42);
+ok(pfLog.lineitems.length === 1 && pfLog.lineitems[0].scoreMaximum === 100 && pfLog.tokens.every((t) => t.sub === CID), 'tự tạo cột điểm một lần; xin token bằng JWT ký bằng khóa công cụ');
+// Đồng bộ lớp
+const linkId = (await admin.get('/admin/lti')).body.links[0].id;
+const syn = await admin.post(`/admin/lti/links/${linkId}/sync`);
+ok(syn.status === 201 && syn.body.seen === 3 && syn.body.added === 2 && pfLog.members === 2, 'đồng bộ danh sách lớp: đọc 2 trang, ghi danh 2 học viên mới, bỏ qua giảng viên và người đã nghỉ', syn.body);
+const ltiInfo2 = (await admin.get('/admin/lti')).body.links.find((l) => l.id === linkId);
+ok(ltiInfo2.members === 4 && ltiInfo2.ags && ltiInfo2.nrps && ltiInfo2.contextTitle === 'Lớp IT1 K66' && ltiInfo2.lastSyncAt, 'trang LTI: liên kết, lớp, số học viên, có gửi điểm và đồng bộ lớp', ltiInfo2);
+// Deep Linking
+g2 = await ltiLogin();
+const dlTok = await idToken(g2.url.searchParams.get('nonce'), { [LC.mt]: 'LtiDeepLinkingRequest', [LC.ro]: [TEACHER], [LC.rl]: undefined, [LC.dl]: { deep_link_return_url: PF + '/dl-return', accept_types: ['ltiResourceLink'], data: 'du-lieu-tra-ve' }, sub: 'mu-44' });
+const dlR = await ltiLaunch(dlTok, g2.url.searchParams.get('state'));
+const dlLoc = dlR.headers.get('location') ?? '';
+ok(dlR.status === 303 && /^http:\/\/localhost:3000\/api\/lti\/deep-link\/[\w-]+$/.test(dlLoc), 'Deep Linking: giảng viên được đưa tới trang chọn khóa', dlLoc);
+const l3_dlPath = new URL(dlLoc).pathname.replace(/^\/api/, '');
+const dlHtml = await (await fetch(API + l3_dlPath)).text();
+ok(dlHtml.includes('Khóa SCORM kiểm thử') && dlHtml.includes(`value="${slugSc}"`), 'trang chọn liệt kê khóa đã xuất bản');
+const dlPost = await (await fetch(API + l3_dlPath, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `course=${slugSc}` })).text();
+const jwtVal = /name="JWT" value="([^"]+)"/.exec(dlPost)?.[1];
+const { payload: dlp } = await jwtVerify(jwtVal, await toolJwks(), { issuer: CID, audience: ISS });
+const item = dlp['https://purl.imsglobal.org/spec/lti-dl/claim/content_items'][0];
+ok(dlPost.includes(`action="${PF}/dl-return"`) && dlp[LC.mt] === 'LtiDeepLinkingResponse' && dlp['https://purl.imsglobal.org/spec/lti-dl/claim/data'] === 'du-lieu-tra-ve' && item.type === 'ltiResourceLink' && item.custom.course === slugSc && item.lineItem.scoreMaximum === 100,
+  'trả về nền tảng JWT ký bằng khóa công cụ: liên kết tới khóa, cột điểm, data gốc', item);
+ok((await fetch(API + l3_dlPath)).status === 404, 'phiên chọn dùng một lần');
+g2 = await ltiLogin();
+ok((await ltiLaunch(await idToken(g2.url.searchParams.get('nonce'), { [LC.mt]: 'LtiDeepLinkingRequest', [LC.dl]: { deep_link_return_url: PF + '/dl-return' } }), g2.url.searchParams.get('state'))).status === 403, 'học viên không mở được trang chọn nội dung');
+await admin.patch(`/admin/lti/platforms/${pfReg.body.id}`, { active: false });
+ok((await ltiLogin()).status === 403, 'tắt nền tảng thì không mở được nữa');
+pfServer.close();
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
