@@ -35,6 +35,7 @@ export default async function Learn({ params, searchParams }: { params: Promise<
   const pct = course.total ? Math.round((course.completed / course.total) * 100) : 0;
   return (
     <div className="player-shell">
+      <a href="#main" className="skip-link">Bỏ qua tới bài học</a>
       <header className="player-top">
         {preview
           ? <Link href={`/courses/${slug}`} className="row-sm" aria-label="Về trang khóa học"><ChevronLeft size={20} /></Link>
@@ -46,11 +47,11 @@ export default async function Learn({ params, searchParams }: { params: Promise<
               <Link href={`/courses/${slug}`} className="btn btn-sm" style={{ background: '#fff', color: '#1c1d1f' }}>{course.accessMode === 'FREE' ? 'Đăng ký học' : 'Mua khóa học'}</Link>
             </>
           : <span className="prog"><span className="ring" style={{ ['--p' as any]: pct }} aria-hidden="true" />{course.completed}/{course.total} bài</span>}
-        {!preview && hasGraded && <Link href={grades ? `/learn/${slug}?lesson=${cur.id}` : `/learn/${slug}?view=grades`} className="btn btn-sm btn-ghost" style={{ color: '#fff' }}><BarChart3 size={16} />{grades ? 'Về bài học' : 'Điểm của tôi'}</Link>}
-        {course.certificate && <Link href={`/certificates/${course.certificate.code}`} className="btn btn-sm" style={{ background: '#fff', color: '#1c1d1f' }}><Award size={16} />Chứng chỉ</Link>}
+        {!preview && hasGraded && <Link href={grades ? `/learn/${slug}?lesson=${cur.id}` : `/learn/${slug}?view=grades`} className="btn btn-sm btn-ghost" style={{ color: '#fff' }} aria-label={grades ? 'Về bài học' : 'Điểm của tôi'}><BarChart3 size={16} aria-hidden="true" /><span className="lbl">{grades ? 'Về bài học' : 'Điểm của tôi'}</span></Link>}
+        {course.certificate && <Link href={`/certificates/${course.certificate.code}`} className="btn btn-sm" style={{ background: '#fff', color: '#1c1d1f' }} aria-label="Chứng chỉ"><Award size={16} aria-hidden="true" /><span className="lbl">Chứng chỉ</span></Link>}
       </header>
       <div className="player-body">
-        <main>
+        <main id="main" tabIndex={-1}>
           {grades ? <Grades slug={slug} g={grades} /> : (
           <LessonView key={cur.id} slug={slug} lesson={lesson} next={nav[idx + 1] ?? null} prev={nav[idx - 1] ?? null} courseDone={!!course.certificate}
             preview={preview} buyLabel={course.accessMode === 'FREE' ? 'Đăng ký học' : 'Mua khóa học'} lockedCount={all.length - unlocked.length} />)}

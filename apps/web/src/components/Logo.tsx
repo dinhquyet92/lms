@@ -9,7 +9,7 @@ export function Logo({ href = '/' }: { href?: string }) {
           <path d="M7 11v4.2c0 .6.4 1.2 1 1.5 2.6 1.3 5.4 1.3 8 0 .6-.3 1-.9 1-1.5V11" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       </span>
-      Học Viện LMS
+      <span className="logo-text">Học Viện LMS</span>
     </Link>
   );
 }

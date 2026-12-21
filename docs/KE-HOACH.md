@@ -148,3 +148,24 @@ Kiểm thử: 379/379 bước đầu-cuối (mục 21 đến 25 mới). Trên Ch
 Chạy thật cần thêm: `CONTENT_ORIGIN` là một tên miền https khác trang học (API từ chối khởi động nếu sai), khối Nginx cho tên miền đó (`deploy/nginx/lms.conf`). Nâng cấp cơ sở dữ liệu: `prisma migrate deploy` (migration `20261221021839_phase3_packages`, `20261221023211_phase3_xapi_lrs`, `20261221053738_phase3_lti`). Thư viện mới ở API: `jose`. Kho file có thêm thư mục `packages/`.
 
 Chưa thử với Moodle, Canvas hay một LRS thương mại thật; mới thử với nền tảng và LRS giả lập viết theo đặc tả.
+
+## 11. Học liệu theo chuẩn, giai đoạn 4: tiếp cận WCAG 2.2 AA (21/12/2026)
+
+Bước 17. Quét bằng axe-core (bộ luật WCAG 2.0, 2.1, 2.2 mức A và AA) trên Chromium thật ở 40 trang (trang học viên, trang học từng loại bài, đang làm bài kiểm tra, điểm của tôi, chứng chỉ, mọi trang back-office và các thẻ của trình soạn khóa). Lần đầu 19 trong 40 lần quét có lỗi, thuộc 5 loại luật của axe; kiểm tra tay bằng bàn phím và màn hình hẹp thấy thêm 3 vấn đề. Đã sửa hết:
+
+| Lỗi | Tiêu chí | Đã sửa |
+|---|---|---|
+| Liên kết giữa câu chữ chỉ khác màu | 1.4.1 | Gạch chân liên kết trong đoạn văn, chú thích, bảng |
+| Ảnh bìa khóa học có vai trò ảnh nhưng tên rỗng | 1.1.1 | Ảnh trang trí ẩn khỏi trình đọc màn hình, ảnh có nghĩa giữ tên |
+| Chữ phụ trong mục lục bài đang học tương phản 4,16:1 | 1.4.3 | Đổi màu đậm hơn, đạt trên 4,5:1 |
+| Ô chọn vai trò, ô ngày đối soát không có nhãn | 1.3.1, 4.1.2 | Thêm nhãn theo tên người, theo việc |
+| Không có cách bỏ qua phần đầu trang | 2.4.1 | Liên kết "Bỏ qua tới nội dung chính" hiện khi bấm Tab, ở trang học viên, trang học, back-office |
+| Ô tìm kiếm đầu trang tắt viền tiêu điểm | 2.4.7 | Viền tiêu điểm 2px; viền ô nhập đậm hơn |
+| Ở màn hình 320px (tương đương phóng to 400%) trang cuộn ngang và mất ô tìm kiếm | 1.4.10 | Đầu trang xuống hàng, ô tìm kiếm luôn còn; nút trên thanh trang học thu thành biểu tượng có tên |
+| Bài kiểm tra tính giờ không cách nào kéo dài | 2.2.1 | Quản trị cộng thêm 25%, 50%, gấp đôi, gấp ba thời gian cho từng người học (mục Người dùng, cột "Thêm giờ thi"); học viên thấy thời gian đã cộng; trình đọc màn hình báo khi còn 5 phút và 1 phút |
+
+Kết quả sau khi sửa: 40/40 trang không còn lỗi axe; 58/58 thao tác kiểm tra tay bằng trình duyệt (Tab đầu tiên tới liên kết bỏ qua, Enter vào nội dung chính, mọi phần tử nhận tiêu điểm có viền, tiêu điểm không bị thanh dính đầu trang che, dàn lại ở 320px, tiêu đề trang riêng, khai báo tiếng Việt, cộng giờ thi); 386/386 bước đầu-cuối (mục 26 mới); kiểm tra giao diện giai đoạn 1, 2, SCORM chạy lại vẫn đạt.
+
+Ngoài phần mã, giảng viên cần tự lo khi soạn: phụ đề cho mọi video (1.2.2, hệ thống đã nhắc video chưa có phụ đề), mô tả ảnh trong bài đọc (1.1.1), mô tả âm thanh cho video chỉ có hình (1.2.5), nội dung gói SCORM do bên ngoài soạn. Axe chỉ bắt được một phần lỗi; nên có người dùng trình đọc màn hình (NVDA, VoiceOver) thử trước khi mở cho người học thật.
+
+Nâng cấp cơ sở dữ liệu: `prisma migrate deploy` (migration `20261221060649_phase4_accessibility`).

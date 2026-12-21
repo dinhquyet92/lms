@@ -150,7 +150,7 @@ export function QuizView({ slug, lesson, onPassed, next }: { slug: string; lesso
         <ClipboardCheck size={36} color="var(--brand)" aria-hidden="true" />
         <h2 style={{ fontSize: 28 }}>{lesson.title}</h2>
         <div className="card card-pad">
-          <dl className="kv"><dt>Số câu</dt><dd>{q.questionCount}</dd><dt>Thời gian</dt><dd>{Math.round(q.timeLimitSec / 60)} phút</dd><dt>Điểm đạt</dt><dd>{q.passPercent}%</dd><dt>Số lượt</dt><dd>Còn {remain}/{q.maxAttempts} lượt</dd>{q.used > 0 && <><dt>Điểm cao nhất</dt><dd>{q.best}%</dd></>}</dl>
+          <dl className="kv"><dt>Số câu</dt><dd>{q.questionCount}</dd><dt>Thời gian</dt><dd>{Math.round(q.timeLimitSec / 60)} phút{q.extraTimePercent > 0 && ` (đã cộng thêm ${q.extraTimePercent}%)`}</dd><dt>Điểm đạt</dt><dd>{q.passPercent}%</dd><dt>Số lượt</dt><dd>Còn {remain}/{q.maxAttempts} lượt</dd>{q.used > 0 && <><dt>Điểm cao nhất</dt><dd>{q.best}%</dd></>}</dl>
         </div>
         {q.passed ? <div className="notice notice-ok"><CircleCheck size={18} />Bạn đã đạt bài kiểm tra này.</div> : null}
         {q.pendingReview && <div className="notice notice-info"><Hourglass size={18} />Bài làm của bạn có câu tự luận đang chờ giảng viên chấm. Điểm hiện ở đây sau khi chấm xong.</div>}
@@ -180,6 +180,8 @@ export function QuizView({ slug, lesson, onPassed, next }: { slug: string; lesso
         <h2 style={{ fontSize: 24 }}>{lesson.title}</h2>
         {!graded && <span className="timer" role="timer" aria-label={`Còn ${clock(left)}`} style={{ color: left < 60 ? 'var(--bad)' : undefined }}>{clock(left)}</span>}
       </div>
+      {/* Báo trước khi hết giờ cho người dùng trình đọc màn hình (WCAG 2.2.1) */}
+      {!graded && <span className="sr-only" role="status">{left > 0 && left <= 60 ? 'Còn dưới 1 phút, bài sẽ tự nộp khi hết giờ' : left > 0 && left <= 300 ? 'Còn dưới 5 phút làm bài' : ''}</span>}
       {graded && (att.needsReview ? (
         <div className="notice notice-info" role="status"><Hourglass size={18} /><span>Đã nộp. Bài có câu tự luận nên giảng viên sẽ chấm rồi báo điểm. Các câu trắc nghiệm đã có điểm bên dưới.</span></div>
       ) : (

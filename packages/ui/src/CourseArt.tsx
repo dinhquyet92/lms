@@ -44,7 +44,7 @@ export function CourseArt({ slug, color, className, label, icon: Icon }: { slug:
 
   }
   return (
-    <svg viewBox="0 0 320 180" className={className} role="img" aria-label={label ?? ''} preserveAspectRatio="xMidYMid slice">
+    <svg viewBox="0 0 320 180" className={className} {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })} preserveAspectRatio="xMidYMid slice">
       <rect width="320" height="180" fill={`#${base}`} />
       <rect width="320" height="180" fill={deep} opacity={0.25} />
       {shapes}

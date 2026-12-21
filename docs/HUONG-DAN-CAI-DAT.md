@@ -213,7 +213,7 @@ Khi nâng cấp cơ sở dữ liệu tạo từ bản trước ngày 20/12/2026 
 - Các khóa học cũ chưa có giảng viên phụ trách, nên chỉ quản trị sửa được. Quản trị vào từng khóa, thẻ **Thông tin và giá**, khung **Giảng viên phụ trách**, chọn người và bấm **Lưu**.
 - Worker tự chuyển khóa giải mã video cũ vào cơ sở dữ liệu (mã hóa bằng `MEDIA_MASTER_KEY`) khi khởi động. Phải đặt `MEDIA_MASTER_KEY` trước lần khởi động đó.
 
-Khi nâng cấp từ bản trước ngày 21/12/2026 (trước commit b1f66b4): `docker compose run --rm migrate` chạy thêm các migration học liệu theo chuẩn (giai đoạn 1 đến 3). Cần thêm `CONTENT_ORIGIN`, một tên miền nội dung trên Nginx và chứng chỉ của nó (mục 3 và mục 8) trước khi khởi động lại.
+Khi nâng cấp từ bản trước ngày 21/12/2026 (trước commit b1f66b4): `docker compose run --rm migrate` chạy thêm các migration học liệu theo chuẩn (giai đoạn 1 đến 4). Cần thêm `CONTENT_ORIGIN`, một tên miền nội dung trên Nginx và chứng chỉ của nó (mục 3 và mục 8) trước khi khởi động lại.
 
 ## 13. Sao lưu
 

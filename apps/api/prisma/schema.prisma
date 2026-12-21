@@ -143,6 +143,7 @@ model User {
   fullName     String
   passwordHash String?
   role         Role      @default(LEARNER)
+  extraTimePercent Int   @default(0) // thời gian cộng thêm cho bài kiểm tra tính giờ (hỗ trợ người khuyết tật, WCAG 2.2.1)
   setupTokenHash String? @unique
   setupTokenExpiresAt DateTime? @db.Timestamptz // liên kết đặt mật khẩu hết hạn sau 7 ngày
   deletedAt    DateTime? @db.Timestamptz // đã xóa theo yêu cầu (ẩn danh hóa)

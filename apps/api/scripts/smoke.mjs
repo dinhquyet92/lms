@@ -1103,5 +1103,21 @@ const svg = await anon.get(`/badges/achievements/${sc.body.id}/image.svg`, { raw
 ok(svg.headers.get('content-type').startsWith('image/svg+xml') && (await svg.text()).includes('HOÀN THÀNH KHÓA HỌC'), 'ảnh huy hiệu SVG');
 ok((await anon.get('/badges/KHONG-CO')).status === 404 && (await anon.get(`/certificates/${ob.code}`)).body.courseId === sc.body.id, 'mã sai báo không có; trang chứng chỉ có mã khóa để hiện huy hiệu');
 
+console.log('26. Hỗ trợ tiếp cận: cộng thêm thời gian làm bài kiểm tra tính giờ (WCAG 2.2.1)');
+const u26 = await newLearner('Học viên cần thêm giờ');
+await u26.post(`/courses/${SEC}/enroll-free`);
+const u26id = (await u26.get('/auth/me')).body.user.id;
+const q26 = (await u26.get(`/learn/${SEC}/lessons/${quizL.id}`)).body.quiz;
+ok((await gv.patch(`/admin/users/${u26id}/extra-time`, { percent: 50 })).status === 403, 'giảng viên không tự cộng giờ được (chỉ quản trị)');
+ok((await admin.patch(`/admin/users/${u26id}/extra-time`, { percent: 37 })).status === 400, 'chỉ nhận mức cộng thêm định sẵn');
+ok((await admin.patch(`/admin/users/${u26id}/extra-time`, { percent: 50 })).status === 200, 'quản trị cộng thêm 50% thời gian');
+ok((await admin.get('/admin/users')).body.find((x) => x.id === u26id).extraTimePercent === 50, 'danh sách người dùng hiện mức cộng thêm');
+const q26b = (await u26.get(`/learn/${SEC}/lessons/${quizL.id}`)).body.quiz;
+ok(q26b.extraTimePercent === 50 && q26b.timeLimitSec === Math.round(q26.timeLimitSec * 1.5), 'học viên thấy thời gian làm bài đã cộng', [q26.timeLimitSec, q26b.timeLimitSec]);
+const a26 = (await u26.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`)).body;
+const s26 = (new Date(a26.deadlineAt) - new Date(a26.serverNow)) / 1000;
+ok(Math.abs(s26 - q26b.timeLimitSec) < 5, 'hạn nộp của lượt làm tính cả thời gian cộng thêm', s26);
+ok((await admin.get('/admin/audit')).body.some((x) => x.action === 'user.extraTime' && x.entityId === u26id), 'ghi nhật ký thao tác');
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

@@ -9,6 +9,9 @@ import { PrismaService } from '../../common/prisma.service.js';
 class RoleDto {
   @IsIn(['LEARNER', 'INSTRUCTOR', 'ADMIN', 'ACCOUNTANT', 'ORG_MANAGER']) role: 'LEARNER' | 'INSTRUCTOR' | 'ADMIN' | 'ACCOUNTANT' | 'ORG_MANAGER';
 }
+class ExtraTimeDto {
+  @IsIn([0, 25, 50, 100, 200]) percent: number;
+}
 class ReplyDto {
   @IsString() @MinLength(2) @MaxLength(4000) body: string;
 }
@@ -69,7 +72,7 @@ export class AdminController {
       include: { org: { select: { name: true } }, _count: { select: { enrollments: true, orders: true, sessions: true } } },
     });
     return us.map((u) => ({
-      id: u.id, email: u.email, fullName: u.fullName, role: u.role, org: u.org?.name ?? null, createdAt: u.createdAt,
+      id: u.id, email: u.email, fullName: u.fullName, role: u.role, extraTimePercent: u.extraTimePercent, org: u.org?.name ?? null, createdAt: u.createdAt,
       enrollments: u._count.enrollments, orders: u._count.orders, sessions: u._count.sessions, needsPassword: !u.passwordHash,
     }));
   }
@@ -80,6 +83,14 @@ export class AdminController {
     await this.prisma.user.update({ where: { id }, data: { role: dto.role } });
     await this.prisma.session.deleteMany({ where: { userId: id } }); // đổi quyền thì đăng xuất mọi thiết bị
     await this.audit.log(actor, 'user.role', 'User', id, { role: dto.role });
+    return { ok: true };
+  }
+
+  /** Cộng thêm thời gian làm bài kiểm tra tính giờ cho một người học (WCAG 2.2.1). */
+  @Roles() @Patch('users/:id/extra-time')
+  async setExtraTime(@Param('id') id: string, @Body() dto: ExtraTimeDto, @CurrentUser() actor: AuthUser) {
+    await this.prisma.user.update({ where: { id }, data: { extraTimePercent: dto.percent } });
+    await this.audit.log(actor, 'user.extraTime', 'User', id, { percent: dto.percent });
     return { ok: true };
   }
 

@@ -229,10 +229,11 @@ export class LearningController {
     const p2 = p?.startedAt ? p : { ...p, startedAt: new Date() };
     let quiz = null;
     if (l.kind === 'QUIZ' && l.quiz) {
+      const extra = await this.extraTime(user.id);
       const attempts = await this.prisma.attempt.findMany({ where: { userId: user.id, lessonId }, orderBy: { startedAt: 'desc' } });
       const open = attempts.find((a) => !a.submittedAt && a.deadlineAt > new Date());
       quiz = {
-        passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts,
+        passPercent: l.quiz.passPercent, timeLimitSec: Math.round(l.quiz.timeLimitSec * (100 + extra) / 100), extraTimePercent: extra, maxAttempts: l.quiz.maxAttempts,
         questionCount: l.quiz.questions.length + (l.quiz.drawRules ?? []).reduce((a, r) => a + r.count, 0),
         used: attempts.filter((a) => a.submittedAt).length, best: Math.max(0, ...attempts.map((a) => a.scorePercent ?? 0)),
         passed: attempts.some((a) => a.passed), openAttemptId: open?.id ?? null, pendingReview: attempts.some((a) => a.needsReview),
@@ -328,6 +329,11 @@ export class LearningController {
 
   // ─── Bài kiểm tra ───
 
+  /** Phần trăm thời gian cộng thêm quản trị cấp cho người học (hỗ trợ tiếp cận). */
+  private async extraTime(userId: string) {
+    return (await this.prisma.user.findUnique({ where: { id: userId }, select: { extraTimePercent: true } }))?.extraTimePercent ?? 0;
+  }
+
   @Post('learn/:slug/lessons/:lessonId/attempts')
   async start(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
     const { course: c, content, lesson: l } = await this.openLesson(slug, lessonId, user);
@@ -338,6 +344,7 @@ export class LearningController {
     if (attempts.filter((a) => a.submittedAt || a.deadlineAt <= new Date()).length >= l.quiz.maxAttempts) {
       throw new ConflictException(`Bạn đã dùng hết ${l.quiz.maxAttempts} lượt làm bài`);
     }
+    const extra = await this.extraTime(user.id);
     const a = await this.prisma.$transaction(async (tx) => {
       // Đề của lượt này: câu cố định + câu rút từ ngân hàng, đã trộn; chụp lại để tải lại trang vẫn giữ nguyên
       const items = composeAttempt(l.quiz!, content.bank ?? []);
@@ -345,7 +352,7 @@ export class LearningController {
         data: {
           id: newId(), userId: user.id, lessonId, courseId: c.id, versionId: c.publishedVersionId!,
           questions: { passPercent: l.quiz!.passPercent, partialCredit: !!l.quiz!.partialCredit, items } as any,
-          deadlineAt: new Date(Date.now() + l.quiz!.timeLimitSec * 1000),
+          deadlineAt: new Date(Date.now() + Math.round(l.quiz!.timeLimitSec * (100 + extra) / 100) * 1000),
         },
       });
       await recordEvent(tx, { userId: user.id, verb: 'attempted', objectType: 'lesson', objectId: l.id, objectName: l.title, courseId: c.id, versionId: c.publishedVersionId, result: { extensions: { attemptId: a.id } } });

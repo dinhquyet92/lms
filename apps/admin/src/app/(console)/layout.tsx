@@ -10,8 +10,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const badges: Record<string, number> = d ? { orders: d.pendingTransfers, qa: d.unansweredQuestions, reviews: d.toGrade ?? 0, privacy: d.openDataRequests, reconciliation: d.lastReconciliation?.mismatched ?? 0 } : {};
   return (
     <div className="shell">
+      <a href="#main" className="skip-link">Bỏ qua tới nội dung chính</a>
       <Sidebar me={me} siteUrl={SITE_URL} badges={badges} />
-      <div className="main">{children}</div>
+      <main className="main" id="main" tabIndex={-1}>{children}</main>
     </div>
   );
 }

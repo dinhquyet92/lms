@@ -8,8 +8,9 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       {process.env.DEMO_MODE === 'on' && <div className="demo-note">Bản demo: dữ liệu mẫu, thanh toán VNPay giả lập, email gửi vào hộp thư mô phỏng</div>}
+      <a href="#main" className="skip-link">Bỏ qua tới nội dung chính</a>
       <SiteHeader />
-      <main style={{ flex: 1 }}>{children}</main>
+      <main id="main" tabIndex={-1} style={{ flex: 1 }}>{children}</main>
       <SiteFooter />
     </div>
   );

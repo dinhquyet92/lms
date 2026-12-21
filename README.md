@@ -16,6 +16,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Hoàn thành bài do máy chủ quyết định: video phải xem thật đủ tỉ lệ giảng viên đặt (mặc định 90%, tua tới không được tính); bài đọc có thể đặt thời gian đọc tối thiểu.
 - Nhật ký học tập theo xAPI 1.0.3 (mở bài, hoàn thành, làm bài, đạt, chưa đạt), học viên tải được trong dữ liệu cá nhân.
 - Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
+- Tiếp cận theo WCAG 2.2 AA: dùng được hoàn toàn bằng bàn phím, có liên kết bỏ qua tới nội dung, dàn lại ở màn hình 320px, bài kiểm tra tính giờ có thể được cộng thêm thời gian cho người cần hỗ trợ (kiểm tra bằng axe-core trên 40 trang).
 - Bài dạng gói SCORM 1.2, SCORM 2004 hoặc cmi5 chạy trong khung, giữ vị trí học lần sau.
 - Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF; mỗi chứng chỉ có huy hiệu số Open Badges 3.0 đã ký, tải về được.
 
@@ -89,7 +90,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 379 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 386 bước qua HTTP
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
