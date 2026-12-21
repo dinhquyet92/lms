@@ -1,3 +1,5 @@
+import { contentOrigin } from '../packages/token.js';
+import { launchUrl } from '../packages/packages.controller.js';
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Res, UploadedFiles, UseInterceptors,
 } from '@nestjs/common';
@@ -246,12 +248,22 @@ export class LearningController {
         submissions: subs.map((x) => this.submissionView(x, appeals.find((ap) => ap.itemId === x.id))),
       };
     }
+    let pkg = null;
+    if (l.kind === 'PACKAGE' && l.package) {
+      const pa = await this.prisma.packageAttempt.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
+      const same = pa?.packageId === l.package.id;
+      pkg = {
+        standard: l.package.standard, title: l.package.title, graded: l.package.graded, passPercent: l.package.passPercent, contentOrigin: contentOrigin(),
+        launchUrl: l.package.standard === 'CMI5' ? null : launchUrl({ u: user.id, l: l.id, c: c.id, k: l.package.id, v: c.publishedVersionId }),
+        status: same ? { completion: pa!.completion, success: pa!.success, scorePercent: pa!.scorePercent, totalSec: pa!.totalSec } : null,
+      };
+    }
     return {
-      id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec,
+      id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec, package: pkg,
       playlistUrl, watermark: user.email, captions,
       resources: (l.resources ?? []).map((r) => ({ ...r, url: `/api/learn/${slug}/lessons/${l.id}/resources/${r.id}` })),
       positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, preview: false, quiz, assignment,
-      completion: l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT' ? null : await this.completionStatus(user.id, l, p2),
+      completion: l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT' || l.kind === 'PACKAGE' ? null : await this.completionStatus(user.id, l, p2),
     };
   }
 
@@ -288,6 +300,7 @@ export class LearningController {
     const { course: c, lesson: l } = await this.openLesson(slug, lessonId, user);
     if (l.kind === 'QUIZ') throw new BadRequestException('Bài kiểm tra hoàn thành khi bạn làm đạt');
     if (l.kind === 'ASSIGNMENT') throw new BadRequestException('Bài tập hoàn thành khi giảng viên chấm đạt');
+    if (l.kind === 'PACKAGE') throw new BadRequestException('Bài này hoàn thành theo kết quả nội dung báo về');
     const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
     if (p?.completedAt) return { ok: true, completedCourse: await this.prisma.$transaction((tx) => checkCompletion(tx, this.outbox, user.id, c.id)) };
     // Điều kiện hoàn thành do máy chủ kiểm tra, không tin nút bấm phía trình duyệt

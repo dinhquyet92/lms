@@ -30,6 +30,9 @@ const PUBLIC_KEY = 'public';
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 /** Không cần đăng nhập (vẫn đọc phiên nếu có). */
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
+/** Bỏ kiểm tra CSRF cho yêu cầu không dùng cookie đăng nhập (xác thực bằng vé trong đường dẫn, JWT, khóa API). */
+export const NO_CSRF_KEY = 'noCsrf';
+export const NoCsrf = () => SetMetadata(NO_CSRF_KEY, true);
 
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
   return ctx.switchToHttp().getRequest<Request>().user;
@@ -75,9 +78,11 @@ export class SessionGuard implements CanActivate {
  */
 @Injectable()
 export class CsrfGuard implements CanActivate {
+  constructor(private reflector: Reflector) {}
   canActivate(ctx: ExecutionContext): boolean {
     const req = ctx.switchToHttp().getRequest<Request>();
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+    if (this.reflector.getAllAndOverride<boolean>(NO_CSRF_KEY, [ctx.getHandler(), ctx.getClass()])) return true;
     if (req.headers['x-lms-csrf'] !== '1') throw new ForbiddenException('Thiếu header chống CSRF');
     return true;
   }

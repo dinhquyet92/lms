@@ -50,7 +50,7 @@ class TitleDto {
   @IsString() @MinLength(1) @MaxLength(200) title: string;
 }
 class NewLessonDto extends TitleDto {
-  @IsIn(['VIDEO', 'TEXT', 'QUIZ', 'ASSIGNMENT']) kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT';
+  @IsIn(['VIDEO', 'TEXT', 'QUIZ', 'ASSIGNMENT', 'PACKAGE']) kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT' | 'PACKAGE';
 }
 class UpdateLessonDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
@@ -65,6 +65,8 @@ class UpdateLessonDto {
   @IsOptional() @IsInt() @Min(0) @Max(3600) minReadSec?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('all', { each: true }) prerequisiteIds?: string[];
   @IsOptional() @IsInt() @Min(0) @Max(100) gradeWeight?: number;
+  @IsOptional() @IsBoolean() packageGraded?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(100) packagePassPercent?: number;
 }
 class MoveToDto {
   @IsUUID() sectionId: string;
@@ -192,12 +194,14 @@ export class AuthoringController {
     if (!c) throw new NotFoundException('Không tìm thấy khóa học');
     const assetIds = c.sections.flatMap((s) => s.lessons.map((l) => l.mediaAssetId)).filter(Boolean) as string[];
     const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: assetIds } }, omit: { encKey: true }, include: { captions: { select: { id: true, lang: true, label: true } } } });
+    const pkgs = await this.prisma.contentPackage.findMany({ where: { id: { in: c.sections.flatMap((s) => s.lessons.map((l) => l.packageId)).filter(Boolean) as string[] } } });
     const owner = c.ownerId ? await this.prisma.user.findUnique({ where: { id: c.ownerId }, select: { id: true, fullName: true, email: true } }) : null;
     return {
       ...c, enrollments: c._count.enrollments, owner,
       sections: c.sections.map((s) => ({
         ...s, lessons: s.lessons.map((l) => ({
           ...l, media: assets.find((a) => a.id === l.mediaAssetId) ?? null,
+          package: l.packageId ? (() => { const p = pkgs.find((x) => x.id === l.packageId); return p ? { id: p.id, standard: p.standard, title: p.title, filename: p.filename, fileCount: p.fileCount, sizeBytes: Number(p.sizeBytes), createdAt: p.createdAt } : null; })() : null,
           resources: l.resources.map((r) => ({ id: r.id, title: r.title, filename: r.filename, mime: r.mime, sizeBytes: Number(r.sizeBytes) })),
         })),
       })),

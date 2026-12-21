@@ -13,11 +13,12 @@ import { AdminModule } from './modules/admin/admin.module.js';
 import { MediaModule } from './modules/media/media.module.js';
 import { ContentModule } from './modules/content/content.module.js';
 import { AssessmentModule } from './modules/assessment/assessment.module.js';
+import { PackagesModule } from './modules/packages/packages.module.js';
 
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 600) }]),
-    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule,
+    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule, PackagesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

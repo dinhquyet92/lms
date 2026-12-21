@@ -9,7 +9,7 @@ export interface VQuestion {
 }
 export interface VResource { id: string; title: string; filename: string; mime: string; sizeBytes: number }
 export interface VLesson {
-  id: string; title: string; kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT'; durationSec: number; isPreview: boolean; body: string;
+  id: string; title: string; kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT' | 'PACKAGE'; durationSec: number; isPreview: boolean; body: string;
   /** Không có ở phiên bản xuất bản trước khi có Markdown: coi là PLAIN. */
   bodyFormat?: 'PLAIN' | 'MARKDOWN';
   /** Điều kiện hoàn thành. Phiên bản cũ không có: video 90%, bài đọc 0 giây (xem completionRule). */
@@ -23,7 +23,10 @@ export interface VLesson {
     shuffleQuestions?: boolean; shuffleOptions?: boolean; partialCredit?: boolean; drawRules?: DrawRule[];
   };
   assignment?: null | VAssignment;
+  /** Bài gói nội dung (SCORM, cmi5): gói lúc xuất bản và cách tính điểm. */
+  package?: null | VPackage;
 }
+export interface VPackage { id: string; standard: 'SCORM12' | 'SCORM2004' | 'CMI5'; title: string; launch: string; auId?: string | null; moveOn?: string | null; masteryScore?: number | null; graded: boolean; passPercent: number }
 export interface VCriterion { id: string; title: string; description: string; maxPoints: number }
 export interface VAssignment { maxFiles: number; maxSizeMb: number; allowedExt: string[]; allowText: boolean; rubric: VCriterion[]; passPercent: number; maxSubmissions: number }
 
@@ -40,7 +43,7 @@ export interface VContent {
 }
 
 /** Bài có điểm (vào sổ điểm và điểm tổng). */
-export const isGraded = (l: VLesson) => l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT';
+export const isGraded = (l: VLesson) => l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT' || (l.kind === 'PACKAGE' && !!l.package?.graded);
 
 export const allLessons = (c: VContent) => c.sections.flatMap((s) => s.lessons);
 
@@ -76,6 +79,8 @@ export async function publishCourse(tx: any, courseId: string, actorId: string |
   // Phụ đề gắn với video (không chụp vào phiên bản): chỉ nhắc, không chặn xuất bản
   const keys = c.sections.flatMap((s: any) => s.lessons).filter((l: any) => l.kind === 'VIDEO' && l.mediaKey).map((l: any) => l.mediaKey);
   const withCaptions = new Set((await tx.mediaAsset.findMany({ where: { hlsKey: { in: keys }, captions: { some: {} } }, select: { hlsKey: true } })).map((a: any) => a.hlsKey));
+  const pkgIds = c.sections.flatMap((s: any) => s.lessons).map((l: any) => l.packageId).filter(Boolean);
+  const pkgs = new Map((await tx.contentPackage.findMany({ where: { id: { in: pkgIds } } })).map((p: any) => [p.id, p]));
   const liveIds = new Set(c.sections.flatMap((s: any) => s.lessons.map((l: any) => l.id)));
   const content: VContent = {
     settings: { sequential: c.sequential, minGradePercent: c.minGradePercent },
@@ -87,6 +92,8 @@ export async function publishCourse(tx: any, courseId: string, actorId: string |
         const rules: DrawRule[] = l.quiz?.drawRules ?? [];
         if (l.kind === 'QUIZ' && !l.quiz?.questions.length && !rules.length) problems.push(`Bài kiểm tra "${l.title}" chưa có câu hỏi`);
         if (l.kind === 'QUIZ') for (const m of drawShortfall(bank, rules)) problems.push(`Bài kiểm tra "${l.title}": ${m}`);
+        if (l.kind === 'PACKAGE' && !pkgs.get(l.packageId)) problems.push(`Bài "${l.title}" chưa tải gói SCORM hoặc cmi5`);
+        const pk: any = l.kind === 'PACKAGE' ? pkgs.get(l.packageId) : null;
         if (l.kind === 'ASSIGNMENT' && !(l.assignment?.rubric as any[])?.length) problems.push(`Bài tập "${l.title}" chưa có tiêu chí chấm`);
         if (l.kind === 'VIDEO' && l.mediaKey && !withCaptions.has(l.mediaKey)) warnings.push(`Video "${l.title}" chưa có phụ đề`);
         return {
@@ -99,6 +106,7 @@ export async function publishCourse(tx: any, courseId: string, actorId: string |
           } : null,
           resources: (l.resources ?? []).map((r: any) => ({ id: r.id, title: r.title, filename: r.filename, mime: r.mime, sizeBytes: Number(r.sizeBytes) })),
           mediaKey: l.mediaKey,
+          package: pk ? { id: pk.id, standard: pk.standard, title: pk.title, launch: pk.launch, auId: pk.auId, moveOn: pk.moveOn, masteryScore: pk.masteryScore, graded: l.packageGraded, passPercent: l.packagePassPercent } : null,
           quiz: l.quiz ? {
             passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts,
             shuffleQuestions: l.quiz.shuffleQuestions, shuffleOptions: l.quiz.shuffleOptions, partialCredit: l.quiz.partialCredit, drawRules: rules,

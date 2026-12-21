@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ClipboardCheck, ExternalLink, FileText, ListChecks, Lock, Plus, PlayCircle, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ClipboardCheck, ExternalLink, Package, FileText, ListChecks, Lock, Plus, PlayCircle, Settings2, Trash2 } from 'lucide-react';
 import { clock, dateTime, MODE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui';
@@ -13,10 +13,11 @@ import { LearningRecords } from './LearningRecords';
 import { QuestionBank } from './QuestionBank';
 import { Gradebook } from './Gradebook';
 import { AssignmentEditor } from './AssignmentEditor';
+import { PackageEditor } from './PackageEditor';
 
-const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks, ASSIGNMENT: ClipboardCheck };
-const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra', ASSIGNMENT: 'Bài tập' };
-const GRADED = (k: string) => k === 'QUIZ' || k === 'ASSIGNMENT';
+const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks, ASSIGNMENT: ClipboardCheck, PACKAGE: Package };
+const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra', ASSIGNMENT: 'Bài tập', PACKAGE: 'Gói SCORM, cmi5' };
+const GRADED = (k: string) => k === 'QUIZ' || k === 'ASSIGNMENT' || k === 'PACKAGE';
 
 export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: { course: any; media: any[]; siteUrl: string; tab: string; lessonId: string | null; staff?: any[] | null }) {
   const router = useRouter();
@@ -130,6 +131,7 @@ function Outline({ course, current, busy, call, url }: any) {
                 {l.prerequisiteIds?.length > 0 && <Lock size={13} className="muted" aria-label="Có bài tiên quyết" />}
                 {l.isPreview && <span className="tag tag-brand">Học thử</span>}
                 {warn && <span className="tag tag-warn">Chưa có video</span>}
+                {l.kind === 'PACKAGE' && !l.packageId && <span className="tag tag-warn">Chưa có gói</span>}
               </Link>
             );
           })}
@@ -138,6 +140,7 @@ function Outline({ course, current, busy, call, url }: any) {
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'TEXT')}><Plus size={14} />Bài đọc</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'QUIZ')}><Plus size={14} />Kiểm tra</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'ASSIGNMENT')}><Plus size={14} />Bài tập</button>
+            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'PACKAGE')}><Plus size={14} />SCORM</button>
           </div>
         </div>
       ))}
@@ -211,14 +214,14 @@ function LessonPane({ lesson, course, sections, media, call, busy, toast }: any)
               <div className="hint">Tính từ lần đầu học viên mở bài. Đặt 0 để học viên đánh dấu hoàn thành ngay.</div></div>
           )}
           {lesson.kind !== 'QUIZ' && (
-            <div className="field"><label className="label" htmlFor="lb">{lesson.kind === 'TEXT' ? 'Nội dung bài đọc' : lesson.kind === 'ASSIGNMENT' ? 'Đề bài' : 'Mô tả dưới video'}</label>
+            <div className="field"><label className="label" htmlFor="lb">{lesson.kind === 'TEXT' ? 'Nội dung bài đọc' : lesson.kind === 'ASSIGNMENT' ? 'Đề bài' : lesson.kind === 'PACKAGE' ? 'Giới thiệu hiện trên gói nội dung' : 'Mô tả dưới video'}</label>
               <MarkdownEditor id="lb" value={f.body} rows={lesson.kind === 'TEXT' ? 16 : 6} onChange={(v) => setF({ ...f, body: v })} onError={(m) => toast.show(m)} />
               <div className="hint">Soạn bằng Markdown: **đậm**, *nghiêng*, ## tiêu đề, - danh sách, bảng, khối mã, ảnh. Bấm Xem trước để xem đúng như học viên thấy.</div>
               {lesson.bodyFormat === 'PLAIN' && f.body && <div className="notice notice-info" style={{ marginTop: 8 }}>Bài này soạn trước khi có định dạng. Khi lưu, nội dung được hiểu theo Markdown; xem trước để kiểm tra.</div>}</div>
           )}
           {GRADED(lesson.kind) && (
             <div className="field"><label className="label" htmlFor="lg">Trọng số trong điểm tổng</label>
-              <input id="lg" className="input num" style={{ maxWidth: 120 }} inputMode="decimal" value={f.gradeWeight} onChange={(e) => setF({ ...f, gradeWeight: e.target.value.replace(/[^\d.]/g, '').slice(0, 5) })} />
+              <input id="lg" className="input num" style={{ maxWidth: 120 }} inputMode="numeric" value={f.gradeWeight} onChange={(e) => setF({ ...f, gradeWeight: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
               <div className="hint">Bài trọng số 2 nặng gấp đôi bài trọng số 1. Đặt 0 để bài không tính vào điểm tổng.</div></div>
           )}
           {others.length > 0 && (
@@ -237,6 +240,7 @@ function LessonPane({ lesson, course, sections, media, call, busy, toast }: any)
         </div>
       </div>
       {lesson.kind === 'ASSIGNMENT' && <AssignmentEditor lesson={lesson} call={call} busy={busy} />}
+      {lesson.kind === 'PACKAGE' && <PackageEditor lesson={lesson} call={call} busy={busy} toast={toast} />}
       {lesson.kind !== 'QUIZ' && <LessonResources lesson={lesson} call={call} busy={busy} toast={toast} />}
       {lesson.kind === 'QUIZ' && <QuizEditor lesson={lesson} courseId={course.id} call={call} busy={busy} />}
     </div>

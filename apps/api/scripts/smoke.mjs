@@ -1,6 +1,7 @@
 // Kiểm thử đầu-cuối qua HTTP các luồng chính của bản demo.
 // Chạy: node scripts/smoke.mjs   (API ở cổng 4000, worker đang chạy, dữ liệu mẫu vừa nạp bằng prisma db seed)
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -713,6 +714,77 @@ ok(!f9[0].locked && f9.slice(1).every((l) => l.locked && /bài trước/.test(l.
 ok((await u9.post(`/learn/${slugE}/lessons/${qz.body.id}/attempts`)).status === 403, 'học tuần tự: chưa làm được bài kiểm tra khi chưa xong bài trước');
 await u9.get(`/learn/${slugE}/lessons/${f9[0].id}`); await u9.post(`/learn/${slugE}/lessons/${f9[0].id}/complete`);
 ok(!(await u9.get(`/learn/${slugE}`)).body.sections.flatMap((x) => x.lessons)[1].locked, 'xong bài đầu thì bài thứ hai mở');
+
+console.log('21. Gói SCORM 1.2 và 2004: tải lên, mở bài, lưu dữ liệu, hoàn thành, điểm');
+const zipOf = async (files) => { const z = new JSZip(); for (const [k, v] of Object.entries(files)) z.file(k, v); return Buffer.from(await z.generateAsync({ type: 'uint8array' })); };
+const man12 = `<?xml version="1.0"?><manifest identifier="m1" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2"><metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata>
+<organizations default="o1"><organization identifier="o1"><title>An toàn mật khẩu</title><item identifier="i1" identifierref="r1"><title>Bài 1</title></item></organization></organizations>
+<resources><resource identifier="r1" type="webcontent" adlcp:scormtype="sco" href="index.html"><file href="index.html"/></resource></resources></manifest>`;
+const man04 = `<?xml version="1.0"?><manifest identifier="m2" xmlns="http://www.imsglobal.org/xsd/imscp_v1p1" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"><metadata><schema>ADL SCORM</schema><schemaversion>2004 4th Edition</schemaversion></metadata>
+<organizations default="o1"><organization identifier="o1"><title>Nhận diện lừa đảo</title><item identifier="i1" identifierref="r1" parameters="?lang=vi"><title>Bài</title></item></organization></organizations>
+<resources xml:base="noi-dung/"><resource identifier="r1" type="webcontent" adlcp:scormType="sco" href="bat-dau.html"/></resources></manifest>`;
+const sco = '<!doctype html><html><head><link rel="stylesheet" href="kieu.css"></head><body><h1>Nội dung SCORM</h1></body></html>';
+const sc = await gv.post('/admin/courses', { title: 'Khóa SCORM kiểm thử' });
+await gv.patch(`/admin/courses/${sc.body.id}`, { accessMode: 'FREE', summary: 'Gói nội dung chuẩn' });
+const scSec = (await gv.get(`/admin/courses/${sc.body.id}`)).body.sections[0].id;
+const p12 = await gv.post(`/admin/sections/${scSec}/lessons`, { title: 'Bài SCORM 1.2', kind: 'PACKAGE' });
+const upPkg = (lessonId, name, buf) => gv.post(`/admin/lessons/${lessonId}/package`, undefined, { form: form(name, buf, 'application/zip') });
+ok((await upPkg(p12.body.id, 'x.zip', 'khong phai zip')).status === 400, 'tệp không phải zip bị từ chối');
+ok(/không an toàn/.test((await upPkg(p12.body.id, 'slip.zip', await zipOf({ 'imsmanifest.xml': man12, 'index.html': sco, '../../thoat.txt': 'x' }))).body.message), 'gói có đường dẫn ../ (zip-slip) bị từ chối');
+ok(/imsmanifest/.test((await upPkg(p12.body.id, 'rong.zip', await zipOf({ 'index.html': sco }))).body.message), 'gói thiếu manifest bị từ chối');
+ok(/trang mở đầu/.test((await upPkg(p12.body.id, 'thieu.zip', await zipOf({ 'imsmanifest.xml': man12 }))).body.message), 'manifest trỏ tới trang không có trong gói bị từ chối');
+ok((await gv2.post(`/admin/lessons/${p12.body.id}/package`, undefined, { form: form('a.zip', await zipOf({ 'imsmanifest.xml': man12, 'index.html': sco }), 'application/zip') })).status === 403, 'giảng viên khác không tải gói vào khóa này được');
+const u12 = await upPkg(p12.body.id, 'Gói mật khẩu.zip', await zipOf({ 'imsmanifest.xml': man12, 'index.html': sco, 'kieu.css': 'h1{color:red}' }));
+ok(u12.status === 201 && u12.body.standard === 'SCORM12' && u12.body.launch === 'index.html' && u12.body.title === 'An toàn mật khẩu' && u12.body.filename === 'Gói mật khẩu.zip', 'tải gói SCORM 1.2: nhận đúng chuẩn, tên, trang mở đầu', u12.body);
+await gv.patch(`/admin/lessons/${p12.body.id}`, { packageGraded: true, packagePassPercent: 70, gradeWeight: 1 });
+const p04 = await gv.post(`/admin/sections/${scSec}/lessons`, { title: 'Bài SCORM 2004', kind: 'PACKAGE' });
+const u04 = await upPkg(p04.body.id, 'g.zip', await zipOf({ 'goi/imsmanifest.xml': man04, 'goi/noi-dung/bat-dau.html': sco }));
+ok(u04.status === 201 && u04.body.standard === 'SCORM2004' && u04.body.launch === 'noi-dung/bat-dau.html?lang=vi', 'gói SCORM 2004 trong thư mục bọc: tính cả xml:base và tham số', u04.body);
+await gv.patch(`/admin/lessons/${p04.body.id}`, { packageGraded: true, packagePassPercent: 70 });
+const prevPk = (await gv.get(`/admin/lessons/${p12.body.id}/package`)).body;
+ok(prevPk.package.fileCount === 3 && prevPk.previewUrl?.includes('/pkg/'), 'giảng viên có đường xem thử gói');
+const prevPath = new URL(prevPk.previewUrl).pathname;
+ok((await anon.post(`${prevPath}commit`, { values: { 'cmi.core.lesson_status': 'passed' } }, { csrf: false })).body.review === true, 'xem thử không ghi dữ liệu');
+ok((await gv.post(`/admin/courses/${sc.body.id}/publish`)).status === 201, 'xuất bản khóa có 2 bài gói nội dung');
+const slugSc = (await gv.get('/admin/courses')).body.find((x) => x.id === sc.body.id).slug;
+const u10 = await newLearner('Học viên SCORM');
+await u10.post(`/courses/${slugSc}/enroll-free`);
+const l12 = (await u10.get(`/learn/${slugSc}/lessons/${p12.body.id}`)).body;
+ok(l12.package?.standard === 'SCORM12' && l12.package.launchUrl.startsWith('http://localhost:4000/pkg/') && l12.package.status === null, 'bài gói trả đường mở ở miền nội dung riêng', l12.package);
+const base = new URL(l12.package.launchUrl).pathname;
+const wr = await anon.get(base, { raw: true });
+const wrHtml = await wr.text();
+ok(wr.status === 200 && !wr.headers.get('x-frame-options') && /frame-ancestors 'self' http:\/\/localhost:3000/.test(wr.headers.get('content-security-policy')) && wr.headers.get('referrer-policy') === 'no-referrer' && wrHtml.includes('window.API='), 'trang bọc: có API SCORM 1.2, chỉ trang học được nhúng, không gửi Referer', [wr.headers.get('content-security-policy')]);
+ok(!wr.headers.get('set-cookie') && wrHtml.includes('var V="SCORM12"'), 'miền nội dung không đặt cookie; trang bọc chạy chế độ SCORM 1.2');
+const in1 = (await anon.get(`${base}init`)).body;
+ok(in1.values['cmi.core.student_name'] === 'Học viên SCORM' && in1.values['cmi.core.lesson_status'] === 'not attempted' && in1.values['cmi.core.entry'] === 'ab-initio' && in1.values['cmi.student_data.mastery_score'] === '70' && in1.launch === 'index.html', 'dữ liệu ban đầu: tên người học, chưa học, lần đầu, điểm đạt 70', in1.values);
+const fIdx = await anon.get(`${base}c/index.html`, { raw: true });
+ok(fIdx.status === 200 && /text\/html/.test(fIdx.headers.get('content-type')) && (await anon.get(`${base}c/kieu.css`, { raw: true })).headers.get('content-type').startsWith('text/css'), 'phục vụ tệp trong gói đúng loại');
+ok((await anon.get(`${base}c/..%2F..%2F${u04.body.id}%2Fnoi-dung%2Fbat-dau.html`)).status === 404 && (await anon.get(`${base}c/khong-co.html`)).status === 404, 'không đọc được tệp ngoài gói hay tệp không có');
+const bad = base.replace(/\.[^.\/]+\/$/, '.sai/');
+ok((await anon.get(`${bad}init`)).status === 403, 'vé bị sửa thì bị từ chối');
+let cm = await anon.post(`${base}commit`, { values: { 'cmi.core.lesson_status': 'incomplete', 'cmi.core.lesson_location': 'trang-3', 'cmi.suspend_data': 'a=1', 'cmi.core.exit': 'suspend', 'cmi.core.student_name': 'Kẻ gian', 'cmi.core.score.raw': 'abc', 'cmi.core.session_time': '00:00:40.00' }, finish: true, elapsedSec: 45 }, { csrf: false });
+ok(cm.status === 201 && cm.body.completion === 'incomplete' && cm.body.done === false, 'lưu dữ liệu: đang học dở', cm.body);
+const in2 = (await anon.get(`${base}init`)).body.values;
+ok(in2['cmi.core.entry'] === 'resume' && in2['cmi.core.lesson_location'] === 'trang-3' && in2['cmi.suspend_data'] === 'a=1' && in2['cmi.core.student_name'] === 'Học viên SCORM' && in2['cmi.core.total_time'] === '0000:00:40' && in2['cmi.core.score.raw'] === undefined,
+  'lần sau học tiếp: vị trí, dữ liệu tạm, tổng thời gian; không ghi được phần chỉ đọc hay điểm sai kiểu', in2);
+ok((await u10.post(`/learn/${slugSc}/lessons/${p12.body.id}/complete`)).status === 400, 'không tự bấm hoàn thành bài gói được');
+cm = await anon.post(`${base}commit`, { values: { 'cmi.core.lesson_status': 'passed', 'cmi.core.score.raw': '85', 'cmi.core.score.max': '100' }, finish: true, elapsedSec: 20 }, { csrf: false });
+ok(cm.body.done === true && cm.body.success === 'passed' && cm.body.scorePercent === 85, 'nội dung báo đạt 85 điểm: bài hoàn thành', cm.body);
+ok((await u10.get(`/learn/${slugSc}`)).body.sections[0].lessons.find((x) => x.id === p12.body.id).done, 'mục lục ghi bài gói đã xong');
+// SCORM 2004: chỉ báo điểm, máy chủ so với điểm đạt
+const b04 = new URL((await u10.get(`/learn/${slugSc}/lessons/${p04.body.id}`)).body.package.launchUrl).pathname;
+const w04 = await (await anon.get(b04, { raw: true })).text();
+ok(w04.includes('window.API_1484_11=') && (await anon.get(`${b04}init`)).body.values['cmi.scaled_passing_score'] === '0.7', 'gói 2004: API_1484_11, điểm đạt 0.7');
+cm = await anon.post(`${b04}commit`, { values: { 'cmi.completion_status': 'completed', 'cmi.score.scaled': '0.6' }, finish: true, elapsedSec: 30 }, { csrf: false });
+ok(cm.body.done === false && cm.body.success === 'failed' && cm.body.scorePercent === 60, 'gói 2004 xong nhưng 60% dưới mức 70%: chưa đạt', cm.body);
+cm = await anon.post(`${b04}commit`, { values: { 'cmi.completion_status': 'completed', 'cmi.score.scaled': '0.9', 'cmi.session_time': 'PT1M5S' }, finish: true, elapsedSec: 70 }, { csrf: false });
+ok(cm.body.done === true && cm.body.scorePercent === 90 && cm.body.completedCourse === true, 'làm lại 90%: đạt, xong khóa', cm.body);
+const g10 = (await u10.get(`/learn/${slugSc}/grades`)).body;
+ok(g10.items.length === 2 && g10.percent === 88, 'điểm tổng tính cả bài gói: (85 + 90) / 2', g10);
+const ev10 = (await u10.get('/me/learning-records')).body.map((r) => r.verb.id.split('/').pop());
+ok(ev10.includes('attempted') && ev10.filter((v) => v === 'passed').length === 2 && ev10.includes('failed'), 'nhật ký xAPI ghi bắt đầu, đạt, chưa đạt của bài gói', ev10);
+ok((await anon.post(`${b04}commit`, { values: {} }, { csrf: false })).status === 201 && (await u10.get('/me/certificates')).status !== 500, 'lưu lại sau khi xong không lỗi');
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

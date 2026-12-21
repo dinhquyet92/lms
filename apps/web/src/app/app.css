@@ -279,3 +279,6 @@ select.input.wrong { border-color: var(--bad); background: var(--bad-soft); }
 .outline .l.cond { opacity: .75; }
 .rubric-row { display: flex; gap: 12px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .drop { border: 2px dashed var(--line-strong); border-radius: var(--r); padding: 18px; text-align: center; }
+.pkg-frame { position: relative; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: #fff; }
+.pkg-frame iframe { display: block; width: 100%; height: min(72vh, 720px); border: 0; }
+.pkg-full { position: absolute; right: 8px; top: 8px; background: rgba(255,255,255,.92); }

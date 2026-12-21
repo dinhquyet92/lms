@@ -37,6 +37,13 @@ enum LessonKind {
   TEXT
   QUIZ
   ASSIGNMENT // bài tập nộp file hoặc bài viết, giảng viên chấm theo tiêu chí
+  PACKAGE    // gói nội dung chuẩn: SCORM 1.2, SCORM 2004, cmi5
+}
+
+enum PackageStandard {
+  SCORM12
+  SCORM2004
+  CMI5
 }
 
 enum BodyFormat {
@@ -240,6 +247,10 @@ model Lesson {
   /// Trọng số trong điểm tổng của khóa (bài kiểm tra, bài tập)
   gradeWeight Int        @default(1)
   assignment  Assignment?
+  /// Bài gói nội dung (SCORM, cmi5): gói đang gắn; có tính điểm không; điểm đạt khi gói chỉ báo điểm mà không báo đạt hay chưa
+  packageId   String?    @db.Uuid
+  packageGraded Boolean  @default(false)
+  packagePassPercent Int @default(80)
   mediaKey    String?    // thư mục HLS đã mã hóa trong kho file
   mediaAssetId String?   @db.Uuid
   isPreview   Boolean    @default(false)
@@ -727,4 +738,46 @@ model OutgoingEmail {
   subject   String
   body      String
   createdAt DateTime @default(now()) @db.Timestamptz
+}
+
+/// Gói nội dung đã tải lên (giải nén vào kho file dưới packages/<id>/). Không sửa, không xóa: phiên bản đã xuất bản vẫn trỏ tới.
+model ContentPackage {
+  id         String          @id @db.Uuid
+  courseId   String          @db.Uuid
+  standard   PackageStandard
+  title      String
+  /// Đường dẫn trang mở đầu trong gói (kèm tham số nếu manifest có)
+  launch     String
+  /// cmi5: mã AU (activity id) và các thuộc tính chấm
+  auId       String?
+  moveOn     String?
+  masteryScore Float?
+  filename   String
+  fileCount  Int
+  sizeBytes  BigInt
+  createdById String?        @db.Uuid
+  createdAt  DateTime        @default(now()) @db.Timestamptz
+  @@index([courseId])
+}
+
+/// Dữ liệu học của một người trên một bài gói nội dung (cmi.* của SCORM; đăng ký của cmi5). Một bản ghi mỗi người mỗi bài: học tiếp từ chỗ dừng.
+model PackageAttempt {
+  id           String   @id @db.Uuid
+  userId       String   @db.Uuid
+  lessonId     String   @db.Uuid
+  courseId     String   @db.Uuid
+  packageId    String   @db.Uuid
+  versionId    String?  @db.Uuid
+  /// cmi5: mã đăng ký (registration) gửi cho AU
+  registration String   @db.Uuid
+  cmi          Json     @default("{}")
+  completion   String?  // completed, incomplete, not attempted...
+  success      String?  // passed, failed
+  scorePercent Int?
+  totalSec     Int      @default(0)
+  sessions     Int      @default(0)
+  createdAt    DateTime @default(now()) @db.Timestamptz
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+  @@unique([userId, lessonId])
+  @@index([courseId])
 }

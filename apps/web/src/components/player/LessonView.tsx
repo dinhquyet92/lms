@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { VideoPlayer } from './VideoPlayer';
 import { QuizView } from './QuizView';
 import { AssignmentView } from './AssignmentView';
+import { PackageView } from './PackageView';
 import { dateTime } from '@lms/ui/format';
 import { Notes } from './Notes';
 import { Discussion } from './Discussion';
@@ -81,7 +82,9 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
         <div className="lesson-pane">
           <div className="stack-lg">
             <h2 style={{ fontSize: 26 }}>{lesson.title}</h2>
-            {lesson.kind === 'ASSIGNMENT' ? (
+            {lesson.kind === 'PACKAGE' ? (
+              <div className="notice notice-warn"><Lock size={18} /><span>Đây là bài học tương tác có ghi kết quả. Bạn cần {buyLabel.toLowerCase()} để học bài này.</span></div>
+            ) : lesson.kind === 'ASSIGNMENT' ? (
               <div className="notice notice-warn"><Lock size={18} /><span>Đây là bài tập có chấm điểm. Bạn cần {buyLabel.toLowerCase()} để xem đề và nộp bài.</span></div>
             ) : lesson.kind === 'QUIZ' ? (
               <div className="notice notice-warn"><Lock size={18} /><span>Bài kiểm tra gồm {lesson.quiz?.questionCount ?? 0} câu, cần đạt {lesson.quiz?.passPercent ?? 0}% để qua. Bạn cần {buyLabel.toLowerCase()} để làm bài.</span></div>
@@ -96,6 +99,8 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
             </div>
           </div>
         </div>
+      ) : lesson.kind === 'PACKAGE' && lesson.package ? (
+        <div className="reader" style={{ maxWidth: 1100 }}><PackageView slug={slug} lesson={lesson} next={next} /></div>
       ) : lesson.kind === 'ASSIGNMENT' && lesson.assignment ? (
         <div className="reader"><AssignmentView slug={slug} lesson={lesson} next={next} /></div>
       ) : lesson.kind === 'QUIZ' ? (

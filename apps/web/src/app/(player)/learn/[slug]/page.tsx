@@ -1,14 +1,14 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { ChevronDown, ChevronLeft, ClipboardCheck, ClipboardList, CirclePlay, FileText, Award, Lock, BarChart3 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ClipboardCheck, ClipboardList, Package, CirclePlay, FileText, Award, Lock, BarChart3 } from 'lucide-react';
 import { dateTime } from '@lms/ui/format';
 import { LessonView } from '@/components/player/LessonView';
 import { getMe, serverApi, ServerApiError } from '@/lib/server';
 
 export const metadata = { title: 'Học', robots: { index: false } };
 
-const KIND = { VIDEO: CirclePlay, TEXT: FileText, QUIZ: ClipboardCheck, ASSIGNMENT: ClipboardList } as const;
-const KIND_TEXT: Record<string, string> = { QUIZ: 'Bài kiểm tra', ASSIGNMENT: 'Bài tập' };
+const KIND = { VIDEO: CirclePlay, TEXT: FileText, QUIZ: ClipboardCheck, ASSIGNMENT: ClipboardList, PACKAGE: Package } as const;
+const KIND_TEXT: Record<string, string> = { QUIZ: 'Bài kiểm tra', ASSIGNMENT: 'Bài tập', PACKAGE: 'Bài tương tác' };
 const mins = (s: number) => `${Math.max(1, Math.round(s / 60))} phút`;
 
 export default async function Learn({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ lesson?: string; view?: string }> }) {

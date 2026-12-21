@@ -13,11 +13,12 @@ export async function bestScores(db: any, userIds: string[], lessonIds: string[]
     m.set(l, Math.max(m.get(l) ?? 0, v));
     out.set(u, m);
   };
-  const [att, sub] = await Promise.all([
+  const [att, sub, pkg] = await Promise.all([
     db.attempt.groupBy({ by: ['userId', 'lessonId'], where: { userId: { in: userIds }, lessonId: { in: lessonIds }, scorePercent: { not: null } }, _max: { scorePercent: true } }),
     db.submission.groupBy({ by: ['userId', 'lessonId'], where: { userId: { in: userIds }, lessonId: { in: lessonIds }, scorePercent: { not: null } }, _max: { scorePercent: true } }),
+    db.packageAttempt.groupBy({ by: ['userId', 'lessonId'], where: { userId: { in: userIds }, lessonId: { in: lessonIds }, scorePercent: { not: null } }, _max: { scorePercent: true } }),
   ]);
-  for (const r of [...att, ...sub]) put(r.userId, r.lessonId, r._max.scorePercent);
+  for (const r of [...att, ...sub, ...pkg]) put(r.userId, r.lessonId, r._max.scorePercent);
   return out;
 }
 
