@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ClipboardCheck, ExternalLink, Package, FileText, ListChecks, Lock, Plus, PlayCircle, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ClipboardCheck, Download, ExternalLink, Package, FileText, ListChecks, Lock, Plus, PlayCircle, Settings2, Trash2 } from 'lucide-react';
 import { clock, dateTime, MODE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui';
@@ -53,6 +53,13 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
           </p>
         </div>
         <div className="row">
+          <button className="btn btn-ghost" disabled={busy} onClick={async () => {
+            try {
+              const r: any = await api(`/admin/courses/${course.id}/export-check`);
+              if (r.skipped.length && !window.confirm(`Xuất gói Common Cartridge 1.3 để dùng trên Moodle, Canvas.\n\nPhần không chuyển được:\n- ${r.skipped.join('\n- ')}\n\nVẫn tải gói?`)) return;
+              window.location.href = `/api/admin/courses/${course.id}/export.imscc`;
+            } catch (e: any) { toast.show(e.message); }
+          }}><Download size={16} />Xuất Common Cartridge</button>
           {live && <a className="btn btn-secondary" href={`${siteUrl}/courses/${course.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={16} />Xem trang bán</a>}
           {live && <button className="btn btn-ghost" disabled={busy} onClick={() => window.confirm('Ngừng bán khóa học? Học viên đã có quyền vẫn học được.') && call(`/admin/courses/${course.id}/unpublish`, 'POST', {}, 'Đã ngừng bán')}>Ngừng bán</button>}
           <button className="btn" disabled={busy || (live && !course.hasDraftChanges)} onClick={publish}>{live ? 'Xuất bản thay đổi' : 'Xuất bản khóa học'}</button>

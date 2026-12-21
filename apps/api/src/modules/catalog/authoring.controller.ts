@@ -79,7 +79,7 @@ class ResourceTitleDto {
 }
 
 /** Tài liệu đính kèm được nhận (luôn trả về dạng tải xuống, không hiển thị trong trình duyệt). */
-const RESOURCE_TYPES: Record<string, string> = {
+export const RESOURCE_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -120,7 +120,7 @@ class QuizDto {
   @IsArray() @ArrayMaxSize(200) questions: any[];
 }
 
-const slugify = (s: string) =>
+export const slugify = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 
 /** Soạn khóa học (back-office). Mọi thay đổi ghi vào bản nháp; người học chỉ thấy khi xuất bản. */

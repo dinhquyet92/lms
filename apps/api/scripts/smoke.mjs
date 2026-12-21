@@ -1013,5 +1013,67 @@ await admin.patch(`/admin/lti/platforms/${pfReg.body.id}`, { active: false });
 ok((await ltiLogin()).status === 403, 'tắt nền tảng thì không mở được nữa');
 pfServer.close();
 
+console.log('24. Common Cartridge 1.3: xuất khóa, kiểm tra gói, nhập lại, nhập gói kiểu Moodle');
+await gv.patch(`/admin/lessons/${intro.body.id}`, { body: '## Git là gì\n\nGit lưu **lịch sử** thay đổi.\n\n- Nhanh\n- Phân tán' });
+await gv.post(`/admin/lessons/${intro.body.id}/resources`, undefined, { form: form('Tóm tắt lệnh.pdf', '%PDF-1.4\n% tom tat\n', 'application/pdf', { title: 'Tóm tắt lệnh' }) });
+const chk = (await gv.get(`/admin/courses/${ecId}/export-check`)).body;
+ok(chk.sizeBytes > 1000 && chk.skipped.some((x) => /ghép đôi hoặc sắp xếp/.test(x)) && chk.skipped.some((x) => /rút đề/.test(x)), 'xem trước khi xuất: báo phần không chuyển được', chk.skipped);
+ok((await gv2.get(`/admin/courses/${ecId}/export-check`)).status === 403, 'giảng viên khác không xuất được khóa này');
+const ccRes = await gv.get(`/admin/courses/${ecId}/export.imscc`, { raw: true });
+const ccBuf = Buffer.from(await ccRes.arrayBuffer());
+ok(ccRes.status === 200 && /\.imscc/.test(ccRes.headers.get('content-disposition') ?? ''), 'tải gói .imscc');
+const ccZip = await JSZip.loadAsync(ccBuf);
+const ccMan = await ccZip.file('imsmanifest.xml').async('string');
+ok(ccMan.includes('<schemaversion>1.3.0</schemaversion>') && ccMan.includes('imsccv1p3') && ccMan.includes('Kiểm thử đánh giá') && ccMan.includes('Chương mở sau'), 'manifest CC 1.3: tên khóa, các chương', ccMan.slice(0, 200));
+ok(/type="imsqti_xmlv1p2\/imscc_xmlv1p3\/assessment"/.test(ccMan) && /type="webcontent" href="R\d+\/bai\.html"/.test(ccMan), 'có tài nguyên bài kiểm tra QTI và trang HTML');
+const ccFiles = Object.keys(ccZip.files);
+const qtiName = ccFiles.find((f) => f.endsWith('assessment.xml'));
+const qtiXml = await ccZip.file(qtiName).async('string');
+ok(['cc.true_false.v0p1', 'cc.fib.v0p1', 'cc.essay.v0p1', 'cc.exam.v0p1'].every((p) => qtiXml.includes(p)) && !qtiXml.includes('Ghép lệnh'), 'QTI 1.2 theo hồ sơ CC: đúng sai, điền khuyết, tự luận; bỏ câu ghép đôi', qtiXml.slice(0, 120));
+const introHtml = await ccZip.file(ccFiles.find((f) => f.endsWith('bai.html') && false) ?? ccFiles.filter((f) => f.endsWith('bai.html'))[0]).async('string');
+const htmlFiles = await Promise.all(ccFiles.filter((f) => f.endsWith('bai.html')).map((f) => ccZip.file(f).async('string')));
+const docIntro = htmlFiles.find((h) => h.includes('Git là gì'));
+ok(docIntro && docIntro.includes('<strong>lịch sử</strong>') && docIntro.includes('tep/T%C3%B3m%20t%E1%BA%AFt%20l%E1%BB%87nh.pdf') && ccFiles.some((f) => f.endsWith('/tep/Tóm tắt lệnh.pdf')), 'bài đọc thành HTML, tài liệu đính kèm đi kèm trang', docIntro?.slice(0, 200));
+void introHtml;
+// Nhập lại chính gói vừa xuất
+const c4_imp = await gv.post('/admin/courses/import-cc', undefined, { form: form('khoa.imscc', ccBuf, 'application/zip') });
+ok(c4_imp.status === 201 && c4_imp.body.sections === 2 && c4_imp.body.lessons >= 4 && c4_imp.body.questions === 3, 'nhập lại gói: tạo khóa nháp mới đủ chương, bài, câu hỏi', c4_imp.body);
+const impC = (await gv.get(`/admin/courses/${c4_imp.body.id}`)).body;
+const impLessons = impC.sections.flatMap((x) => x.lessons);
+const impQuiz = impLessons.find((l) => l.kind === 'QUIZ');
+const impIntro = impLessons.find((l) => l.title === 'Đọc trước');
+ok(impC.status === 'DRAFT' && impC.ownerId && impQuiz.quiz.questions.map((q) => q.kind).sort().join() === ['FILL_BLANK', 'SHORT_ANSWER', 'TRUE_FALSE'].sort().join() && impIntro.body.includes('lịch sử') && impIntro.resources[0]?.filename === 'Tóm tắt lệnh.pdf',
+  'khóa nhập: bài kiểm tra giữ câu đúng sai, điền khuyết, tự luận; bài đọc giữ nội dung và tài liệu', { kinds: impQuiz.quiz.questions.map((q) => q.kind), res: impIntro.resources });
+const tf = impQuiz.quiz.questions.find((q) => q.kind === 'TRUE_FALSE'), fb = impQuiz.quiz.questions.find((q) => q.kind === 'FILL_BLANK');
+ok(tf.correct[0] === 'true' && fb.correct.includes('init'), 'đáp án đúng giữ nguyên sau khi xuất rồi nhập', [tf.correct, fb.correct]);
+// Gói kiểu Moodle: CC 1.1, liên kết web, chủ đề thảo luận, câu nhiều đáp án, tệp lẻ
+const moodle = await zipOf({
+  'imsmanifest.xml': `<?xml version="1.0"?><manifest identifier="m" xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1"><metadata><schema>IMS Common Cartridge</schema><schemaversion>1.1.0</schemaversion><lom xmlns="http://ltsc.ieee.org/xsd/imsccv1p1/LOM/manifest"><general><title><string>Mạng máy tính (Moodle)</string></title></general></lom></metadata>
+<organizations><organization identifier="o" structure="rooted-hierarchy"><item identifier="root"><item identifier="t1"><title>Tuần 1</title><item identifier="i1" identifierref="r1"><title>Bài giảng tuần 1</title></item><item identifier="i2" identifierref="r2"><title>Trang tham khảo</title></item><item identifier="i3" identifierref="r3"><title>Thảo luận</title></item></item>
+<item identifier="t2"><title>Tuần 2</title><item identifier="i4" identifierref="r4"><title>Kiểm tra tuần 2</title></item><item identifier="i5" identifierref="r5"><title>Slide</title></item><item identifier="i6" identifierref="r6"><title>Lạ</title></item></item></item></organization></organizations>
+<resources><resource identifier="r1" type="webcontent" href="web/tuan1.html"><file href="web/tuan1.html"/></resource>
+<resource identifier="r2" type="imswl_xmlv1p1"><file href="wl.xml"/></resource><resource identifier="r3" type="imsdt_xmlv1p1"><file href="dt.xml"/></resource>
+<resource identifier="r4" type="imsqti_xmlv1p2/imscc_xmlv1p1/assessment"><file href="q/a.xml"/></resource><resource identifier="r5" type="webcontent" href="web/slide.pdf"><file href="web/slide.pdf"/></resource><resource identifier="r6" type="associatedcontent/imscc_xmlv1p1/learning-application-resource"><file href="x.xml"/></resource></resources></manifest>`,
+  'web/tuan1.html': '<html><body><h1>Bài giảng tuần 1</h1><p>Mô hình <b>OSI</b> có 7 tầng.</p><script>alert(1)</script></body></html>',
+  'wl.xml': '<webLink xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imswl_v1p1"><title>RFC 791</title><url href="https://www.rfc-editor.org/rfc/rfc791"/></webLink>',
+  'dt.xml': '<topic xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imsdt_v1p1"><title>Thảo luận</title><text texttype="text/html">&lt;p&gt;Chia sẻ về TCP&lt;/p&gt;</text></topic>',
+  'q/a.xml': `<questestinterop xmlns="http://www.imsglobal.org/xsd/ims_qtiasiv1p2"><assessment ident="a" title="Kiểm tra"><qtimetadata><qtimetadatafield><fieldlabel>cc_profile</fieldlabel><fieldentry>cc.exam.v0p1</fieldentry></qtimetadatafield><qtimetadatafield><fieldlabel>qmd_timelimit</fieldlabel><fieldentry>15</fieldentry></qtimetadatafield></qtimetadata><section ident="s">
+<item ident="q1"><itemmetadata><qtimetadata><qtimetadatafield><fieldlabel>cc_profile</fieldlabel><fieldentry>cc.multiple_response.v0p1</fieldentry></qtimetadatafield><qtimetadatafield><fieldlabel>cc_weighting</fieldlabel><fieldentry>2</fieldentry></qtimetadatafield></qtimetadata></itemmetadata><presentation><material><mattext texttype="text/html">&lt;p&gt;Giao thức tầng giao vận?&lt;/p&gt;</mattext></material><response_lid ident="r" rcardinality="Multiple"><render_choice><response_label ident="A"><material><mattext>TCP</mattext></material></response_label><response_label ident="B"><material><mattext>UDP</mattext></material></response_label><response_label ident="C"><material><mattext>IP</mattext></material></response_label></render_choice></response_lid></presentation>
+<resprocessing><outcomes><decvar varname="SCORE"/></outcomes><respcondition continue="No"><conditionvar><and><varequal respident="r">A</varequal><varequal respident="r">B</varequal><not><varequal respident="r">C</varequal></not></and></conditionvar><setvar action="Set" varname="SCORE">100</setvar></respcondition></resprocessing></item>
+<item ident="q2"><itemmetadata><qtimetadata><qtimetadatafield><fieldlabel>cc_profile</fieldlabel><fieldentry>cc.pattern_match.v0p1</fieldentry></qtimetadatafield></qtimetadata></itemmetadata><presentation><material><mattext>x</mattext></material></presentation></item>
+</section></assessment></questestinterop>`,
+  'web/slide.pdf': '%PDF-1.4 slide',
+});
+const imp2 = await gv.post('/admin/courses/import-cc', undefined, { form: form('mang.imscc', moodle, 'application/zip') });
+ok(imp2.status === 201 && imp2.body.title === 'Mạng máy tính (Moodle)' && imp2.body.sections === 2 && imp2.body.lessons === 5 && imp2.body.skipped.some((x) => /chưa hỗ trợ/.test(x)), 'nhập gói CC 1.1 kiểu Moodle: 2 tuần, 5 bài, báo phần bỏ qua', imp2.body);
+const c4_m2 = (await gv.get(`/admin/courses/${imp2.body.id}`)).body.sections.flatMap((x) => x.lessons);
+const mq = c4_m2.find((l) => l.kind === 'QUIZ');
+ok(mq.quiz.timeLimitSec === 900 && mq.quiz.questions.length === 1 && mq.quiz.questions[0].kind === 'MULTIPLE' && mq.quiz.questions[0].correct.sort().join() === 'A,B' && mq.quiz.questions[0].points === 2, 'câu nhiều đáp án, điểm, thời gian làm bài từ QTI', mq.quiz);
+ok(c4_m2.find((l) => l.title === 'Trang tham khảo').body.includes('https://www.rfc-editor.org/rfc/rfc791') && c4_m2.find((l) => l.title === 'Thảo luận').body.includes('Chia sẻ về TCP') && c4_m2.find((l) => l.title === 'Slide').resources[0]?.filename === 'slide.pdf', 'liên kết web, chủ đề thảo luận, tệp lẻ thành bài đọc');
+const prevM = (await gv.post('/admin/markdown/preview', { body: c4_m2[0].body })).body.html;
+ok(prevM.includes('Mô hình') && prevM.includes('OSI') && !prevM.includes('<script') && !prevM.includes('alert'), 'nội dung HTML nhập vào được lọc mã độc khi hiển thị', prevM);
+ok((await gv.post('/admin/courses/import-cc', undefined, { form: form('x.imscc', await zipOf({ 'a.txt': 'x' }), 'application/zip') })).body.message?.includes('imsmanifest'), 'gói thiếu manifest bị từ chối');
+ok((await gv.post('/admin/courses/import-cc', undefined, { form: form('x.imscc', await zipOf({ 'imsmanifest.xml': '<manifest/>', '../x': 'y' }), 'application/zip') })).status === 400, 'gói có đường dẫn ../ bị từ chối');
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
