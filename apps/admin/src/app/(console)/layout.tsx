@@ -7,7 +7,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   if (!me || !STAFF.includes(me.role as any)) redirect('/login');
   // Số việc đang chờ, hiện cạnh mục menu
   const d = me.role === 'ORG_MANAGER' ? null : await trySafe(serverApi('/admin/dashboard'));
-  const badges: Record<string, number> = d ? { orders: d.pendingTransfers, qa: d.unansweredQuestions, privacy: d.openDataRequests, reconciliation: d.lastReconciliation?.mismatched ?? 0 } : {};
+  const badges: Record<string, number> = d ? { orders: d.pendingTransfers, qa: d.unansweredQuestions, reviews: d.toGrade ?? 0, privacy: d.openDataRequests, reconciliation: d.lastReconciliation?.mismatched ?? 0 } : {};
   return (
     <div className="shell">
       <Sidebar me={me} siteUrl={SITE_URL} badges={badges} />

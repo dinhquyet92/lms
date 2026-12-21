@@ -20,7 +20,14 @@ export class AdminController {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
   @Roles('ACCOUNTANT', 'INSTRUCTOR') @Get('dashboard')
-  async dashboard() {
+  async dashboard(@CurrentUser() u: AuthUser) {
+    // Việc cần chấm trong các khóa mình phụ trách (quản trị: mọi khóa)
+    const mine = (await this.prisma.course.findMany({ where: ownedCourses(u), select: { id: true } })).map((c) => c.id);
+    const toGrade = u.role === 'ACCOUNTANT' ? 0 : (await Promise.all([
+      this.prisma.attempt.count({ where: { courseId: { in: mine }, needsReview: true } }),
+      this.prisma.submission.count({ where: { courseId: { in: mine }, status: 'SUBMITTED' } }),
+      this.prisma.gradeAppeal.count({ where: { courseId: { in: mine }, status: 'OPEN' } }),
+    ])).reduce((a, b) => a + b, 0);
     const since = new Date(Date.now() - 29 * 86400_000);
     const [learners, paid, pendingTransfers, projects, enrollments, revenue, recentPaid, unanswered, mediaProcessing, openRequests, lastRecon, topCourses] = await Promise.all([
       this.prisma.user.count({ where: { role: 'LEARNER', deletedAt: null } }),
@@ -48,7 +55,7 @@ export class AdminController {
       learners, paidOrders: paid, pendingTransfers, activeProjects: projects,
       revenueVnd: revenue._sum.totalVnd ?? 0n, revenue30d: days,
       enrollmentsBySource: Object.fromEntries(enrollments.map((e) => [e.source, e._count])),
-      unansweredQuestions: unanswered.filter((d) => !replied.has(d.id)).length, mediaProcessing, openDataRequests: openRequests,
+      unansweredQuestions: unanswered.filter((d) => !replied.has(d.id)).length, toGrade, mediaProcessing, openDataRequests: openRequests,
       lastReconciliation: lastRecon ? { forDate: lastRecon.forDate, checked: lastRecon.checked, mismatched: lastRecon.mismatched } : null,
       topCourses: topCourses.map((t) => ({ title: titles.find((x) => x.id === t.courseId)?.title ?? '', enrollments: t._count })),
     };

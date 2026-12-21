@@ -563,5 +563,156 @@ ok((await gv2.get(`/admin/courses/${secCourse.id}/learning-records`)).status ===
 const exp2 = JSON.parse(await (await u.get('/me/export', { raw: true })).text());
 ok(exp2.learningRecords.length === recs.length && exp2.progress.every((p) => !('watchedMap' in p)), 'xuất dữ liệu cá nhân có nhật ký học tập');
 
+console.log('20. Đánh giá: ngân hàng câu hỏi, 7 loại câu, chấm tay, phúc khảo, bài tập, sổ điểm, điều kiện mở bài');
+const ec = await gv.post('/admin/courses', { title: 'Kiểm thử đánh giá' });
+const ecId = ec.body.id;
+await gv.patch(`/admin/courses/${ecId}`, { accessMode: 'FREE', summary: 'Khóa kiểm thử', minGradePercent: 60 });
+const ecSec1 = (await gv.get(`/admin/courses/${ecId}`)).body.sections[0].id;
+// Ngân hàng
+const bq = (i, tag, diff) => ({ kind: 'SINGLE', text: `Câu ngân hàng ${i}`, options: [{ id: 'a', text: 'Đúng' }, { id: 'b', text: 'Sai' }], correct: ['a'], tags: [tag], difficulty: diff, points: 1 });
+for (let i = 1; i <= 3; i++) await gv.post(`/admin/courses/${ecId}/bank`, bq(i, 'co-ban', 1));
+for (let i = 4; i <= 6; i++) await gv.post(`/admin/courses/${ecId}/bank`, bq(i, 'nang-cao', 3));
+ok((await gv.post(`/admin/courses/${ecId}/bank`, { kind: 'SINGLE', text: 'x', options: [{ id: 'a', text: '1' }], correct: ['a'] })).status === 400, 'câu thiếu lựa chọn bị từ chối');
+let bank = (await gv.get(`/admin/courses/${ecId}/bank`)).body;
+ok(bank.questions.length === 6 && bank.tags.join() === 'co-ban,nang-cao', 'ngân hàng có 6 câu, 2 nhãn', bank.tags);
+const tplRes = await gv.get('/admin/bank-template.xlsx', { raw: true });
+const tpl = Buffer.from(await tplRes.arrayBuffer());
+const impX = await gv.post(`/admin/courses/${ecId}/bank/import`, undefined, { form: form('mau.xlsx', tpl, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { tag: 'nhap-excel' }) });
+ok(impX.status === 201 && impX.body.created === 2 && !impX.body.skipped.length, 'nhập câu hỏi từ tệp Excel mẫu', impX.body);
+const qtiRes = await gv.get(`/admin/courses/${ecId}/bank/export?format=qti`, { raw: true });
+const qtiZip = Buffer.from(await qtiRes.arrayBuffer());
+ok(qtiRes.status === 200 && qtiZip.subarray(0, 2).toString() === 'PK', 'xuất ngân hàng thành gói QTI 3.0 (.zip)');
+const ec2 = await gv.post('/admin/courses', { title: 'Khóa nhận câu hỏi QTI' });
+const impQ = await gv.post(`/admin/courses/${ec2.body.id}/bank/import`, undefined, { form: form('qti3.zip', qtiZip, 'application/zip') });
+ok(impQ.status === 201 && impQ.body.created === 8, 'nhập gói QTI vào khóa khác đủ 8 câu', impQ.body);
+ok((await gv2.get(`/admin/courses/${ecId}/bank`)).status === 403, 'giảng viên khác không xem được ngân hàng câu hỏi');
+// Bài kiểm tra có đủ loại câu + rút từ ngân hàng
+const qz = await gv.post(`/admin/sections/${ecSec1}/lessons`, { title: 'Kiểm tra tổng hợp', kind: 'QUIZ' });
+const fixed = [
+  { kind: 'TRUE_FALSE', text: 'Git là hệ quản lý phiên bản', correct: ['true'], points: 1 },
+  { kind: 'FILL_BLANK', text: 'git ___ tạo kho mới', correct: ['init'], points: 1 },
+  { kind: 'MATCHING', text: 'Ghép lệnh với việc', options: [{ id: 'p', text: 'tạo kho' }, { id: 'q', text: 'gửi lên' }], data: { lefts: [{ id: 'p', text: 'init' }, { id: 'q', text: 'push' }] }, points: 2 },
+  { kind: 'ORDERING', text: 'Sắp xếp các bước', options: [{ id: 'a', text: 'add' }, { id: 'b', text: 'commit' }, { id: 'c', text: 'push' }], points: 1 },
+  { kind: 'SHORT_ANSWER', text: 'Branch dùng để làm gì?', data: { sampleAnswer: 'Làm việc song song' }, points: 3 },
+];
+const qzBody = (rules) => ({ passPercent: 60, timeLimitSec: 600, maxAttempts: 3, shuffleQuestions: true, shuffleOptions: true, partialCredit: true, drawRules: rules, questions: fixed });
+ok((await gv.put(`/admin/lessons/${qz.body.id}/quiz`, qzBody([{ tag: 'nang-cao', count: 10 }]))).status === 200, 'lưu bài kiểm tra 5 loại câu và quy tắc rút đề');
+const pubBad = await gv.post(`/admin/courses/${ecId}/publish`);
+ok(pubBad.status === 400 && /ngân hàng chỉ có 3/.test(pubBad.body.message), 'xuất bản báo khi ngân hàng không đủ câu để rút', pubBad.body);
+await gv.put(`/admin/lessons/${qz.body.id}/quiz`, qzBody([{ tag: 'co-ban', count: 2 }]));
+const qzDraft1 = (await gv.get(`/admin/courses/${ecId}`)).body.sections[0].lessons.find((l) => l.id === qz.body.id).quiz.questions;
+await gv.put(`/admin/lessons/${qz.body.id}/quiz`, { ...qzBody([{ tag: 'co-ban', count: 2 }]), questions: qzDraft1.map((q) => ({ ...q, text: q.text + ' ' })) });
+const qzDraft2 = (await gv.get(`/admin/courses/${ecId}`)).body.sections[0].lessons.find((l) => l.id === qz.body.id).quiz.questions;
+ok(qzDraft2.map((q) => q.id).join() === qzDraft1.map((q) => q.id).join(), 'sửa bài kiểm tra giữ nguyên mã câu hỏi');
+// Bài tập, điều kiện mở bài
+const asg = await gv.post(`/admin/sections/${ecSec1}/lessons`, { title: 'Bài tập Git', kind: 'ASSIGNMENT' });
+await gv.patch(`/admin/lessons/${asg.body.id}`, { body: 'Nộp ảnh chụp lệnh git log của bạn.', gradeWeight: 2 });
+const rubric = [{ id: 'r1', title: 'Đúng lệnh', maxPoints: 6 }, { id: 'r2', title: 'Trình bày', maxPoints: 4 }];
+ok((await gv.put(`/admin/lessons/${asg.body.id}/assignment`, { maxFiles: 2, maxSizeMb: 5, allowedExt: ['exe'], allowText: true, rubric, passPercent: 50, maxSubmissions: 2 })).status === 400, 'không cho nhận tệp chạy được (.exe)');
+ok((await gv.put(`/admin/lessons/${asg.body.id}/assignment`, { maxFiles: 2, maxSizeMb: 5, allowedExt: ['pdf', 'png'], allowText: true, rubric, passPercent: 50, maxSubmissions: 2 })).status === 200, 'lưu cấu hình bài tập và 2 tiêu chí chấm');
+const intro = await gv.post(`/admin/sections/${ecSec1}/lessons`, { title: 'Đọc trước', kind: 'TEXT' });
+await gv.post(`/admin/lessons/${intro.body.id}/move`, { dir: 'up' }); await gv.post(`/admin/lessons/${intro.body.id}/move`, { dir: 'up' });
+await gv.patch(`/admin/lessons/${asg.body.id}`, { prerequisiteIds: [intro.body.id] });
+ok((await gv.patch(`/admin/lessons/${asg.body.id}`, { prerequisiteIds: [asg.body.id] })).status === 400, 'bài không thể tự làm tiên quyết của chính nó');
+const ecSec2 = await gv.post(`/admin/courses/${ecId}/sections`, { title: 'Chương mở sau' });
+const later = await gv.post(`/admin/sections/${ecSec2.body.id}/lessons`, { title: 'Bài mở sau', kind: 'TEXT' });
+const future = new Date(Date.now() + 3 * 86400_000).toISOString();
+ok((await gv.patch(`/admin/sections/${ecSec2.body.id}`, { unlockAt: future })).status === 200, 'đặt ngày mở chương 2');
+const pubE = await gv.post(`/admin/courses/${ecId}/publish`);
+ok(pubE.status === 201, 'xuất bản khóa có bài kiểm tra, bài tập, điều kiện mở bài', pubE.body);
+const slugE = (await gv.get('/admin/courses')).body.find((c) => c.id === ecId).slug;
+const work = (name, data) => { const f = new FormData(); f.append('files', new Blob([data]), name); return f; };
+const u8 = await newLearner('Học viên đánh giá');
+await u8.post(`/courses/${slugE}/enroll-free`);
+const out8 = (await u8.get(`/learn/${slugE}`)).body;
+const flat8 = out8.sections.flatMap((x) => x.lessons);
+const lockAsg = flat8.find((l) => l.id === asg.body.id), lockLater = flat8.find((l) => l.id === later.body.id);
+ok(lockAsg.locked && /Đọc trước/.test(lockAsg.lockReason) && lockLater.locked && /mở lúc/.test(lockLater.lockReason) && lockLater.unlockAt === future,
+  'mục lục báo bài chưa mở: cần bài tiên quyết, chương mở theo ngày', { lockAsg, lockLater });
+const lockedView = (await u8.get(`/learn/${slugE}/lessons/${later.body.id}`)).body;
+ok(lockedView.locked === true && lockedView.bodyHtml === undefined, 'mở bài chưa tới ngày: chỉ thấy lý do, không thấy nội dung');
+ok((await u8.post(`/learn/${slugE}/lessons/${later.body.id}/complete`)).status === 403, 'không đánh dấu hoàn thành được bài chưa mở');
+ok((await u8.post(`/learn/${slugE}/lessons/${asg.body.id}/submissions`, undefined, { form: work('a.pdf', '%PDF-1.4') })).status === 403, 'không nộp được bài tập khi chưa xong bài tiên quyết');
+await u8.get(`/learn/${slugE}/lessons/${intro.body.id}`);
+await u8.post(`/learn/${slugE}/lessons/${intro.body.id}/complete`);
+ok(!(await u8.get(`/learn/${slugE}`)).body.sections.flatMap((x) => x.lessons).find((l) => l.id === asg.body.id).locked, 'xong bài tiên quyết thì bài tập mở');
+// Làm bài kiểm tra
+const at8 = await u8.post(`/learn/${slugE}/lessons/${qz.body.id}/attempts`);
+const items8 = at8.body.questions;
+ok(at8.status === 201 && items8.length === 7 && !JSON.stringify(items8).includes('"correct"') && !JSON.stringify(items8).includes('sampleAnswer'), 'đề có 5 câu cố định và 2 câu rút từ ngân hàng, không lộ đáp án', items8.length);
+const m8 = items8.find((q) => q.kind === 'MATCHING');
+ok(m8.lefts.length === 2 && m8.options.length === 2, 'câu ghép đôi có vế trái và vế phải');
+ok(items8.filter((q) => q.kind === 'SINGLE').every((q) => bank.questions.some((b) => b.id === q.id && b.tags.includes('co-ban'))), 'câu rút đúng nhãn co-ban');
+const ans8 = {};
+for (const q of items8) {
+  if (q.kind === 'SINGLE') ans8[q.id] = ['a'];
+  if (q.kind === 'TRUE_FALSE') ans8[q.id] = ['true'];
+  if (q.kind === 'FILL_BLANK') ans8[q.id] = ['  INIT '];
+  if (q.kind === 'MATCHING') ans8[q.id] = ['p:p', 'q:p'];
+  if (q.kind === 'ORDERING') ans8[q.id] = ['a', 'b', 'c'].map((t) => q.options.find((o) => o.text === ['add', 'commit', 'push'][['a', 'b', 'c'].indexOf(t)]).id);
+  if (q.kind === 'SHORT_ANSWER') ans8[q.id] = ['Để phát triển tính năng mà không ảnh hưởng nhánh chính'];
+}
+const sub8 = await u8.post(`/learn/attempts/${at8.body.id}/submit`, { answers: ans8 });
+const saQ = sub8.body.questions.find((q) => q.kind === 'SHORT_ANSWER');
+const mQ = sub8.body.questions.find((q) => q.kind === 'MATCHING');
+ok(sub8.body.needsReview === true && sub8.body.scorePercent === null && sub8.body.itemScores[saQ.id].pending && sub8.body.itemScores[mQ.id].earned === 1,
+  'có câu tự luận: chờ chấm tay; câu ghép đôi được điểm từng phần', sub8.body.itemScores);
+ok(!(await u8.get(`/learn/${slugE}`)).body.sections.flatMap((x) => x.lessons).find((l) => l.id === qz.body.id).done, 'chưa chấm xong thì bài kiểm tra chưa tính hoàn thành');
+const rv = (await gv.get('/admin/reviews')).body;
+ok(rv.attempts.some((a) => a.id === at8.body.id && a.learner.fullName === 'Học viên đánh giá'), 'hàng chờ chấm có lượt làm cần chấm tay');
+ok((await gv2.post(`/admin/attempts/${at8.body.id}/grade`, { scores: { [saQ.id]: 3 } })).status === 403, 'giảng viên không phụ trách không chấm được');
+ok((await gv.post(`/admin/attempts/${at8.body.id}/grade`, { scores: {} })).status === 400, 'chưa cho điểm câu tự luận thì không chấm xong được');
+const gr8 = await gv.post(`/admin/attempts/${at8.body.id}/grade`, { scores: { [saQ.id]: 2 }, feedback: 'Ý đúng, cần ví dụ' });
+// 1+1+1(ghép đôi 1/2)+1(sắp xếp)+2(tự luận)+2 câu ngân hàng = 8/10
+ok(gr8.status === 201 && gr8.body.scorePercent === 80 && gr8.body.passed === true, 'chấm tay: điểm 80%, đạt', gr8.body);
+ok((await gv.post(`/admin/attempts/${at8.body.id}/grade`, { scores: { [saQ.id]: 3 } })).status === 409, 'không chấm lại lượt đã chấm (phải qua phúc khảo)');
+const v8 = (await u8.get(`/learn/attempts/${at8.body.id}`)).body;
+ok(v8.feedback === 'Ý đúng, cần ví dụ' && v8.passed && v8.questions.find((q) => q.kind === 'SHORT_ANSWER').sampleAnswer === 'Làm việc song song', 'người học thấy điểm, nhận xét và bài mẫu');
+// Phúc khảo
+ok((await u8.post(`/learn/attempts/${at8.body.id}/appeal`, { reason: 'ngắn' })).status === 400, 'lý do phúc khảo quá ngắn bị từ chối');
+const ap8 = await u8.post(`/learn/attempts/${at8.body.id}/appeal`, { reason: 'Câu tự luận em đã nêu đủ ý chính, xin thầy xem lại.' });
+ok(ap8.status === 201, 'người học xin phúc khảo');
+ok((await u8.post(`/learn/attempts/${at8.body.id}/appeal`, { reason: 'Xin xem lại lần nữa giúp em.' })).status === 409, 'mỗi bài chỉ một yêu cầu phúc khảo');
+ok((await gv.get('/admin/reviews')).body.appeals.some((a) => a.id === ap8.body.id), 'yêu cầu phúc khảo vào hàng chờ của giảng viên');
+const res8 = await gv.post(`/admin/appeals/${ap8.body.id}/resolve`, { decision: 'ACCEPTED', response: 'Đồng ý, cộng thêm 1 điểm', scores: { [saQ.id]: 3 } });
+ok(res8.status === 201 && res8.body.oldScore === 80 && res8.body.newScore === 90, 'chấp nhận phúc khảo: điểm từ 80% lên 90%', res8.body);
+ok((await u8.get(`/learn/attempts/${at8.body.id}`)).body.appeal.status === 'ACCEPTED', 'người học thấy kết quả phúc khảo');
+// Bài tập
+ok((await u8.post(`/learn/${slugE}/lessons/${asg.body.id}/submissions`, undefined, { form: work('virus.exe', 'MZ') })).status === 400, 'tệp sai định dạng bị từ chối');
+const fd8 = new FormData(); fd8.append('files', new Blob(['%PDF-1.4 git log']), 'Ảnh git log.pdf'); fd8.append('text', 'Em gửi kết quả git log.');
+const s8 = await u8.post(`/learn/${slugE}/lessons/${asg.body.id}/submissions`, undefined, { form: fd8 });
+ok(s8.status === 201 && s8.body.files[0].filename === 'Ảnh git log.pdf' && s8.body.status === 'SUBMITTED', 'nộp bài tập có tệp và bài viết', s8.body);
+ok((await u8.post(`/learn/${slugE}/lessons/${asg.body.id}/submissions`, undefined, { form: work('b.pdf', '%PDF') })).status === 409, 'đang chờ chấm thì chưa nộp lại được');
+ok((await u8.get(s8.body.files[0].url.replace('/api', ''), { raw: true })).status === 200 && (await other.get(s8.body.files[0].url.replace('/api', ''))).status === 404, 'người nộp tải lại được tệp, người khác không');
+const gs = (await gv.get(`/admin/submissions/${s8.body.id}`)).body;
+ok(gs.rubric.length === 2 && gs.files.length === 1 && (await gv.get(gs.files[0].url.replace('/api', ''), { raw: true })).status === 200, 'giảng viên xem bài nộp, tải tệp, thấy tiêu chí');
+ok((await gv.post(`/admin/submissions/${s8.body.id}/grade`, { rubricScores: { r1: 9, r2: 4 } })).status === 400, 'điểm vượt mức tối đa của tiêu chí bị từ chối');
+const g8 = await gv.post(`/admin/submissions/${s8.body.id}/grade`, { rubricScores: { r1: 5, r2: 2 }, feedback: 'Thiếu chú thích' });
+ok(g8.status === 201 && g8.body.scorePercent === 70 && g8.body.passed, 'chấm bài tập theo tiêu chí: 70%, đạt', g8.body);
+ok((await u8.get(`/learn/${slugE}/lessons/${asg.body.id}`)).body.assignment.submissions[0].feedback === 'Thiếu chú thích', 'người học thấy điểm và nhận xét bài tập');
+// Điểm, sổ điểm, chứng chỉ theo điểm tổng
+const gr = (await u8.get(`/learn/${slugE}/grades`)).body;
+// (90*1 + 70*2)/3 = 77
+ok(gr.percent === 77 && gr.minGradePercent === 60 && gr.items.length === 2, 'điểm tổng có trọng số: (90 + 70 x 2) / 3 = 77%', gr);
+const gb = (await gv.get(`/admin/courses/${ecId}/gradebook`)).body;
+ok(gb.rows.some((r) => r.fullName === 'Học viên đánh giá' && r.grade === 77 && r.scores[asg.body.id] === 70), 'sổ điểm của khóa có học viên và điểm từng bài');
+const gbx = await gv.get(`/admin/courses/${ecId}/gradebook.xlsx`, { raw: true });
+ok(gbx.status === 200 && /so-diem/.test(gbx.headers.get('content-disposition') ?? ''), 'tải sổ điểm Excel');
+const st = (await gv.get(`/admin/courses/${ecId}/question-stats`)).body;
+ok(st.length === 7 && st.some((x) => x.correctRate === 0), 'thống kê từng câu: tỉ lệ đúng', st.map((x) => x.correctRate));
+const ev8 = (await u8.get('/me/learning-records')).body.map((r) => r.verb.id.split('/').pop());
+ok(ev8.filter((v) => v === 'passed').length >= 3, 'nhật ký ghi kết quả chấm tay, phúc khảo và bài tập', ev8);
+// Học tuần tự
+await gv.patch(`/admin/sections/${ecSec2.body.id}`, { unlockAt: null });
+await gv.patch(`/admin/courses/${ecId}`, { sequential: true });
+await gv.post(`/admin/courses/${ecId}/publish`);
+const u9 = await newLearner('Học tuần tự');
+await u9.post(`/courses/${slugE}/enroll-free`);
+const f9 = (await u9.get(`/learn/${slugE}`)).body.sections.flatMap((x) => x.lessons);
+ok(!f9[0].locked && f9.slice(1).every((l) => l.locked && /bài trước/.test(l.lockReason)), 'học tuần tự: chỉ bài đầu mở', f9.map((l) => l.locked));
+ok((await u9.post(`/learn/${slugE}/lessons/${qz.body.id}/attempts`)).status === 403, 'học tuần tự: chưa làm được bài kiểm tra khi chưa xong bài trước');
+await u9.get(`/learn/${slugE}/lessons/${f9[0].id}`); await u9.post(`/learn/${slugE}/lessons/${f9[0].id}/complete`);
+ok(!(await u9.get(`/learn/${slugE}`)).body.sections.flatMap((x) => x.lessons)[1].locked, 'xong bài đầu thì bài thứ hai mở');
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

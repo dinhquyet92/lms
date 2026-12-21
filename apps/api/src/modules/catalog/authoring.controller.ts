@@ -17,6 +17,7 @@ import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import { publishCourse } from './version.js';
 import { courseForEdit, ownedCourses } from '../../common/ownership.js';
+import { normalizeQuestion } from '../assessment/grade.js';
 
 class CreateCourseDto {
   @IsString() @MinLength(3) @MaxLength(160) title: string;
@@ -35,12 +36,21 @@ class UpdateCourseDto {
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) priceVnd?: number;
   /** Giảng viên phụ trách; chỉ quản trị đổi được. */
   @IsOptional() @IsUUID() ownerId?: string;
+  @IsOptional() @IsBoolean() sequential?: boolean;
+  /** Điểm tổng tối thiểu để được chứng chỉ; null để bỏ. */
+  @IsOptional() @IsInt() @Min(0) @Max(100) minGradePercent?: number | null;
+}
+class SectionDto {
+  @IsOptional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
+  /** ISO 8601; null để bỏ */
+  @IsOptional() @IsString() unlockAt?: string | null;
+  @IsOptional() @IsInt() @Min(0) @Max(3650) unlockAfterDays?: number | null;
 }
 class TitleDto {
   @IsString() @MinLength(1) @MaxLength(200) title: string;
 }
 class NewLessonDto extends TitleDto {
-  @IsIn(['VIDEO', 'TEXT', 'QUIZ']) kind: 'VIDEO' | 'TEXT' | 'QUIZ';
+  @IsIn(['VIDEO', 'TEXT', 'QUIZ', 'ASSIGNMENT']) kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT';
 }
 class UpdateLessonDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
@@ -53,6 +63,8 @@ class UpdateLessonDto {
   @IsOptional() @IsInt() @Min(0) @Max(100) minWatchPercent?: number;
   /** Bài đọc: số giây tối thiểu kể từ khi mở bài (0 = không yêu cầu). */
   @IsOptional() @IsInt() @Min(0) @Max(3600) minReadSec?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('all', { each: true }) prerequisiteIds?: string[];
+  @IsOptional() @IsInt() @Min(0) @Max(100) gradeWeight?: number;
 }
 class MoveToDto {
   @IsUUID() sectionId: string;
@@ -89,22 +101,21 @@ const fixName = (n: string) => { try { const u = Buffer.from(n, 'latin1').toStri
 class MoveDto {
   @IsIn(['up', 'down']) dir: 'up' | 'down';
 }
-class OptionDto {
-  @IsString() @MaxLength(40) id: string;
-  @IsString() @MinLength(1) @MaxLength(500) text: string;
-}
-class QuestionDto {
-  @IsIn(['SINGLE', 'MULTIPLE']) kind: 'SINGLE' | 'MULTIPLE';
-  @IsString() @MinLength(1) @MaxLength(2000) text: string;
-  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(8) @ValidateNested({ each: true }) @Type(() => OptionDto) options: OptionDto[];
-  @IsArray() @ArrayMinSize(1) @IsString({ each: true }) correct: string[];
-  @IsOptional() @IsString() @MaxLength(2000) explanation?: string;
+class DrawRuleDto {
+  @IsOptional() @IsString() @MaxLength(40) tag?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(3) difficulty?: number;
+  @IsInt() @Min(1) @Max(100) count: number;
 }
 class QuizDto {
   @IsInt() @Min(0) @Max(100) passPercent: number;
   @IsInt() @Min(60) @Max(14_400) timeLimitSec: number;
   @IsInt() @Min(1) @Max(20) maxAttempts: number;
-  @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => QuestionDto) questions: QuestionDto[];
+  @IsOptional() @IsBoolean() shuffleQuestions?: boolean;
+  @IsOptional() @IsBoolean() shuffleOptions?: boolean;
+  @IsOptional() @IsBoolean() partialCredit?: boolean;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => DrawRuleDto) drawRules?: DrawRuleDto[];
+  /** Kiểm tra theo từng loại câu bằng normalizeQuestion */
+  @IsArray() @ArrayMaxSize(200) questions: any[];
 }
 
 const slugify = (s: string) =>
@@ -173,7 +184,7 @@ export class AuthoringController {
     const c = await this.prisma.course.findUnique({
       where: { id },
       include: {
-        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } },
+        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { orderBy: { position: 'asc' } } } }, assignment: true } } } },
         versions: { orderBy: { number: 'desc' }, select: { id: true, number: true, lessonCount: true, totalSec: true, publishedAt: true } },
         _count: { select: { enrollments: true } },
       },
@@ -236,9 +247,17 @@ export class AuthoringController {
   }
 
   @Patch('sections/:id')
-  async renameSection(@Param('id') id: string, @Body() dto: TitleDto, @CurrentUser() u: AuthUser) {
+  async renameSection(@Param('id') id: string, @Body() dto: SectionDto, @CurrentUser() u: AuthUser) {
     await this.courseOfSection(id, u);
-    const s = await this.prisma.section.update({ where: { id }, data: { title: dto.title } });
+    const data: any = {};
+    if (dto.title !== undefined) data.title = dto.title;
+    if (dto.unlockAt !== undefined) {
+      const d = dto.unlockAt ? new Date(dto.unlockAt) : null;
+      if (d && Number.isNaN(d.getTime())) throw new BadRequestException('Ngày mở chương không hợp lệ');
+      data.unlockAt = d;
+    }
+    if (dto.unlockAfterDays !== undefined) data.unlockAfterDays = dto.unlockAfterDays || null;
+    const s = await this.prisma.section.update({ where: { id }, data });
     await this.touch(s.courseId);
     return { ok: true };
   }
@@ -280,6 +299,10 @@ export class AuthoringController {
       data: {
         id: newId(), sectionId: id, title: dto.title, kind: dto.kind, position: n, bodyFormat: 'MARKDOWN',
         ...(dto.kind === 'QUIZ' ? { quiz: { create: { id: newId() } } } : {}),
+        ...(dto.kind === 'ASSIGNMENT' ? { assignment: { create: {
+          allowedExt: ['pdf', 'docx', 'xlsx', 'pptx', 'zip', 'png', 'jpg', 'txt'],
+          rubric: [{ id: newId().slice(0, 8), title: 'Đáp ứng yêu cầu của đề', description: '', maxPoints: 10 }],
+        } } } : {}),
       },
     });
     await this.touch(s.courseId);
@@ -290,6 +313,11 @@ export class AuthoringController {
   async updateLesson(@Param('id') id: string, @Body() dto: UpdateLessonDto, @CurrentUser() u: AuthUser) {
     const l = await this.lessonWithCourse(id, u);
     const data: any = { ...dto };
+    if (dto.prerequisiteIds) {
+      const ok = await this.prisma.lesson.count({ where: { id: { in: dto.prerequisiteIds }, section: { courseId: l.section.courseId }, deletedAt: null } });
+      if (ok !== dto.prerequisiteIds.length || dto.prerequisiteIds.includes(id)) throw new BadRequestException('Bài tiên quyết phải là bài khác trong cùng khóa');
+      data.prerequisiteIds = [...new Set(dto.prerequisiteIds)];
+    }
     if (dto.mediaAssetId) {
       const a = await this.prisma.mediaAsset.findUnique({ where: { id: dto.mediaAssetId } });
       if (!a) throw new BadRequestException('Không tìm thấy video');
@@ -426,23 +454,28 @@ export class AuthoringController {
   async saveQuiz(@Param('id') id: string, @Body() dto: QuizDto, @CurrentUser() u: AuthUser) {
     const l = await this.lessonWithCourse(id, u);
     if (l.kind !== 'QUIZ') throw new BadRequestException('Bài này không phải bài kiểm tra');
-    for (const [i, q] of dto.questions.entries()) {
-      const ids = new Set(q.options.map((o) => o.id));
-      if (q.correct.some((c) => !ids.has(c))) throw new BadRequestException(`Câu ${i + 1}: đáp án không nằm trong các lựa chọn`);
-      if (q.kind === 'SINGLE' && q.correct.length !== 1) throw new BadRequestException(`Câu ${i + 1}: câu một đáp án phải có đúng một đáp án`);
-    }
+    const qs = dto.questions.map((q, i) => { const r = normalizeQuestion(q); if ('error' in r) throw new BadRequestException(`Câu ${i + 1}: ${r.error}`); return r.q; });
     await this.prisma.$transaction(async (tx) => {
-      const quiz = await tx.quiz.upsert({
-        where: { lessonId: id }, update: { passPercent: dto.passPercent, timeLimitSec: dto.timeLimitSec, maxAttempts: dto.maxAttempts },
-        create: { id: newId(), lessonId: id, passPercent: dto.passPercent, timeLimitSec: dto.timeLimitSec, maxAttempts: dto.maxAttempts },
-      });
-      await tx.question.deleteMany({ where: { quizId: quiz.id } });
-      for (const [i, q] of dto.questions.entries()) {
-        await tx.question.create({ data: { id: newId(), quizId: quiz.id, kind: q.kind, text: q.text, options: q.options as any, correct: q.correct, explanation: q.explanation ?? '', position: i } });
+      const settings = {
+        passPercent: dto.passPercent, timeLimitSec: dto.timeLimitSec, maxAttempts: dto.maxAttempts,
+        shuffleQuestions: !!dto.shuffleQuestions, shuffleOptions: !!dto.shuffleOptions, partialCredit: !!dto.partialCredit,
+        drawRules: (dto.drawRules ?? []).map((r) => ({ ...(r.tag ? { tag: r.tag } : {}), ...(r.difficulty ? { difficulty: r.difficulty } : {}), count: r.count })) as any,
+      };
+      const quiz = await tx.quiz.upsert({ where: { lessonId: id }, update: settings, create: { id: newId(), lessonId: id, ...settings } });
+      // Giữ nguyên mã câu đã có (để thống kê từng câu qua các lượt làm); câu bị bỏ thì xóa
+      const existing = new Set((await tx.question.findMany({ where: { quizId: quiz.id }, select: { id: true } })).map((x) => x.id));
+      const keep = new Set<string>();
+      for (const [i, q] of qs.entries()) {
+        const data = { kind: q.kind, text: q.text, options: q.options as any, correct: q.correct, data: (q.data ?? {}) as any, explanation: q.explanation, points: q.points ?? 1, tags: q.tags ?? [], difficulty: q.difficulty ?? 2, position: i };
+        if (q.id && existing.has(q.id)) { await tx.question.update({ where: { id: q.id }, data }); keep.add(q.id); }
+        else keep.add((await tx.question.create({ data: { id: newId(), quizId: quiz.id, ...data } })).id);
       }
-      await tx.lesson.update({ where: { id }, data: { durationSec: dto.questions.length * 60 } });
+      await tx.question.deleteMany({ where: { quizId: quiz.id, id: { notIn: [...keep] } } });
+      const drawn = settings.drawRules.reduce((a: number, r: any) => a + r.count, 0);
+      await tx.lesson.update({ where: { id }, data: { durationSec: (qs.length + drawn) * 60 } });
     });
     await this.touch(l.section.courseId);
     return { ok: true };
   }
+
 }

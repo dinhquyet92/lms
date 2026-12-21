@@ -61,7 +61,7 @@ body { background: var(--bg-soft); }
 .outline .les { display: flex; align-items: center; gap: 10px; padding: 9px 14px 9px 18px; font-size: 14px; cursor: pointer; border-top: 1px solid var(--line); background: #fff; width: 100%; text-align: left; border-left: 3px solid transparent; border-right: 0; border-bottom: 0; color: var(--ink); }
 .outline .les:hover { background: var(--bg-soft); }
 .outline .les.on { border-left-color: var(--brand); background: var(--brand-soft); }
-.outline .add { display: flex; gap: 6px; padding: 8px 14px 12px 18px; border-top: 1px solid var(--line); }
+.outline .add { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 12px 18px; border-top: 1px solid var(--line); }
 .q-card { border: 1px solid var(--line); border-radius: var(--r); padding: 16px; background: #fff; }
 .opt { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .opt .input { height: 36px; }
@@ -102,3 +102,5 @@ details > summary::-webkit-details-marker { display: none; }
 .res-list li:first-child { border-top: 0; }
 .res-list svg { color: var(--ink-3); flex: none; }
 .cap-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.text-danger { color: var(--bad); }
+.text-ok { color: var(--ok); }

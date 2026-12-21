@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3, BookOpen, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
+  BarChart3, BookOpen, CheckSquare, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
@@ -14,6 +14,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Nội dung', items: [
     { href: '/courses', label: 'Khóa học', icon: BookOpen, roles: ['ADMIN', 'INSTRUCTOR'] },
     { href: '/media', label: 'Thư viện video', icon: Film, roles: ['ADMIN', 'INSTRUCTOR'] },
+    { href: '/reviews', label: 'Chấm bài', icon: CheckSquare, roles: ['ADMIN', 'INSTRUCTOR'], badge: 'reviews' },
     { href: '/qa', label: 'Hỏi đáp', icon: MessageSquare, roles: ['ADMIN', 'INSTRUCTOR'], badge: 'qa' },
   ] },
   { title: 'Bán hàng', items: [

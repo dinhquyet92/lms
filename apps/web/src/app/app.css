@@ -268,3 +268,14 @@
 .transcript button:hover, .transcript button:focus-visible { background: var(--bg-soft); }
 .transcript button.on { background: var(--brand-soft); color: var(--ink); font-weight: 500; }
 .transcript li + li { border-top: 1px solid var(--line); }
+
+/* Giai đoạn 2: loại câu mới, bài tập, bài chưa mở */
+fieldset.quiz-q { margin: 0; min-width: 0; }
+select.input.right { border-color: var(--ok); background: var(--ok-soft); text-align: left; }
+.quiz-opt.right, .quiz-opt.wrong { text-align: left; }
+select.input.wrong { border-color: var(--bad); background: var(--bad-soft); }
+.lock-screen { max-width: 560px; margin: 48px auto; text-align: center; }
+.lock-screen .lock-ico { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto 16px; background: var(--bg-soft); color: var(--ink-2); }
+.outline .l.cond { opacity: .75; }
+.rubric-row { display: flex; gap: 12px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.drop { border: 2px dashed var(--line-strong); border-radius: var(--r); padding: 18px; text-align: center; }

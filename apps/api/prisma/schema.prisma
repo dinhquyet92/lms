@@ -36,6 +36,7 @@ enum LessonKind {
   VIDEO
   TEXT
   QUIZ
+  ASSIGNMENT // bài tập nộp file hoặc bài viết, giảng viên chấm theo tiêu chí
 }
 
 enum BodyFormat {
@@ -53,6 +54,22 @@ enum MediaStatus {
 enum QuestionKind {
   SINGLE
   MULTIPLE
+  TRUE_FALSE
+  FILL_BLANK   // điền vào chỗ trống: so với các đáp án chấp nhận
+  MATCHING     // ghép đôi
+  ORDERING     // sắp xếp thứ tự
+  SHORT_ANSWER // tự luận ngắn: giảng viên chấm tay
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  GRADED
+}
+
+enum AppealStatus {
+  OPEN
+  ACCEPTED
+  REJECTED
 }
 
 enum InvoiceStatus {
@@ -155,6 +172,11 @@ model Course {
   category    String       @default("Kỹ năng")
   outcomes    String[]     // "Bạn sẽ học được"
   requirements String[]
+  /// Học tuần tự: bài chỉ mở khi đã hoàn thành các bài trước nó
+  sequential  Boolean      @default(false)
+  /// Điểm tổng (trung bình có trọng số các bài chấm điểm) tối thiểu để được cấp chứng chỉ; null = chỉ cần đạt từng bài
+  minGradePercent Int?
+  questionBank Question[]
   publishedVersionId String? @db.Uuid
   ownerId     String?      @db.Uuid // giảng viên phụ trách: chỉ người này (và quản trị) được sửa khóa
   hasDraftChanges Boolean  @default(true)
@@ -193,6 +215,10 @@ model Section {
   title    String
   position Int
   deletedAt DateTime? @db.Timestamptz // xóa mềm: giữ tiến độ của người đang học
+  /// Mở chương từ ngày này (lớp học theo đợt)
+  unlockAt DateTime? @db.Timestamptz
+  /// Mở chương sau bấy nhiêu ngày kể từ khi người học được ghi danh (nhỏ giọt)
+  unlockAfterDays Int?
   lessons  Lesson[]
 }
 
@@ -209,6 +235,11 @@ model Lesson {
   minWatchPercent Int    @default(90)
   /// Bài đọc: phải mở bài ít nhất bấy nhiêu giây mới được đánh dấu hoàn thành (0 = không yêu cầu)
   minReadSec  Int        @default(0)
+  /// Bài phải hoàn thành trước khi mở bài này
+  prerequisiteIds String[] @db.Uuid
+  /// Trọng số trong điểm tổng của khóa (bài kiểm tra, bài tập)
+  gradeWeight Int        @default(1)
+  assignment  Assignment?
   mediaKey    String?    // thư mục HLS đã mã hóa trong kho file
   mediaAssetId String?   @db.Uuid
   isPreview   Boolean    @default(false)
@@ -310,19 +341,36 @@ model Quiz {
   passPercent  Int        @default(70)
   timeLimitSec Int        @default(600)
   maxAttempts  Int        @default(3)
+  shuffleQuestions Boolean @default(false)
+  shuffleOptions   Boolean @default(false)
+  /// Chấm điểm từng phần cho câu nhiều đáp án, ghép đôi, sắp xếp
+  partialCredit    Boolean @default(false)
+  /// Rút ngẫu nhiên từ ngân hàng câu hỏi của khóa: [{ tag?, difficulty?, count }]
+  drawRules    Json       @default("[]")
   questions    Question[]
 }
 
+/// Câu hỏi cố định của một bài kiểm tra (quizId) hoặc câu trong ngân hàng của khóa (courseId, quizId rỗng).
 model Question {
   id          String       @id @db.Uuid
-  quizId      String       @db.Uuid
-  quiz        Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  quizId      String?      @db.Uuid
+  quiz        Quiz?        @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  courseId    String?      @db.Uuid
+  course      Course?      @relation(fields: [courseId], references: [id], onDelete: Cascade)
   kind        QuestionKind
   text        String
-  options     Json         // [{ id, text }]
-  correct     String[]     // id các lựa chọn đúng, KHÔNG BAO GIỜ trả ra trước khi nộp
+  options     Json         // [{ id, text }]; ghép đôi: các vế phải; sắp xếp: các mục
+  correct     String[]     // id lựa chọn đúng / thứ tự đúng / các đáp án chấp nhận. KHÔNG BAO GIỜ trả ra trước khi nộp
+  data        Json         @default("{}") // ghép đôi: { lefts: [{id,text}] }; điền khuyết: { ignoreAccents }; tự luận: { sampleAnswer }
   explanation String       @default("")
+  points      Float        @default(1)
+  tags        String[]
+  difficulty  Int          @default(2) // 1 dễ, 2 vừa, 3 khó
   position    Int
+  deletedAt   DateTime?    @db.Timestamptz
+  updatedAt   DateTime     @default(now()) @updatedAt @db.Timestamptz
+
+  @@index([courseId])
 }
 
 model Attempt {
@@ -338,8 +386,72 @@ model Attempt {
   submittedAt DateTime? @db.Timestamptz
   scorePercent Int?
   passed      Boolean?
+  /// Điểm từng câu: { [questionId]: { earned, max, pending? } }
+  itemScores  Json?
+  /// Có câu tự luận chờ giảng viên chấm: chưa có điểm và kết quả
+  needsReview Boolean   @default(false)
+  feedback    String?
+  gradedById  String?   @db.Uuid
+  gradedAt    DateTime? @db.Timestamptz
 
   @@index([userId, lessonId])
+  @@index([needsReview])
+}
+
+/// Cấu hình bài tập nộp file hoặc bài viết, chấm theo tiêu chí.
+model Assignment {
+  lessonId       String   @id @db.Uuid
+  lesson         Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  maxFiles       Int      @default(3)
+  maxSizeMb      Int      @default(20)
+  allowedExt     String[]
+  allowText      Boolean  @default(true)
+  /// Tiêu chí chấm: [{ id, title, description, maxPoints }]
+  rubric         Json     @default("[]")
+  passPercent    Int      @default(50)
+  maxSubmissions Int      @default(3)
+}
+
+model Submission {
+  id          String           @id @db.Uuid
+  userId      String           @db.Uuid
+  lessonId    String           @db.Uuid
+  courseId    String           @db.Uuid
+  versionId   String           @db.Uuid
+  files       Json             @default("[]") // [{ key, filename, sizeBytes }]
+  text        String           @default("")
+  status      SubmissionStatus @default(SUBMITTED)
+  rubricScores Json?           // { [criterionId]: points }
+  scorePercent Int?
+  passed      Boolean?
+  feedback    String?
+  gradedById  String?          @db.Uuid
+  submittedAt DateTime         @default(now()) @db.Timestamptz
+  gradedAt    DateTime?        @db.Timestamptz
+
+  @@index([userId, lessonId])
+  @@index([courseId, status])
+}
+
+/// Phúc khảo điểm một lượt làm bài kiểm tra hoặc một bài tập đã chấm.
+model GradeAppeal {
+  id          String       @id @db.Uuid
+  userId      String       @db.Uuid
+  courseId    String       @db.Uuid
+  lessonId    String       @db.Uuid
+  itemType    String       // attempt | submission
+  itemId      String       @db.Uuid
+  reason      String
+  status      AppealStatus @default(OPEN)
+  response    String?
+  oldScore    Int?
+  newScore    Int?
+  resolvedById String?     @db.Uuid
+  createdAt   DateTime     @default(now()) @db.Timestamptz
+  resolvedAt  DateTime?    @db.Timestamptz
+
+  @@index([courseId, status])
+  @@index([itemId])
 }
 
 model Certificate {

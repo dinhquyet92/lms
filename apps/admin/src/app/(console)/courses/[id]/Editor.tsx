@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ExternalLink, FileText, ListChecks, Plus, PlayCircle, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ClipboardCheck, ExternalLink, FileText, ListChecks, Lock, Plus, PlayCircle, Settings2, Trash2 } from 'lucide-react';
 import { clock, dateTime, MODE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui';
@@ -10,9 +10,13 @@ import { QuizEditor } from './QuizEditor';
 import { MarkdownEditor } from './MarkdownEditor';
 import { LessonResources } from './LessonResources';
 import { LearningRecords } from './LearningRecords';
+import { QuestionBank } from './QuestionBank';
+import { Gradebook } from './Gradebook';
+import { AssignmentEditor } from './AssignmentEditor';
 
-const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks };
-const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra' };
+const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks, ASSIGNMENT: ClipboardCheck };
+const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra', ASSIGNMENT: 'Bài tập' };
+const GRADED = (k: string) => k === 'QUIZ' || k === 'ASSIGNMENT';
 
 export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: { course: any; media: any[]; siteUrl: string; tab: string; lessonId: string | null; staff?: any[] | null }) {
   const router = useRouter();
@@ -56,6 +60,8 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
       <div className="tabs" style={{ marginBottom: 20 }}>
         <Link className={tab === 'content' ? 'on' : ''} href={url('content')}>Nội dung</Link>
         <Link className={tab === 'info' ? 'on' : ''} href={url('info')}>Thông tin và giá</Link>
+        <Link className={tab === 'bank' ? 'on' : ''} href={url('bank')}>Ngân hàng câu hỏi</Link>
+        <Link className={tab === 'grades' ? 'on' : ''} href={url('grades')}>Sổ điểm</Link>
         <Link className={tab === 'versions' ? 'on' : ''} href={url('versions')}>Phiên bản ({course.versions.length})</Link>
         <Link className={tab === 'records' ? 'on' : ''} href={url('records')}>Nhật ký học tập</Link>
       </div>
@@ -63,11 +69,13 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
       {tab === 'content' && (
         <div className="editor">
           <Outline course={course} current={current} busy={busy} call={call} url={url} />
-          {current ? <LessonPane key={current.id} lesson={current} sections={course.sections} media={media} call={call} busy={busy} toast={toast} /> : <div className="card empty"><h4>Chưa có bài học</h4>Thêm bài học đầu tiên ở cột bên trái.</div>}
+          {current ? <LessonPane key={current.id} lesson={current} course={course} sections={course.sections} media={media} call={call} busy={busy} toast={toast} /> : <div className="card empty"><h4>Chưa có bài học</h4>Thêm bài học đầu tiên ở cột bên trái.</div>}
         </div>
       )}
       {tab === 'info' && <InfoForm course={course} call={call} busy={busy} staff={staff} />}
       {tab === 'records' && <LearningRecords courseId={course.id} />}
+      {tab === 'bank' && <QuestionBank courseId={course.id} toast={toast} />}
+      {tab === 'grades' && <Gradebook courseId={course.id} />}
       {tab === 'versions' && (
         <div className="card table-wrap">
           <table className="table">
@@ -91,6 +99,7 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
 function Outline({ course, current, busy, call, url }: any) {
   const router = useRouter();
   const [newSec, setNewSec] = useState('');
+  const [secCfg, setSecCfg] = useState<string | null>(null);
   const addLesson = async (sectionId: string, kind: string) => {
     const title = window.prompt(`Tên ${KIND_LABEL[kind].toLowerCase()} mới`);
     if (!title) return;
@@ -105,9 +114,12 @@ function Outline({ course, current, busy, call, url }: any) {
             <span className="grow">Chương {si + 1}: {s.title}</span>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đưa chương lên" aria-label={`Đưa chương ${si + 1} lên`} disabled={busy || si === 0} onClick={() => call(`/admin/sections/${s.id}/move`, 'POST', { dir: 'up' }, 'Đã đổi thứ tự chương')}><ArrowUp size={14} /></button>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đưa chương xuống" aria-label={`Đưa chương ${si + 1} xuống`} disabled={busy || si === course.sections.length - 1} onClick={() => call(`/admin/sections/${s.id}/move`, 'POST', { dir: 'down' }, 'Đã đổi thứ tự chương')}><ArrowDown size={14} /></button>
+            {(s.unlockAt || s.unlockAfterDays) && <span title={s.unlockAt ? `Mở lúc ${dateTime(s.unlockAt)}` : `Mở sau ${s.unlockAfterDays} ngày kể từ khi đăng ký`}><Lock size={14} className="muted" aria-label="Chương có hẹn ngày mở" /></span>}
+            <button className="icon-btn" style={{ width: 28, height: 28 }} title="Hẹn ngày mở chương" aria-label={`Hẹn ngày mở chương ${si + 1}`} onClick={() => setSecCfg(secCfg === s.id ? null : s.id)}><Settings2 size={14} /></button>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đổi tên chương" onClick={() => { const t = window.prompt('Tên chương', s.title); if (t) call(`/admin/sections/${s.id}`, 'PATCH', { title: t }); }}>✎</button>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Xóa chương" disabled={busy} onClick={() => window.confirm(`Xóa chương "${s.title}" và ${s.lessons.length} bài trong đó?`) && call(`/admin/sections/${s.id}`, 'DELETE', undefined, 'Đã xóa chương')}><Trash2 size={15} /></button>
           </div>
+          {secCfg === s.id && <SectionUnlock section={s} call={call} busy={busy} onDone={() => setSecCfg(null)} />}
           {s.lessons.map((l: any) => {
             const Icon = KIND_ICON[l.kind];
             const warn = l.kind === 'VIDEO' && !l.mediaKey;
@@ -115,6 +127,7 @@ function Outline({ course, current, busy, call, url }: any) {
               <Link key={l.id} href={url('content', l.id)} className={`les${current?.id === l.id ? ' on' : ''}`} style={{ textDecoration: 'none' }}>
                 <Icon size={16} className="muted" />
                 <span className="grow">{l.title}</span>
+                {l.prerequisiteIds?.length > 0 && <Lock size={13} className="muted" aria-label="Có bài tiên quyết" />}
                 {l.isPreview && <span className="tag tag-brand">Học thử</span>}
                 {warn && <span className="tag tag-warn">Chưa có video</span>}
               </Link>
@@ -124,6 +137,7 @@ function Outline({ course, current, busy, call, url }: any) {
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'VIDEO')}><Plus size={14} />Video</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'TEXT')}><Plus size={14} />Bài đọc</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'QUIZ')}><Plus size={14} />Kiểm tra</button>
+            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => addLesson(s.id, 'ASSIGNMENT')}><Plus size={14} />Bài tập</button>
           </div>
         </div>
       ))}
@@ -135,17 +149,20 @@ function Outline({ course, current, busy, call, url }: any) {
   );
 }
 
-function LessonPane({ lesson, sections, media, call, busy, toast }: any) {
+function LessonPane({ lesson, course, sections, media, call, busy, toast }: any) {
+  const others = sections.flatMap((s: any, si: number) => s.lessons.map((l: any) => ({ ...l, chap: si + 1 }))).filter((l: any) => l.id !== lesson.id);
   const init = () => ({
     title: lesson.title, body: lesson.body ?? '', isPreview: lesson.isPreview, mediaAssetId: lesson.mediaAssetId ?? '',
     minWatchPercent: String(lesson.minWatchPercent ?? 90), minReadSec: String(lesson.minReadSec ?? 0),
+    prerequisiteIds: (lesson.prerequisiteIds ?? []) as string[], gradeWeight: String(lesson.gradeWeight ?? 1),
   });
   const [f, setF] = useState(init);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setF(init()); }, [lesson]);
   const ready = media.filter((m: any) => m.status === 'READY');
   const save = () => call(`/admin/lessons/${lesson.id}`, 'PATCH', {
-    title: f.title, body: f.body, bodyFormat: 'MARKDOWN', isPreview: f.isPreview,
+    title: f.title, body: f.body, bodyFormat: 'MARKDOWN', isPreview: f.isPreview, prerequisiteIds: f.prerequisiteIds.filter((id: string) => others.some((o: any) => o.id === id)),
+    ...(GRADED(lesson.kind) ? { gradeWeight: Math.max(0, Number(f.gradeWeight || 0)) } : {}),
     ...(lesson.kind === 'VIDEO' ? { minWatchPercent: Math.min(100, Number(f.minWatchPercent || 0)) } : {}),
     ...(lesson.kind === 'TEXT' ? { minReadSec: Math.min(3600, Number(f.minReadSec || 0)) } : {}),
     ...(f.mediaAssetId && f.mediaAssetId !== lesson.mediaAssetId ? { mediaAssetId: f.mediaAssetId } : {}),
@@ -194,17 +211,34 @@ function LessonPane({ lesson, sections, media, call, busy, toast }: any) {
               <div className="hint">Tính từ lần đầu học viên mở bài. Đặt 0 để học viên đánh dấu hoàn thành ngay.</div></div>
           )}
           {lesson.kind !== 'QUIZ' && (
-            <div className="field"><label className="label" htmlFor="lb">{lesson.kind === 'TEXT' ? 'Nội dung bài đọc' : 'Mô tả dưới video'}</label>
+            <div className="field"><label className="label" htmlFor="lb">{lesson.kind === 'TEXT' ? 'Nội dung bài đọc' : lesson.kind === 'ASSIGNMENT' ? 'Đề bài' : 'Mô tả dưới video'}</label>
               <MarkdownEditor id="lb" value={f.body} rows={lesson.kind === 'TEXT' ? 16 : 6} onChange={(v) => setF({ ...f, body: v })} onError={(m) => toast.show(m)} />
               <div className="hint">Soạn bằng Markdown: **đậm**, *nghiêng*, ## tiêu đề, - danh sách, bảng, khối mã, ảnh. Bấm Xem trước để xem đúng như học viên thấy.</div>
               {lesson.bodyFormat === 'PLAIN' && f.body && <div className="notice notice-info" style={{ marginTop: 8 }}>Bài này soạn trước khi có định dạng. Khi lưu, nội dung được hiểu theo Markdown; xem trước để kiểm tra.</div>}</div>
+          )}
+          {GRADED(lesson.kind) && (
+            <div className="field"><label className="label" htmlFor="lg">Trọng số trong điểm tổng</label>
+              <input id="lg" className="input num" style={{ maxWidth: 120 }} inputMode="decimal" value={f.gradeWeight} onChange={(e) => setF({ ...f, gradeWeight: e.target.value.replace(/[^\d.]/g, '').slice(0, 5) })} />
+              <div className="hint">Bài trọng số 2 nặng gấp đôi bài trọng số 1. Đặt 0 để bài không tính vào điểm tổng.</div></div>
+          )}
+          {others.length > 0 && (
+            <details className="field" open={f.prerequisiteIds.length > 0}>
+              <summary className="label" style={{ cursor: 'pointer' }}>Bài phải hoàn thành trước ({f.prerequisiteIds.length})</summary>
+              <div className="stack" style={{ gap: 4, maxHeight: 200, overflow: 'auto', marginTop: 6 }}>
+                {others.map((o: any) => (
+                  <label key={o.id} className="check small"><input type="checkbox" checked={f.prerequisiteIds.includes(o.id)} onChange={(e) => setF({ ...f, prerequisiteIds: e.target.checked ? [...f.prerequisiteIds, o.id] : f.prerequisiteIds.filter((x: string) => x !== o.id) })} /> Chương {o.chap}: {o.title}</label>
+                ))}
+              </div>
+              <div className="hint">Học viên chỉ mở được bài này khi đã xong các bài được chọn.{course.sequential ? ' Khóa đang bật học tuần tự nên mọi bài đều phải học theo thứ tự.' : ''}</div>
+            </details>
           )}
           <label className="check"><input type="checkbox" checked={f.isPreview} onChange={(e) => setF({ ...f, isPreview: e.target.checked })} /> Cho học thử miễn phí (người chưa mua xem được bài này)</label>
           <div className="row" style={{ marginTop: 16 }}><button className="btn" disabled={busy} onClick={save}>Lưu bài học</button><span className="small muted">Lưu vào bản nháp. Học viên thấy sau khi xuất bản.</span></div>
         </div>
       </div>
+      {lesson.kind === 'ASSIGNMENT' && <AssignmentEditor lesson={lesson} call={call} busy={busy} />}
       {lesson.kind !== 'QUIZ' && <LessonResources lesson={lesson} call={call} busy={busy} toast={toast} />}
-      {lesson.kind === 'QUIZ' && <QuizEditor lesson={lesson} call={call} busy={busy} />}
+      {lesson.kind === 'QUIZ' && <QuizEditor lesson={lesson} courseId={course.id} call={call} busy={busy} />}
     </div>
   );
 }
@@ -216,6 +250,7 @@ function InfoForm({ course, call, busy, staff }: any) {
     level: course.level, coverColor: course.coverColor, outcomes: (course.outcomes ?? []).join('\n'), requirements: (course.requirements ?? []).join('\n'),
     accessMode: course.accessMode, priceVnd: String(course.priceVnd ?? 0),
   });
+  const [rules, setRules] = useState({ sequential: !!course.sequential, minGradePercent: course.minGradePercent === null || course.minGradePercent === undefined ? '' : String(course.minGradePercent) });
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const save = () => call(`/admin/courses/${course.id}`, 'PATCH', {
     ...f, priceVnd: Number(f.priceVnd || 0),
@@ -264,8 +299,39 @@ function InfoForm({ course, call, busy, staff }: any) {
             </div>
           </div>
         )}
+        <div className="card card-pad">
+          <h3 style={{ marginBottom: 16 }}>Cách học và điều kiện chứng chỉ</h3>
+          <label className="check"><input type="checkbox" checked={rules.sequential} onChange={(e) => setRules({ ...rules, sequential: e.target.checked })} /> Học tuần tự: phải xong bài trước mới mở bài sau</label>
+          <div className="field" style={{ marginTop: 12 }}><label className="label" htmlFor="mg">Điểm tổng tối thiểu để nhận chứng chỉ (%)</label>
+            <input id="mg" className="input num" style={{ maxWidth: 120 }} inputMode="numeric" placeholder="Không yêu cầu" value={rules.minGradePercent} onChange={(e) => setRules({ ...rules, minGradePercent: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+            <div className="hint">Điểm tổng tính theo trọng số các bài kiểm tra và bài tập. Để trống thì chỉ cần học xong mọi bài.</div></div>
+          <div className="row"><button className="btn btn-secondary" disabled={busy} onClick={() => call(`/admin/courses/${course.id}`, 'PATCH', { sequential: rules.sequential, minGradePercent: rules.minGradePercent === '' ? null : Math.min(100, Number(rules.minGradePercent)) }, 'Đã lưu điều kiện học')}>Lưu điều kiện</button>
+            <span className="small muted">Có hiệu lực sau khi xuất bản.</span></div>
+        </div>
         <button className="btn btn-lg" disabled={busy} onClick={save}>Lưu thông tin</button>
       </div>
+    </div>
+  );
+}
+
+/** Hẹn ngày mở chương: theo một ngày cố định, hoặc theo số ngày kể từ khi học viên đăng ký. */
+function SectionUnlock({ section, call, busy, onDone }: any) {
+  const local = (d: string | null) => (d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+  const [mode, setMode] = useState(section.unlockAt ? 'date' : section.unlockAfterDays ? 'days' : 'none');
+  const [at, setAt] = useState(local(section.unlockAt));
+  const [days, setDays] = useState(String(section.unlockAfterDays ?? 7));
+  const save = async () => {
+    const body = mode === 'date' ? { unlockAt: at ? new Date(at).toISOString() : null, unlockAfterDays: null } : mode === 'days' ? { unlockAt: null, unlockAfterDays: Number(days) } : { unlockAt: null, unlockAfterDays: null };
+    if (await call(`/admin/sections/${section.id}`, 'PATCH', body, 'Đã lưu ngày mở chương')) onDone();
+  };
+  return (
+    <div className="stack" style={{ padding: '10px 14px', background: 'var(--bg-soft)', gap: 8 }}>
+      <label className="check small"><input type="radio" name={`u${section.id}`} checked={mode === 'none'} onChange={() => setMode('none')} /> Mở ngay</label>
+      <label className="check small"><input type="radio" name={`u${section.id}`} checked={mode === 'date'} onChange={() => setMode('date')} /> Mở vào lúc
+        <input type="datetime-local" className="input input-sm" aria-label="Ngày giờ mở chương" value={at} disabled={mode !== 'date'} onChange={(e) => setAt(e.target.value)} /></label>
+      <label className="check small"><input type="radio" name={`u${section.id}`} checked={mode === 'days'} onChange={() => setMode('days')} /> Mở sau
+        <input type="number" min={1} max={365} className="input input-sm num" style={{ width: 70 }} aria-label="Số ngày sau khi đăng ký" value={days} disabled={mode !== 'days'} onChange={(e) => setDays(e.target.value)} /> ngày kể từ khi học viên đăng ký</label>
+      <div className="row-sm"><button className="btn btn-sm" disabled={busy || (mode === 'date' && !at)} onClick={save}>Lưu</button><button className="btn btn-ghost btn-sm" onClick={onDone}>Đóng</button></div>
     </div>
   );
 }

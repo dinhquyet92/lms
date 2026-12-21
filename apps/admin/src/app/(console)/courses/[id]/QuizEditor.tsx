@@ -1,55 +1,79 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { api } from '@/lib/api';
+import { blank, DIFF, fromServer, type Q, QuestionFields, toServer } from './Question';
 
-type Q = { kind: 'SINGLE' | 'MULTIPLE'; text: string; options: { id: string; text: string }[]; correct: string[]; explanation: string };
-const oid = () => Math.random().toString(36).slice(2, 8);
+type Rule = { tag: string; difficulty: string; count: string };
 
-export function QuizEditor({ lesson, call, busy }: any) {
-  const qz = lesson.quiz ?? { passPercent: 70, timeLimitSec: 600, maxAttempts: 3, questions: [] };
-  const [cfg, setCfg] = useState<Record<string, any>>({ passPercent: qz.passPercent, minutes: Math.round(qz.timeLimitSec / 60), maxAttempts: qz.maxAttempts });
-  const [qs, setQs] = useState<Q[]>(qz.questions.map((q: any) => ({ kind: q.kind, text: q.text, options: q.options, correct: q.correct, explanation: q.explanation ?? '' })));
-  const upd = (i: number, p: Partial<Q>) => setQs(qs.map((q, k) => (k === i ? { ...q, ...p } : q)));
-  const toggle = (i: number, id: string) => {
-    const q = qs[i];
-    upd(i, { correct: q.kind === 'SINGLE' ? [id] : q.correct.includes(id) ? q.correct.filter((c) => c !== id) : [...q.correct, id] });
-  };
+export function QuizEditor({ lesson, courseId, call, busy }: any) {
+  const qz = lesson.quiz ?? { passPercent: 70, timeLimitSec: 600, maxAttempts: 3, questions: [], drawRules: [] };
+  const [cfg, setCfg] = useState<Record<string, any>>({
+    passPercent: qz.passPercent, minutes: Math.round(qz.timeLimitSec / 60), maxAttempts: qz.maxAttempts,
+    shuffleQuestions: !!qz.shuffleQuestions, shuffleOptions: !!qz.shuffleOptions, partialCredit: !!qz.partialCredit,
+  });
+  const [qs, setQs] = useState<Q[]>(qz.questions.map(fromServer));
+  const [rules, setRules] = useState<Rule[]>((qz.drawRules ?? []).map((r: any) => ({ tag: r.tag ?? '', difficulty: r.difficulty ? String(r.difficulty) : '', count: String(r.count) })));
+  const [bank, setBank] = useState<{ questions: any[]; tags: string[] } | null>(null);
+  useEffect(() => { api(`/admin/courses/${courseId}/bank`).then(setBank).catch(() => setBank({ questions: [], tags: [] })); }, [courseId]);
+  const avail = (r: Rule) => bank?.questions.filter((q) => (!r.tag || q.tags.includes(r.tag)) && (!r.difficulty || q.difficulty === Number(r.difficulty))).length ?? 0;
+  const drawn = rules.reduce((s, r) => s + Number(r.count || 0), 0);
   const save = () => call(`/admin/lessons/${lesson.id}/quiz`, 'PUT', {
     passPercent: Number(cfg.passPercent), timeLimitSec: Number(cfg.minutes) * 60, maxAttempts: Number(cfg.maxAttempts),
-    questions: qs.map((q) => ({ ...q, options: q.options.filter((o) => o.text.trim()) })),
+    shuffleQuestions: cfg.shuffleQuestions, shuffleOptions: cfg.shuffleOptions, partialCredit: cfg.partialCredit,
+    drawRules: rules.filter((r) => Number(r.count) > 0).map((r) => ({ ...(r.tag ? { tag: r.tag } : {}), ...(r.difficulty ? { difficulty: Number(r.difficulty) } : {}), count: Number(r.count) })),
+    questions: qs.map(toServer),
   }, 'Đã lưu bài kiểm tra');
+  const num = (k: string, label: string, min: number, max: number) => (
+    <div className="field" style={{ margin: 0 }}><label className="label" htmlFor={`qz-${k}`}>{label}</label><input id={`qz-${k}`} className="input input-sm num" style={{ width: 100 }} type="number" min={min} max={max} value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} /></div>
+  );
+  const flag = (k: string, label: string) => <label className="check"><input type="checkbox" checked={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.checked })} /> {label}</label>;
+  const manual = qs.some((q) => q.kind === 'SHORT_ANSWER');
   return (
-    <div className="card">
-      <div className="card-head"><h3>Câu hỏi ({qs.length})</h3><button className="btn" disabled={busy} onClick={save}>Lưu bài kiểm tra</button></div>
-      <div className="card-body stack">
-        <div className="row">
-          <div className="field" style={{ margin: 0 }}><label className="label">Điểm đạt (%)</label><input className="input input-sm num" style={{ width: 100 }} type="number" min={0} max={100} value={cfg.passPercent} onChange={(e) => setCfg({ ...cfg, passPercent: e.target.value })} /></div>
-          <div className="field" style={{ margin: 0 }}><label className="label">Thời gian (phút)</label><input className="input input-sm num" style={{ width: 100 }} type="number" min={1} max={240} value={cfg.minutes} onChange={(e) => setCfg({ ...cfg, minutes: e.target.value })} /></div>
-          <div className="field" style={{ margin: 0 }}><label className="label">Số lần làm</label><input className="input input-sm num" style={{ width: 100 }} type="number" min={1} max={20} value={cfg.maxAttempts} onChange={(e) => setCfg({ ...cfg, maxAttempts: e.target.value })} /></div>
-        </div>
-        {qs.map((q, i) => (
-          <div className="q-card" key={i}>
-            <div className="spread">
-              <b>Câu {i + 1}</b>
-              <div className="row-sm">
-                <select className="input input-sm" value={q.kind} onChange={(e) => upd(i, { kind: e.target.value as any, correct: q.correct.slice(0, 1) })}><option value="SINGLE">Một đáp án</option><option value="MULTIPLE">Nhiều đáp án</option></select>
-                <button className="icon-btn" title="Xóa câu" onClick={() => setQs(qs.filter((_, k) => k !== i))}><Trash2 size={16} /></button>
-              </div>
-            </div>
-            <textarea className="input textarea" rows={2} style={{ marginTop: 10 }} placeholder="Nội dung câu hỏi" value={q.text} onChange={(e) => upd(i, { text: e.target.value })} />
-            {q.options.map((o) => (
-              <div className="opt" key={o.id}>
-                <input type={q.kind === 'SINGLE' ? 'radio' : 'checkbox'} name={`q${i}`} checked={q.correct.includes(o.id)} onChange={() => toggle(i, o.id)} title="Đáp án đúng" />
-                <input className="input grow" value={o.text} placeholder="Lựa chọn" onChange={(e) => upd(i, { options: q.options.map((x) => (x.id === o.id ? { ...x, text: e.target.value } : x)) })} />
-                <button className="icon-btn" title="Bỏ lựa chọn" onClick={() => upd(i, { options: q.options.filter((x) => x.id !== o.id), correct: q.correct.filter((c) => c !== o.id) })}><Trash2 size={15} /></button>
-              </div>
-            ))}
-            <button className="btn btn-text btn-sm" style={{ marginTop: 8 }} onClick={() => upd(i, { options: [...q.options, { id: oid(), text: '' }] })}><Plus size={14} />Thêm lựa chọn</button>
-            <input className="input input-sm" style={{ marginTop: 8 }} placeholder="Giải thích hiện sau khi nộp bài (không bắt buộc)" value={q.explanation} onChange={(e) => upd(i, { explanation: e.target.value })} />
+    <div className="stack">
+      <div className="card">
+        <div className="card-head"><h3>Cài đặt bài kiểm tra</h3><button className="btn" disabled={busy} onClick={save}>Lưu bài kiểm tra</button></div>
+        <div className="card-body stack">
+          <div className="row">{num('passPercent', 'Điểm đạt (%)', 0, 100)}{num('minutes', 'Thời gian (phút)', 1, 240)}{num('maxAttempts', 'Số lần làm', 1, 20)}</div>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            {flag('shuffleQuestions', 'Xáo thứ tự câu hỏi')}
+            {flag('shuffleOptions', 'Xáo thứ tự lựa chọn')}
+            {flag('partialCredit', 'Cho điểm từng phần (câu nhiều đáp án, ghép đôi)')}
           </div>
-        ))}
-        <button className="btn btn-secondary" onClick={() => setQs([...qs, { kind: 'SINGLE', text: '', options: [{ id: oid(), text: '' }, { id: oid(), text: '' }], correct: [], explanation: '' }])}><Plus size={16} />Thêm câu hỏi</button>
-        <p className="small muted">Chấm điểm và tính giờ ở máy chủ. Đáp án đúng không gửi về trình duyệt trước khi học viên nộp bài.</p>
+          {manual && <div className="notice notice-info">Đề có câu tự luận. Điểm của học viên hiện sau khi bạn chấm ở trang Chấm bài.</div>}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head"><h3>Rút câu từ ngân hàng ({drawn} câu)</h3></div>
+        <div className="card-body stack">
+          <p className="small muted">Mỗi học viên nhận các câu khác nhau, rút ngẫu nhiên theo nhãn và độ khó. Soạn ngân hàng ở thẻ Ngân hàng câu hỏi của khóa.</p>
+          {rules.map((r, i) => (
+            <div className="row" key={i}>
+              <select className="input input-sm" aria-label={`Nhãn của quy tắc ${i + 1}`} value={r.tag} onChange={(e) => setRules(rules.map((x, k) => (k === i ? { ...x, tag: e.target.value } : x)))}>
+                <option value="">Mọi nhãn</option>
+                {bank?.tags.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+              <select className="input input-sm" aria-label={`Độ khó của quy tắc ${i + 1}`} value={r.difficulty} onChange={(e) => setRules(rules.map((x, k) => (k === i ? { ...x, difficulty: e.target.value } : x)))}>
+                <option value="">Mọi độ khó</option>{[1, 2, 3].map((d) => <option key={d} value={d}>{DIFF[d]}</option>)}
+              </select>
+              <label className="row-sm small">Số câu <input className="input input-sm num" style={{ width: 70 }} type="number" min={1} max={50} value={r.count} aria-label={`Số câu rút của quy tắc ${i + 1}`} onChange={(e) => setRules(rules.map((x, k) => (k === i ? { ...x, count: e.target.value } : x)))} /></label>
+              <span className={`small ${avail(r) < Number(r.count || 0) ? 'text-danger' : 'muted'}`}>Ngân hàng có {avail(r)} câu phù hợp</span>
+              <button className="icon-btn" aria-label={`Bỏ quy tắc ${i + 1}`} title="Bỏ quy tắc" onClick={() => setRules(rules.filter((_, k) => k !== i))}><Trash2 size={15} /></button>
+            </div>
+          ))}
+          <div><button className="btn btn-secondary btn-sm" disabled={!bank?.questions.length} onClick={() => setRules([...rules, { tag: '', difficulty: '', count: '5' }])}><Plus size={14} />Thêm quy tắc rút đề</button>
+            {bank && !bank.questions.length && <span className="small muted" style={{ marginLeft: 10 }}>Ngân hàng của khóa chưa có câu nào.</span>}</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head"><h3>Câu hỏi cố định ({qs.length})</h3></div>
+        <div className="card-body stack">
+          {qs.map((q, i) => <QuestionFields key={q.id ?? i} q={q} n={String(i + 1)} showMeta={false} onChange={(v) => setQs(qs.map((x, k) => (k === i ? v : x)))} onRemove={() => setQs(qs.filter((_, k) => k !== i))} />)}
+          <button className="btn btn-secondary" onClick={() => setQs([...qs, blank()])}><Plus size={16} />Thêm câu hỏi</button>
+          <p className="small muted">Đề gồm {qs.length} câu cố định và {drawn} câu rút từ ngân hàng. Chấm điểm và tính giờ ở máy chủ; đáp án không gửi về trình duyệt trước khi nộp bài.</p>
+        </div>
       </div>
     </div>
   );

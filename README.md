@@ -11,7 +11,8 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Trang khóa học: mục tiêu, yêu cầu, nội dung theo chương, bài học thử, dữ liệu cấu trúc Course (JSON-LD), sitemap.
 - Thanh toán VNPay hoặc chuyển khoản có mã VietQR, mã giảm giá, xuất hóa đơn công ty.
 - Khóa của tôi: tiếp tục bài đang học, phần trăm hoàn thành, chứng chỉ.
-- Trang học kiểu Udemy: video HLS có hình mờ email người học, phụ đề và bản chép lời bấm để tua, xem tiếp từ chỗ dừng, mục lục có tiến độ, bài đọc có định dạng, tài liệu đính kèm tải về, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ.
+- Trang học kiểu Udemy: video HLS có hình mờ email người học, phụ đề và bản chép lời bấm để tua, xem tiếp từ chỗ dừng, mục lục có tiến độ, bài đọc có định dạng, tài liệu đính kèm tải về, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ với 7 loại câu (một đáp án, nhiều đáp án, đúng sai, điền khuyết, ghép đôi, sắp xếp, tự luận ngắn), bài tập nộp tệp hoặc bài viết, xem điểm và nhận xét, xin phúc khảo, trang Điểm của tôi.
+- Điều kiện mở bài: học tuần tự, bài tiên quyết, chương mở theo ngày; bài chưa mở hiện lý do.
 - Hoàn thành bài do máy chủ quyết định: video phải xem thật đủ tỉ lệ giảng viên đặt (mặc định 90%, tua tới không được tính); bài đọc có thể đặt thời gian đọc tối thiểu.
 - Nhật ký học tập theo xAPI 1.0.3 (mở bài, hoàn thành, làm bài, đạt, chưa đạt), học viên tải được trong dữ liệu cá nhân.
 - Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
@@ -19,8 +20,9 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 
 **Back-office** (ứng dụng riêng, cổng 3001, khi chạy thật đặt sau VPN)
 - Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
-- Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
+- Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; bài kiểm tra 7 loại câu, xáo đề, điểm từng phần, rút đề từ ngân hàng câu hỏi theo nhãn và độ khó; ngân hàng câu hỏi nhập, xuất QTI 3.0 (nhận cả QTI 2.1) và Excel, thống kê tỉ lệ làm đúng; bài tập chấm theo tiêu chí; trọng số điểm, bài tiên quyết, học tuần tự, hẹn ngày mở chương, điểm tổng tối thiểu để nhận chứng chỉ; sổ điểm tải Excel; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
 - Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
+- Chấm bài: chấm câu tự luận, chấm bài tập theo tiêu chí, giải quyết phúc khảo.
 - Hỏi đáp: trả lời câu hỏi của học viên.
 - Đơn hàng: lọc theo trạng thái, xác nhận chuyển khoản, hoàn tiền (thu hồi quyền học).
 - Đối soát VNPay: chạy theo ngày, xem giao dịch lệch, ghi nhận thanh toán theo kết quả tra cứu cổng.
@@ -137,4 +139,4 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
 - **Tài khoản ngân hàng** trên mã VietQR là số mẫu.
 
-Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), SCORM, xAPI, ứng dụng di động (ngoài giai đoạn đầu).
+Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), SCORM, LTI, ứng dụng di động (ngoài giai đoạn đầu).

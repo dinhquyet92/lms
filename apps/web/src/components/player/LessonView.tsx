@@ -6,6 +6,8 @@ import { ArrowRight, Check, Lock } from 'lucide-react';
 import { api } from '@/lib/api';
 import { VideoPlayer } from './VideoPlayer';
 import { QuizView } from './QuizView';
+import { AssignmentView } from './AssignmentView';
+import { dateTime } from '@lms/ui/format';
 import { Notes } from './Notes';
 import { Discussion } from './Discussion';
 import { LessonBody, Resources, Transcript, useReadCountdown, WatchProgress } from './LessonExtras';
@@ -52,6 +54,20 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
     } finally { setBusy(false); }
   };
 
+  if (lesson.locked) return (
+    <div className="lesson-pane">
+      <div className="lock-screen" role="status">
+        <div className="lock-ico"><Lock size={28} aria-hidden="true" /></div>
+        <h2 style={{ fontSize: 24 }}>{lesson.title}</h2>
+        <p style={{ marginTop: 8 }}>Bài này chưa mở. {lesson.lockReason}</p>
+        {lesson.unlockAt && <p className="small muted">Mở lúc {dateTime(lesson.unlockAt)}.</p>}
+        <div className="row" style={{ justifyContent: 'center', marginTop: 16 }}>
+          {prev && <Link className="btn btn-ghost" href={`/learn/${slug}?lesson=${prev.id}`}>Về bài trước</Link>}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <>
       {lesson.kind === 'VIDEO' && lesson.playlistUrl && (
@@ -65,7 +81,9 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
         <div className="lesson-pane">
           <div className="stack-lg">
             <h2 style={{ fontSize: 26 }}>{lesson.title}</h2>
-            {lesson.kind === 'QUIZ' ? (
+            {lesson.kind === 'ASSIGNMENT' ? (
+              <div className="notice notice-warn"><Lock size={18} /><span>Đây là bài tập có chấm điểm. Bạn cần {buyLabel.toLowerCase()} để xem đề và nộp bài.</span></div>
+            ) : lesson.kind === 'QUIZ' ? (
               <div className="notice notice-warn"><Lock size={18} /><span>Bài kiểm tra gồm {lesson.quiz?.questionCount ?? 0} câu, cần đạt {lesson.quiz?.passPercent ?? 0}% để qua. Bạn cần {buyLabel.toLowerCase()} để làm bài.</span></div>
             ) : (
               <LessonBody html={lesson.bodyHtml} />
@@ -78,6 +96,8 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
             </div>
           </div>
         </div>
+      ) : lesson.kind === 'ASSIGNMENT' && lesson.assignment ? (
+        <div className="reader"><AssignmentView slug={slug} lesson={lesson} next={next} /></div>
       ) : lesson.kind === 'QUIZ' ? (
         <div className="reader"><QuizView slug={slug} lesson={lesson} onPassed={() => { setDone(true); router.refresh(); }} next={next} /></div>
       ) : (
