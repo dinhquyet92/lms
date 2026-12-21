@@ -1,6 +1,7 @@
 import type { Tx } from '../../common/prisma.service.js';
 import type { OutboxService } from '../../common/outbox.service.js';
 import { allLessons, type VContent } from '../catalog/version.js';
+import { recordEvent } from '../../common/learning-record.js';
 
 /**
  * Kiểm tra hoàn thành khóa theo phiên bản đang bán: mọi bài thường đã đánh dấu xong,
@@ -14,6 +15,10 @@ export async function checkCompletion(tx: Tx, outbox: OutboxService, userId: str
   const lessons = allLessons(v.content as unknown as VContent);
   const done = new Set((await tx.lessonProgress.findMany({ where: { userId, lessonId: { in: lessons.map((l) => l.id) }, completedAt: { not: null } } })).map((p) => p.lessonId));
   if (!lessons.every((l) => done.has(l.id))) return false;
+  // Chỉ ghi một lần cho mỗi lượt hoàn thành: sự kiện được phát lại khi chứng chỉ chưa tạo xong thì bỏ qua
+  if (!(await tx.learningEvent.findFirst({ where: { userId, objectId: courseId, verb: 'completed' }, select: { id: true } }))) {
+    await recordEvent(tx, { userId, verb: 'completed', objectType: 'course', objectId: courseId, objectName: c.title, courseId, versionId: v.id, result: { completion: true } });
+  }
   await outbox.add(tx, { type: 'CourseCompleted', payload: { userId, courseId } });
   return true;
 }

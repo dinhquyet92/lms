@@ -20,10 +20,21 @@ function withToken(url: string, t: string) {
  * - Chữ ký URL được xin lại định kỳ và khi gặp lỗi 403, nên video dài hay tạm dừng lâu vẫn xem tiếp được.
  * - Hình mờ email người học nằm trong cùng khung với video, kể cả khi xem toàn màn hình
  *   (toàn màn hình áp cho cả khung, không cho riêng thẻ video).
- * - Vị trí xem gửi về máy chủ mỗi 15 giây (máy chủ ghi vào Valkey), trừ khi đang học thử.
+ * - Vị trí xem gửi về máy chủ mỗi 15 giây và khi bắt đầu phát, tạm dừng, tua (máy chủ ghi vào Valkey), trừ khi đang học thử.
+ *   Máy chủ dựa vào các nhịp này để tính phần trăm đã thực sự xem; tua tới không được tính.
+ * - Phụ đề WebVTT gắn bằng thẻ track (người học bật tắt trong nút CC của trình phát).
  */
-export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, onEnded, trackProgress = true }: {
-  slug: string; lessonId: string; src: string; startAt: number; watermark: string; onTime: (s: number) => void; onEnded: () => void;
+export type Caption = { id: string; lang: string; label: string; isDefault: boolean; src: string };
+
+export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, onEnded, onWatched, captions = [], seekRef, trackProgress = true }: {
+  slug: string; lessonId: string; src: string; startAt: number; watermark: string; onTime: (s: number) => void;
+  /** Phát hết video: nhận vị trí cuối (giây). */
+  onEnded: (positionSec: number) => void;
+  /** Phần trăm đã xem do máy chủ tính, sau mỗi nhịp. */
+  onWatched?: (percent: number) => void;
+  captions?: Caption[];
+  /** Hàm tua tới một giây, dùng cho bản chép lời. */
+  seekRef?: { current: ((sec: number) => void) | null };
   /** false khi học thử: không gửi vị trí xem về máy chủ. */
   trackProgress?: boolean;
 }) {
@@ -102,14 +113,34 @@ export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, o
   }, [src, startAt]);
 
   // Hình mờ đổi chỗ, nhịp tiến độ
+  const onWatchedRef = useRef(onWatched);
+  onWatchedRef.current = onWatched;
   useEffect(() => {
+    const v = ref.current!;
+    let lastSent = 0;
+    const send = (force = false) => {
+      if (!trackProgress || !v) return;
+      const now = Date.now();
+      if (!force && now - lastSent < 2000) return; // tua liên tục: không gửi dồn dập
+      lastSent = now;
+      void api<{ watchedPercent?: number }>(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { body: { positionSec: Math.floor(v.currentTime) } })
+        .then((r) => { if (typeof r?.watchedPercent === 'number') onWatchedRef.current?.(r.watchedPercent); }).catch(() => {});
+    };
     const move = setInterval(() => setWm({ top: `${8 + Math.random() * 75}%`, left: `${5 + Math.random() * 60}%` }), 8000);
-    const beat = setInterval(() => {
-      const v = ref.current;
-      if (trackProgress && v && !v.paused) void api(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { body: { positionSec: Math.floor(v.currentTime) } }).catch(() => {});
-    }, 15000);
-    return () => { clearInterval(move); clearInterval(beat); };
-  }, [slug, lessonId, trackProgress]);
+    const beat = setInterval(() => { if (!v.paused) send(true); }, 15000);
+    const onPlay = () => send(true);
+    const onPause = () => { if (!v.ended) send(true); };
+    const onSeeked = () => send();
+    v.addEventListener('playing', onPlay);
+    v.addEventListener('pause', onPause);
+    v.addEventListener('seeked', onSeeked);
+    if (seekRef) seekRef.current = (sec: number) => { v.currentTime = sec; void v.play().catch(() => {}); };
+    return () => {
+      clearInterval(move); clearInterval(beat);
+      v.removeEventListener('playing', onPlay); v.removeEventListener('pause', onPause); v.removeEventListener('seeked', onSeeked);
+      if (seekRef) seekRef.current = null;
+    };
+  }, [slug, lessonId, trackProgress, seekRef]);
 
   // Không để riêng thẻ video vào toàn màn hình (hình mờ sẽ mất): chuyển sang toàn màn hình cả khung
   useEffect(() => {
@@ -145,8 +176,10 @@ export function VideoPlayer({ slug, lessonId, src, startAt, watermark, onTime, o
     <div ref={wrap} className={`vp${mode === 'pseudo' ? ' vp-pseudo-full' : ''}`} onDoubleClick={(e) => { e.preventDefault(); void toggleFull(); }}>
       <video
         ref={ref} controls playsInline disablePictureInPicture controlsList="nodownload nofullscreen noremoteplayback"
-        onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} onEnded={onEnded} onContextMenu={(e) => e.preventDefault()}
-      />
+        onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)} onEnded={(e) => onEnded(Math.floor(e.currentTarget.currentTime))} onContextMenu={(e) => e.preventDefault()}
+      >
+        {captions.map((c) => <track key={c.id} kind="subtitles" src={c.src} srcLang={c.lang} label={c.label} default={c.isDefault} />)}
+      </video>
       <span className="wm" style={wm} aria-hidden="true">{watermark}</span>
       <button type="button" className="vp-full" onClick={() => void toggleFull()} aria-label={full ? 'Thoát toàn màn hình' : 'Xem toàn màn hình'} title={full ? 'Thoát toàn màn hình' : 'Toàn màn hình'}>
         {full ? <Minimize size={18} /> : <Maximize size={18} />}

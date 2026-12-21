@@ -1,4 +1,8 @@
-import { BadRequestException, Controller, Get, NotFoundException, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { IsBoolean, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { readFile } from 'node:fs/promises';
+import { LANG_RE, normalizeToVtt } from '../content/captions.js';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createReadStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -12,6 +16,12 @@ import { storage } from '../../adapters/storage.js';
 import { probe } from './transcode.js';
 
 const ALLOWED = ['.mp4', '.mov', '.mkv', '.webm', '.m4v'];
+
+class CaptionDto {
+  @Matches(LANG_RE, { message: 'Mã ngôn ngữ dạng vi, en hoặc en-US' }) lang: string;
+  @IsString() @MinLength(1) @MaxLength(60) label: string;
+  @IsOptional() @Transform(({ value }) => value === true || value === 'true' || value === '1') @IsBoolean() isDefault?: boolean;
+}
 
 @Controller('admin/media')
 export class MediaController {
@@ -45,7 +55,53 @@ export class MediaController {
   }
 
   private view(a: any) {
-    return { id: a.id, filename: a.filename, sizeBytes: a.sizeBytes, status: a.status, durationSec: a.durationSec, renditions: a.renditions, error: a.error, createdAt: a.createdAt };
+    return {
+      id: a.id, filename: a.filename, sizeBytes: a.sizeBytes, status: a.status, durationSec: a.durationSec, renditions: a.renditions, error: a.error, createdAt: a.createdAt,
+      captions: (a.captions ?? []).map((c: any) => ({ id: c.id, lang: c.lang, label: c.label, cueCount: c.cueCount, isDefault: c.isDefault })),
+    };
+  }
+
+  /**
+   * Thêm hoặc thay phụ đề (WebVTT hoặc SRT, đổi sang WebVTT). Mỗi ngôn ngữ một file; tải lại cùng ngôn ngữ thì thay file cũ.
+   * Có hiệu lực ngay cho mọi bài gắn video này, không cần xuất bản lại.
+   */
+  @Roles('INSTRUCTOR') @Post(':id/captions')
+  @UseInterceptors(FileInterceptor('file', { dest: tmpdir(), limits: { fileSize: 2 * 1024 * 1024 } }))
+  async addCaption(@Param('id') id: string, @UploadedFile() file: { path: string; originalname: string } | undefined, @Body() dto: CaptionDto, @CurrentUser() u: AuthUser) {
+    if (!file) throw new BadRequestException('Chưa chọn file phụ đề');
+    try {
+      const a = await this.prisma.mediaAsset.findFirst({ where: { id, ...this.mine(u) } });
+      if (!a) throw new NotFoundException('Không tìm thấy video');
+      if (!['.vtt', '.srt'].includes(extname(file.originalname).toLowerCase())) throw new BadRequestException('Chỉ nhận phụ đề .vtt hoặc .srt');
+      let norm;
+      try { norm = normalizeToVtt(await readFile(file.path, 'utf8')); } catch (e: any) { throw new BadRequestException(e.message); }
+      if (a.durationSec && norm.cues[norm.cues.length - 1].start > a.durationSec + 1) throw new BadRequestException('Mốc thời gian trong phụ đề dài hơn video. Kiểm tra lại đúng file của video này chưa.');
+      const key = `captions/${id}/${dto.lang}.vtt`;
+      await storage().put(key, Buffer.from(norm.vtt, 'utf8'), 'text/vtt');
+      await this.prisma.$transaction(async (tx) => {
+        if (dto.isDefault) await tx.caption.updateMany({ where: { mediaAssetId: id }, data: { isDefault: false } });
+        const first = !(await tx.caption.count({ where: { mediaAssetId: id, lang: { not: dto.lang } } }));
+        await tx.caption.upsert({
+          where: { mediaAssetId_lang: { mediaAssetId: id, lang: dto.lang } },
+          update: { label: dto.label, storageKey: key, cueCount: norm.cues.length, ...(dto.isDefault ? { isDefault: true } : {}) },
+          create: { id: newId(), mediaAssetId: id, lang: dto.lang, label: dto.label, storageKey: key, cueCount: norm.cues.length, isDefault: dto.isDefault ?? first },
+        });
+      });
+      return this.get(id, u);
+    } finally {
+      await rm(file.path, { force: true });
+    }
+  }
+
+  @Roles('INSTRUCTOR') @Delete(':id/captions/:captionId')
+  async deleteCaption(@Param('id') id: string, @Param('captionId') captionId: string, @CurrentUser() u: AuthUser) {
+    const a = await this.prisma.mediaAsset.findFirst({ where: { id, ...this.mine(u) } });
+    if (!a) throw new NotFoundException('Không tìm thấy video');
+    const c = await this.prisma.caption.findFirst({ where: { id: captionId, mediaAssetId: id } });
+    if (!c) throw new NotFoundException('Không tìm thấy phụ đề');
+    await this.prisma.caption.delete({ where: { id: captionId } });
+    await storage().remove(c.storageKey).catch(() => {});
+    return { ok: true };
   }
 
   /** Giảng viên chỉ thấy video mình tải lên; quản trị thấy tất cả. */
@@ -55,12 +111,12 @@ export class MediaController {
 
   @Roles('INSTRUCTOR') @Get()
   async list(@CurrentUser() u: AuthUser) {
-    return (await this.prisma.mediaAsset.findMany({ where: this.mine(u), orderBy: { createdAt: 'desc' }, take: 100, omit: { encKey: true } })).map((a) => this.view(a));
+    return (await this.prisma.mediaAsset.findMany({ where: this.mine(u), orderBy: { createdAt: 'desc' }, take: 100, omit: { encKey: true }, include: { captions: { orderBy: { lang: 'asc' } } } })).map((a) => this.view(a));
   }
 
   @Roles('INSTRUCTOR') @Get(':id')
   async get(@Param('id') id: string, @CurrentUser() u: AuthUser) {
-    const a = await this.prisma.mediaAsset.findFirst({ where: { id, ...this.mine(u) }, omit: { encKey: true } });
+    const a = await this.prisma.mediaAsset.findFirst({ where: { id, ...this.mine(u) }, omit: { encKey: true }, include: { captions: { orderBy: { lang: 'asc' } } } });
     if (!a) throw new NotFoundException('Không tìm thấy video');
     return this.view(a);
   }

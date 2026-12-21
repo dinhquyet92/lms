@@ -48,6 +48,17 @@ async function newLearner(name = 'Người học') {
   c.email = email;
   return c;
 }
+/**
+ * Xem video theo thời gian thực: máy chủ chỉ tính đoạn đã xem khi vị trí tiến lên không nhanh hơn 2 lần thời gian trôi qua.
+ * Gửi nhịp mỗi 3 giây, mỗi nhịp tiến 6 giây (tốc độ 2x), rồi đánh dấu hoàn thành kèm vị trí cuối.
+ */
+async function watchVideo(c, slug, lessonId, durationSec) {
+  await c.post(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { positionSec: 0 });
+  let last;
+  for (let p = 6; p < durationSec; p += 6) { await sleep(3000); last = await c.post(`/learn/${slug}/lessons/${lessonId}/heartbeat`, { positionSec: p }); }
+  await sleep(3000);
+  return { last, done: await c.post(`/learn/${slug}/lessons/${lessonId}/complete`, { positionSec: durationSec }) };
+}
 const vnToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 
 const anon = client();
@@ -104,7 +115,18 @@ ok((await u.get(`/learn/${SEC}/lessons/${v1.id}`)).body.positionSec === 12, 'm�
 
 console.log('3. Bài kiểm tra, chứng chỉ');
 const quizL = lessons.find((l) => l.kind === 'QUIZ');
-for (const l of lessons.filter((x) => x.kind !== 'QUIZ')) await u.post(`/learn/${SEC}/lessons/${l.id}/complete`);
+const vids = lessons.filter((x) => x.kind === 'VIDEO');
+const notWatched = await u.post(`/learn/${SEC}/lessons/${vids[1].id}/complete`);
+ok(notWatched.status === 400 && /ít nhất 90%/.test(notWatched.body.message), 'chưa xem đủ 90% video thì không đánh dấu hoàn thành được', notWatched.body);
+const v1info = (await u.get(`/learn/${SEC}/lessons/${vids[1].id}`)).body;
+ok(v1info.completion?.minWatchPercent === 90 && v1info.completion.watchedPercent === 0, 'bài video báo điều kiện hoàn thành và phần trăm đã xem', v1info.completion);
+await u.post(`/learn/${SEC}/lessons/${vids[1].id}/heartbeat`, { positionSec: 0 });
+const jump = await u.post(`/learn/${SEC}/lessons/${vids[1].id}/heartbeat`, { positionSec: 35 });
+ok(jump.body.watchedPercent === 0, 'tua thẳng tới cuối video không được tính là đã xem', jump.body);
+ok((await u.post(`/learn/${SEC}/lessons/${vids[1].id}/complete`, { positionSec: 36 })).status === 400, 'gửi vị trí cuối khi chưa xem cũng không hoàn thành được');
+const watched = await Promise.all(vids.map((l) => watchVideo(u, SEC, l.id, l.durationSec)));
+ok(watched.every((w) => w.done.status === 201), 'xem đủ theo thời gian thực thì đánh dấu hoàn thành được', watched.map((w) => [w.last?.body, w.done.body]));
+for (const l of lessons.filter((x) => x.kind === 'TEXT')) await u.post(`/learn/${SEC}/lessons/${l.id}/complete`);
 ok((await u.post(`/learn/${SEC}/lessons/${quizL.id}/complete`)).status === 400, 'bài kiểm tra không tự đánh dấu xong được');
 const at1 = await u.post(`/learn/${SEC}/lessons/${quizL.id}/attempts`);
 ok(at1.status === 201 && at1.body.questions.length === 3 && !JSON.stringify(at1.body.questions).includes('"correct"'), 'bắt đầu làm bài: 3 câu, không lộ đáp án');
@@ -444,7 +466,102 @@ await admin.post(`/admin/courses/${prv.id}/publish`);
 const trOrder = await tr.post('/orders', { courseSlug: AG, method: 'VNPAY' });
 await tr.post('/payments/vnpay/mock', { query: trOrder.body.payUrl.split('?')[1], result: 'success' });
 ok(await waitFor(async () => (await tr.get(`/learn/${AG}`)).body.preview === false), 'mua xong: vào học đầy đủ, không còn chế độ học thử');
-ok((await tr.post(`/learn/${AG}/lessons/${trFree.id}/complete`)).status === 201, 'sau khi mua thì ghi được tiến độ');
+ok((await tr.post(`/learn/${AG}/lessons/${trFree.id}/heartbeat`, { positionSec: 0 })).status === 201 && (await tr.get(`/learn/${AG}/lessons/${trFree.id}`)).body.completion?.watchedPercent === 0,
+  'sau khi mua thì ghi được tiến độ xem');
+
+console.log('19. Học liệu: Markdown, ảnh, tài liệu đính kèm, phụ đề, sắp xếp, nhật ký xAPI');
+const form = (name, data, type, extra = {}) => { const f = new FormData(); f.append('file', new Blob([data], type ? { type } : {}), name); for (const [k, v] of Object.entries(extra)) f.append(k, v); return f; };
+// Mục 16 đã giao khóa Git cho giảng viên khác: giao lại cho giảng viên mẫu để soạn tiếp
+const gvId = (await admin.get('/admin/users')).body.find((x) => x.email === 'giangvien@demo.vn').id;
+await admin.patch(`/admin/courses/${cid}`, { ownerId: gvId });
+const mdL = await gv.post(`/admin/sections/${secId}/lessons`, { title: 'Bài đọc có định dạng', kind: 'TEXT' });
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const img = await gv.post('/admin/content-images', undefined, { form: form('so-do.png', png, 'image/png') });
+ok(img.status === 201 && img.body.url.startsWith('/api/content-images/'), 'tải ảnh chèn vào bài đọc', img.body);
+ok((await gv.post('/admin/content-images', undefined, { form: form('anh.png', '<svg onload="alert(1)"></svg>', 'image/png') })).status === 400, 'file giả làm ảnh bị từ chối');
+const imgGet = await anon.get(img.body.url.replace('/api', ''), { raw: true });
+ok(imgGet.status === 200 && imgGet.headers.get('content-type') === 'image/png' && imgGet.headers.get('x-content-type-options') === 'nosniff', 'ảnh xem được qua đường dẫn của hệ thống');
+const mdBody = `## Lệnh cơ bản\n\n**git init** tạo kho mới.\n\n| Lệnh | Việc |\n|---|---|\n| git add | đưa vào vùng chờ |\n\n${img.body.markdown}\n\n<script>alert(1)</script>\n\n[Tài liệu Git](https://git-scm.com)`;
+const prv2 = await gv.post('/admin/markdown/preview', { body: mdBody });
+ok(prv2.body.html.includes('<h2>Lệnh cơ bản</h2>') && prv2.body.html.includes('<table>') && !prv2.body.html.includes('<script') && prv2.body.html.includes('rel="noopener noreferrer nofollow"'),
+  'xem trước Markdown: có tiêu đề, bảng, liên kết an toàn, đã lọc mã độc', prv2.body);
+ok((await gv.patch(`/admin/lessons/${mdL.body.id}`, { body: mdBody, bodyFormat: 'MARKDOWN', minReadSec: 2 })).status === 200, 'lưu bài đọc Markdown với thời gian đọc tối thiểu 2 giây');
+const res1 = await gv.post(`/admin/lessons/${mdL.body.id}/resources`, undefined, { form: form('Bài tập Git.pdf', '%PDF-1.4\n% bai tap\n', 'application/pdf', { title: 'Bài tập thực hành' }) });
+ok(res1.status === 201 && res1.body.filename === 'Bài tập Git.pdf' && res1.body.title === 'Bài tập thực hành', 'đính kèm tài liệu PDF, giữ tên file tiếng Việt', res1.body);
+ok((await gv.post(`/admin/lessons/${mdL.body.id}/resources`, undefined, { form: form('trang.html', '<html><script>x</script>') })).status === 400, 'không nhận file HTML làm tài liệu');
+ok((await gv.post(`/admin/lessons/${ql.body.id}/resources`, undefined, { form: form('a.pdf', '%PDF-1.4') })).status === 400, 'bài kiểm tra không đính kèm tài liệu');
+const sec2 = await gv.post(`/admin/courses/${cid}/sections`, { title: 'Chương thực hành' });
+ok((await gv.post(`/admin/lessons/${mdL.body.id}/move-to`, { sectionId: sec2.body.id })).status === 201, 'chuyển bài sang chương khác');
+ok((await gv.post(`/admin/sections/${sec2.body.id}/move`, { dir: 'up' })).status === 201, 'đưa chương lên trước');
+const dr2 = (await gv.get(`/admin/courses/${cid}`)).body;
+ok(dr2.sections[0].id === sec2.body.id && dr2.sections[0].lessons[0].id === mdL.body.id && dr2.sections[0].lessons[0].resources.length === 1, 'bản nháp: chương mới đứng đầu, có bài và tài liệu đính kèm');
+const foreignSec = (await admin.get(`/admin/courses/${(await admin.get('/admin/courses')).body.find((c) => c.id !== cid).id}`)).body.sections[0].id;
+ok((await admin.post(`/admin/lessons/${mdL.body.id}/move-to`, { sectionId: foreignSec })).status === 400, 'không chuyển được bài sang chương của khóa khác');
+ok((await gv.post(`/admin/courses/${cid}/publish`)).status === 201, 'xuất bản khóa có bài đọc Markdown và tài liệu');
+const u7 = await newLearner('Học liệu');
+await u7.post(`/courses/${nc.body.slug}/enroll-free`);
+const ml = (await u7.get(`/learn/${nc.body.slug}/lessons/${mdL.body.id}`)).body;
+ok(ml.bodyHtml?.includes('<table>') && ml.bodyHtml.includes('<img src="/api/content-images/') && !ml.bodyHtml.includes('script') && ml.body === undefined,
+  'người học thấy bài đọc đã định dạng, không nhận mã Markdown gốc', ml.bodyHtml);
+ok(ml.resources?.length === 1 && ml.resources[0].title === 'Bài tập thực hành' && !JSON.stringify(ml).includes('storageKey') && !JSON.stringify(ml).includes('"resources/'),
+  'người học thấy tài liệu đính kèm, không lộ đường dẫn kho file', ml.resources);
+const dlPath = ml.resources[0].url.replace('/api', '');
+const dl = await u7.get(dlPath, { raw: true });
+ok(dl.status === 200 && /attachment/.test(dl.headers.get('content-disposition') ?? '') && dl.headers.get('content-type') === 'application/octet-stream' && (await dl.text()).startsWith('%PDF'),
+  'tải tài liệu về dạng tải xuống');
+ok((await other.get(dlPath)).status === 403, 'người chưa ghi danh không tải được tài liệu');
+const early = await u7.post(`/learn/${nc.body.slug}/lessons/${mdL.body.id}/complete`);
+ok(early.status === 400 && /ít nhất 2 giây/.test(early.body.message), 'bài đọc có thời gian tối thiểu: mở xong bấm ngay thì chưa hoàn thành được', early.body);
+await sleep(2300);
+ok((await u7.post(`/learn/${nc.body.slug}/lessons/${mdL.body.id}/complete`)).status === 201, 'đọc đủ thời gian thì hoàn thành được');
+await gv.del(`/admin/resources/${res1.body.id}`);
+ok((await u7.get(dlPath, { raw: true })).status === 200, 'xóa tài liệu khỏi bản nháp: phiên bản đang học vẫn tải được');
+
+// Phụ đề
+const secCourse = (await admin.get('/admin/courses')).body.find((c) => c.slug === SEC);
+const vAsset = (await admin.get(`/admin/courses/${secCourse.id}`)).body.sections.flatMap((x) => x.lessons).find((l) => l.kind === 'VIDEO').media;
+const srt = '1\n00:00:01,000 --> 00:00:04,000\nXin chào các bạn\n\n2\n00:00:05,000 --> 00:00:09,000\nHôm nay học về <b>an toàn</b> thông tin\n';
+const cap1 = await admin.post(`/admin/media/${vAsset.id}/captions`, undefined, { form: form('phu-de.srt', srt, 'application/x-subrip', { lang: 'vi', label: 'Tiếng Việt' }) });
+ok(cap1.status === 201 && cap1.body.captions.length === 1 && cap1.body.captions[0].cueCount === 2 && cap1.body.captions[0].isDefault, 'tải phụ đề SRT, đổi sang WebVTT, đặt làm mặc định', cap1.body);
+ok((await admin.post(`/admin/media/${vAsset.id}/captions`, undefined, { form: form('x.vtt', 'không phải phụ đề', 'text/vtt', { lang: 'en', label: 'English' }) })).status === 400, 'file phụ đề không đọc được bị từ chối');
+ok((await admin.post(`/admin/media/${vAsset.id}/captions`, undefined, { form: form('x.vtt', 'WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n', 'text/vtt', { lang: 'tieng-viet', label: 'X' }) })).status === 400, 'mã ngôn ngữ sai bị từ chối');
+ok((await admin.post(`/admin/media/${vAsset.id}/captions`, undefined, { form: form('x.vtt', 'WEBVTT\n\n01:00:01.000 --> 01:00:02.000\nHi\n', 'text/vtt', { lang: 'en', label: 'English' }) })).status === 400, 'phụ đề dài hơn video bị từ chối');
+ok((await gv.post(`/admin/media/${vAsset.id}/captions`, undefined, { form: form('x.vtt', 'WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n', 'text/vtt', { lang: 'en', label: 'English' }) })).status === 404, 'giảng viên không thêm phụ đề vào video của người khác');
+const capLes = lessons.filter((l) => l.kind === 'VIDEO');
+let withCap = null;
+for (const l of capLes) { const b = (await u.get(`/learn/${SEC}/lessons/${l.id}`)).body; if (b.captions?.length) { withCap = { l, b }; break; } }
+ok(withCap && withCap.b.captions[0].lang === 'vi' && withCap.b.captions[0].src.startsWith(`/api/learn/${SEC}/lessons/`), 'bài video có phụ đề, có ngay không cần xuất bản lại', withCap?.b.captions);
+const vtt = await u.get(withCap.b.captions[0].src.replace('/api', ''), { raw: true });
+const vttText = await vtt.text();
+ok(vtt.status === 200 && vtt.headers.get('content-type')?.startsWith('text/vtt') && vttText.startsWith('WEBVTT') && vttText.includes('00:00:01.000 --> 00:00:04.000'), 'tải được phụ đề WebVTT');
+const tr2 = (await u.get(`/learn/${SEC}/lessons/${withCap.l.id}/transcript`)).body;
+ok(tr2.cues.length === 2 && tr2.cues[1].text === 'Hôm nay học về an toàn thông tin' && tr2.cues[0].start === 1, 'bản chép lời có mốc thời gian, bỏ thẻ định dạng', tr2);
+ok((await anon.get(withCap.b.captions[0].src.replace('/api', ''))).status === 401, 'chưa đăng nhập thì không tải được phụ đề');
+const capPreview = withCap.l.isPreview ? (await other.get(withCap.b.captions[0].src.replace('/api', ''), { raw: true })).status : 200;
+ok(capPreview === 200, 'người học thử cũng xem được phụ đề của bài học thử');
+const pubSec = await admin.post(`/admin/courses/${secCourse.id}/publish`);
+ok(pubSec.status === 201 && Array.isArray(pubSec.body.warnings), 'xuất bản trả về danh sách nhắc nhở', pubSec.body);
+ok(pubSec.body.warnings.every((w) => !w.includes(withCap.l.title)) && (capLes.length < 2 || pubSec.body.warnings.some((w) => /chưa có phụ đề/.test(w)) || capLes.every((l) => l.id === withCap.l.id)),
+  'xuất bản nhắc video nào chưa có phụ đề', pubSec.body.warnings);
+const capId = cap1.body.captions[0].id;
+ok((await admin.del(`/admin/media/${vAsset.id}/captions/${capId}`)).status === 200 && !(await u.get(`/learn/${SEC}/lessons/${withCap.l.id}`)).body.captions.length, 'xóa phụ đề');
+
+// Nhật ký học tập xAPI
+const recs = (await u.get('/me/learning-records')).body;
+const verbs = new Set(recs.map((r) => r.verb.id.split('/').pop()));
+ok(['launched', 'completed', 'attempted', 'failed', 'passed'].every((v) => verbs.has(v)), 'nhật ký có mở bài, hoàn thành, bắt đầu làm, chưa đạt, đạt', [...verbs]);
+ok(recs.every((r) => r.version === '1.0.3' && r.actor.account?.name && r.object.id.includes('/xapi/activities/')) && !JSON.stringify(recs).includes(u.email),
+  'statement đúng khung xAPI 1.0.3, định danh bằng tài khoản, không lộ email');
+const passedSt = recs.find((r) => r.verb.id.endsWith('/passed'));
+ok(passedSt.result.score.scaled === 1 && passedSt.result.success === true && /^PT/.test(passedSt.result.duration), 'kết quả bài kiểm tra có điểm, đạt hay không, thời gian làm', passedSt.result);
+ok(recs.some((r) => r.verb.id.endsWith('/completed') && r.object.definition.type.endsWith('/course')), 'có sự kiện hoàn thành khóa học');
+const vidDone = recs.find((r) => r.verb.id.endsWith('/completed') && r.object.definition.type.endsWith('/lesson') && r.result?.extensions);
+ok(vidDone && Object.values(vidDone.result.extensions)[0] >= 90, 'hoàn thành bài video ghi kèm phần trăm đã xem', vidDone?.result);
+const courseRecs = await admin.get(`/admin/courses/${secCourse.id}/learning-records`);
+ok(courseRecs.status === 200 && courseRecs.body.some((r) => r.actor.name === 'Người học mới'), 'quản trị xem nhật ký học tập của khóa');
+ok((await gv2.get(`/admin/courses/${secCourse.id}/learning-records`)).status === 403, 'giảng viên không phụ trách không xem được nhật ký khóa');
+const exp2 = JSON.parse(await (await u.get('/me/export', { raw: true })).text());
+ok(exp2.learningRecords.length === recs.length && exp2.progress.every((p) => !('watchedMap' in p)), 'xuất dữ liệu cá nhân có nhật ký học tập');
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

@@ -1,3 +1,4 @@
+import { toStatement } from '../../common/learning-record.js';
 import { Controller, Delete, Get, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CurrentUser, type AuthUser } from '../../common/auth.js';
@@ -26,19 +27,20 @@ export class MeController {
   /** Tải toàn bộ dữ liệu cá nhân dạng JSON (quyền được truy cập dữ liệu). */
   @Get('export')
   async export(@CurrentUser() u: AuthUser, @Res() res: Response) {
-    const [user, enrollments, orders, progress, notes, posts, certificates, attempts] = await Promise.all([
+    const [user, enrollments, orders, progress, notes, posts, certificates, attempts, learningRecords] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({ where: { id: u.id }, select: { email: true, fullName: true, role: true, createdAt: true } }),
       this.prisma.enrollment.findMany({ where: { userId: u.id }, include: { course: { select: { title: true } } } }),
       this.prisma.order.findMany({ where: { userId: u.id }, include: { items: true, payments: true, invoice: true } }),
-      this.prisma.lessonProgress.findMany({ where: { userId: u.id } }),
+      this.prisma.lessonProgress.findMany({ where: { userId: u.id }, omit: { watchedMap: true } }),
       this.prisma.lessonNote.findMany({ where: { userId: u.id } }),
       this.prisma.discussion.findMany({ where: { userId: u.id } }),
       this.prisma.certificate.findMany({ where: { userId: u.id } }),
       this.prisma.attempt.findMany({ where: { userId: u.id }, select: { lessonId: true, startedAt: true, submittedAt: true, scorePercent: true, passed: true } }),
+      this.prisma.learningEvent.findMany({ where: { userId: u.id }, orderBy: { createdAt: 'asc' } }),
     ]);
     await this.audit.log(u, 'privacy.export', 'User', u.id);
     res.attachment('du-lieu-cua-toi.json').type('application/json')
-      .send(JSON.stringify({ exportedAt: new Date(), user, enrollments, orders, progress, notes, posts, certificates, attempts }, null, 2));
+      .send(JSON.stringify({ exportedAt: new Date(), user, enrollments, orders, progress, notes, posts, certificates, attempts, learningRecords: learningRecords.map((e) => toStatement(e, user.fullName)) }, null, 2));
   }
 
   /** Yêu cầu xóa tài khoản: quản trị xử lý, ẩn danh hóa; hóa đơn, đơn hàng giữ theo quy định kế toán. */

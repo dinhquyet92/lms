@@ -38,6 +38,11 @@ enum LessonKind {
   QUIZ
 }
 
+enum BodyFormat {
+  PLAIN    // văn bản thuần (bài soạn trước khi có Markdown)
+  MARKDOWN
+}
+
 enum MediaStatus {
   UPLOADED
   PROCESSING
@@ -198,7 +203,12 @@ model Lesson {
   title       String
   kind        LessonKind
   body        String     @default("")
+  bodyFormat  BodyFormat @default(PLAIN)
   durationSec Int        @default(0)
+  /// Bài video: phải xem ít nhất bấy nhiêu phần trăm thời lượng mới được đánh dấu hoàn thành (0 = không yêu cầu)
+  minWatchPercent Int    @default(90)
+  /// Bài đọc: phải mở bài ít nhất bấy nhiêu giây mới được đánh dấu hoàn thành (0 = không yêu cầu)
+  minReadSec  Int        @default(0)
   mediaKey    String?    // thư mục HLS đã mã hóa trong kho file
   mediaAssetId String?   @db.Uuid
   isPreview   Boolean    @default(false)
@@ -206,6 +216,70 @@ model Lesson {
   deletedAt   DateTime?  @db.Timestamptz // xóa mềm: tiến độ gắn với mã bài nên không được xóa cứng
   progress    LessonProgress[]
   quiz        Quiz?
+  resources   LessonResource[]
+}
+
+/// Tài liệu đính kèm của bài (PDF, slide, bảng tính...). Người học tải về; luôn trả về dạng tải xuống, không hiển thị trong trình duyệt.
+model LessonResource {
+  id         String    @id @db.Uuid
+  lessonId   String    @db.Uuid
+  lesson     Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  title      String
+  filename   String
+  mime       String
+  sizeBytes  BigInt
+  storageKey String
+  position   Int
+  createdById String?  @db.Uuid
+  deletedAt  DateTime? @db.Timestamptz // xóa mềm: phiên bản đã xuất bản vẫn tải được
+  createdAt  DateTime  @default(now()) @db.Timestamptz
+
+  @@index([lessonId])
+}
+
+/// Phụ đề WebVTT của một video. Dùng chung cho mọi bài gắn video đó, có hiệu lực ngay (không cần xuất bản lại).
+model Caption {
+  id           String     @id @db.Uuid
+  mediaAssetId String     @db.Uuid
+  mediaAsset   MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  lang         String     // mã BCP 47: vi, en, ...
+  label        String
+  storageKey   String
+  cueCount     Int
+  isDefault    Boolean    @default(false)
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+
+  @@unique([mediaAssetId, lang])
+}
+
+/// Ảnh chèn trong bài đọc (Markdown).
+model ContentImage {
+  id          String   @id @db.Uuid
+  storageKey  String
+  mime        String
+  sizeBytes   Int
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz
+}
+
+/**
+ * Nhật ký học tập theo mô hình xAPI (actor - verb - object - result - context).
+ * Ghi cùng giao dịch với thay đổi tiến độ; xuất ra được dạng statement xAPI 1.0.3 để đẩy sang LRS.
+ */
+model LearningEvent {
+  id         String   @id @db.Uuid
+  userId     String   @db.Uuid
+  verb       String   // launched | completed | attempted | passed | failed
+  objectType String   // course | lesson
+  objectId   String   @db.Uuid
+  objectName String
+  courseId   String   @db.Uuid
+  versionId  String?  @db.Uuid
+  result     Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@index([courseId, createdAt])
 }
 
 model MediaAsset {
@@ -221,6 +295,7 @@ model MediaAsset {
   durationSec Int         @default(0)
   renditions  String[]
   error       String?
+  captions    Caption[]
   createdById String?     @db.Uuid
   createdAt   DateTime    @default(now()) @db.Timestamptz
   updatedAt   DateTime    @updatedAt @db.Timestamptz
@@ -482,6 +557,10 @@ model LessonProgress {
   lessonId    String    @db.Uuid
   lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
   positionSec Int       @default(0)
+  /// Lần đầu mở bài (tính thời gian đọc tối thiểu)
+  startedAt   DateTime? @db.Timestamptz
+  /// Các khúc 5 giây đã thực sự xem (mỗi bit một khúc), ghi từ nhịp tiến độ
+  watchedMap  Bytes?
   completedAt DateTime? @db.Timestamptz
   updatedAt   DateTime  @updatedAt @db.Timestamptz
 

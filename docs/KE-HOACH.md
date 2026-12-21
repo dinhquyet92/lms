@@ -101,3 +101,20 @@ Trước đây ô "Cho học thử miễn phí" chỉ gắn nhãn "Học thử" 
 - Giao diện: trang bán có nút "Học thử miễn phí" và nhãn "Học thử" bấm được; trang học hiện "Đang học thử", bài khác có ổ khóa, khung mời mua, trình phát không gửi tiến độ.
 
 Kiểm thử: 164/164 bước đầu-cuối (mục 18 mới, 19 bước; sửa 3 bước cũ vì người chưa ghi danh giờ vào được chế độ học thử), 10/10 kiểm thử đơn vị.
+
+## 8. Học liệu theo chuẩn, giai đoạn 1 (21/12/2026)
+
+Theo đánh giá "Đánh giá học liệu LMS theo chuẩn LMS và MOOC": chức năng soạn học liệu chưa đạt chuẩn liên thông nào, và người học tự bấm hoàn thành bài video nên lấy được chứng chỉ mà không xem. Giai đoạn 1 sửa phần ghi nhận học tập và học liệu cơ bản.
+
+| Bước | Đã làm |
+|---|---|
+| 1. Hoàn thành bài do máy chủ quyết định | Mỗi nhịp tiến độ (15 giây, và khi bắt đầu phát, tạm dừng, tua) được so với nhịp trước: đoạn video chỉ được tính là đã xem khi vị trí tiến lên không nhanh hơn 2 lần thời gian thực (cộng 3 giây sai số). Tua tới, gửi nhịp dồn dập, xem lại một đoạn đều không được tính thêm. Các giây đã xem lưu dạng bitmap (mỗi bit một giây) ở Valkey, worker hợp xuống `LessonProgress.watchedMap`. Bài video mặc định phải xem 90% (giảng viên đổi được, 0 là không yêu cầu); bài đọc có thể đặt thời gian đọc tối thiểu tính từ lần đầu mở. Phiên bản xuất bản trước đây không có quy tắc: video tính 90%, bài đọc 0 giây. |
+| 2. Nhật ký học tập dạng xAPI | Bảng `LearningEvent` ghi cùng giao dịch với tiến độ: mở bài (launched, gộp trong 5 phút), hoàn thành bài và khóa (completed, kèm phần trăm đã xem), bắt đầu làm (attempted), đạt và chưa đạt (passed, failed, kèm điểm, thời gian làm). Xuất ra statement xAPI 1.0.3, người học định danh bằng mã tài khoản (không kèm email). API: `GET /me/learning-records`, `GET /admin/courses/:id/learning-records` (người phụ trách và quản trị). Có trong tệp xuất dữ liệu cá nhân; bị xóa khi xóa tài khoản theo yêu cầu. Chưa có endpoint LRS và cmi5 (giai đoạn 3). |
+| 3. Phụ đề và bản chép lời | Mỗi video có phụ đề theo ngôn ngữ (bảng `Caption`), nhận WebVTT hoặc SRT, tự đổi sang WebVTT, kiểm tra mốc thời gian không dài hơn video, bỏ thẻ lạ. Có hiệu lực ngay cho mọi bài gắn video, không cần xuất bản lại. Trình phát gắn thẻ track; tab "Bản chép lời" bấm từng câu để tua. Xuất bản trả về nhắc nhở cho video chưa có phụ đề; trình soạn cũng nhắc. |
+| 4. Bài đọc Markdown | Bài đọc và mô tả video soạn bằng Markdown (GFM: tiêu đề, danh sách, bảng, khối mã, trích dẫn, liên kết). Máy chủ chuyển sang HTML bằng `marked` rồi lọc bằng `sanitize-html` theo danh sách thẻ cho phép; liên kết mở tab mới với `rel="noopener noreferrer nofollow"`; ảnh chỉ nhận từ kho ảnh của hệ thống (kiểm tra mấy byte đầu, tối đa 5 MB). Trình soạn có thanh công cụ, chèn ảnh, xem trước bằng đúng bộ lọc. Bài cũ (`bodyFormat = PLAIN`) vẫn hiển thị như trước cho đến khi giảng viên lưu lại. Người học nhận `bodyHtml`, không nhận mã Markdown gốc. Chưa có công thức toán. |
+| 5. Tài liệu đính kèm | Bảng `LessonResource`: PDF, Word, Excel, PowerPoint, OpenDocument, TXT, CSV, ZIP, PNG, JPG, tối đa 100 MB, giữ tên file tiếng Việt. Chụp vào phiên bản khi xuất bản; luôn trả về dạng tải xuống (`application/octet-stream`, `nosniff`). Người học thử chỉ thấy số tài liệu, không tải được. Gỡ khỏi bản nháp là xóa mềm, phiên bản đang học vẫn tải được. |
+| 6. Sắp xếp nội dung | Đưa chương lên, xuống; chuyển bài sang chương khác của cùng khóa (mã bài giữ nguyên nên tiến độ không đổi). Dùng nút và ô chọn thay cho kéo thả, để thao tác được bằng bàn phím. |
+
+Kiểm thử: 210/210 bước đầu-cuối (mục 3 thêm 6 bước về điều kiện xem video; mục 19 mới 38 bước), 18/18 kiểm thử đơn vị (thêm thời gian xem, Markdown, phụ đề). Đã chạy thử trên trình duyệt Chromium thật 26 thao tác: soạn Markdown, chèn ảnh, xem trước, đính kèm, thêm phụ đề, xem video đến hết (bài tự hoàn thành), bản chép lời.
+
+Nâng cấp cơ sở dữ liệu đang chạy: `prisma migrate deploy` (migration `20261221005327_phase1_learning_records`). Thư viện mới ở API: `marked`, `sanitize-html`. Kho file có thêm các thư mục `resources/`, `captions/`, `content-images/`. Sau khi nâng cấp, người học phải xem đủ 90% video mới hoàn thành bài; báo trước cho học viên đang học.

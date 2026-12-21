@@ -16,9 +16,18 @@ import { grade, stripAnswers, type Answers } from '../assessment/grade.js';
 import { checkCompletion } from './completion.js';
 import { signMedia, verifyMedia } from './media-token.js';
 import { openMediaKey } from '../../common/media-crypto.js';
+import { recordEvent, toStatement } from '../../common/learning-record.js';
+import { completionRule } from '../catalog/version.js';
+import { renderBody } from '../content/markdown.js';
+import { parseCues, plainCueText } from '../content/captions.js';
+import { fullMap, orMaps, recordWatch, watchedPercent } from './watch.js';
 
 class HeartbeatDto {
   @IsInt() @Min(0) @Max(86_400) positionSec: number;
+}
+class CompleteDto {
+  /** Vị trí cuối khi video phát hết: tính như một nhịp tiến độ cuối cùng. */
+  @IsOptional() @IsInt() @Min(0) @Max(86_400) positionSec?: number;
 }
 class NoteDto {
   @IsString() @MinLength(1) @MaxLength(2000) body: string;
@@ -34,6 +43,8 @@ class AnswersDto {
 
 /** Bộ nhớ đệm nội dung phiên bản (bất biến nên đệm được), dùng cho các lượt tải đoạn video. */
 const versionCache = new Map<string, { at: number; content: VContent }>();
+/** HTML của bài đọc theo phiên bản (bất biến nên đệm được). */
+const htmlCache = new Map<string, string>();
 
 @Controller()
 export class LearningController {
@@ -111,14 +122,40 @@ export class LearningController {
     };
   }
 
+  private bodyHtml(versionId: string, l: VLesson) {
+    const k = `${versionId}:${l.id}`;
+    let h = htmlCache.get(k);
+    if (h === undefined) { h = renderBody(l.body, l.bodyFormat); if (htmlCache.size > 5000) htmlCache.clear(); htmlCache.set(k, h); }
+    return h;
+  }
+
+  /** Phụ đề của video gắn với bài (tra theo video, có hiệu lực ngay khi giảng viên thêm). */
+  private async captionsOf(slug: string, l: VLesson) {
+    if (!l.mediaKey) return [];
+    const a = await this.prisma.mediaAsset.findFirst({ where: { hlsKey: l.mediaKey }, select: { captions: { orderBy: [{ isDefault: 'desc' }, { lang: 'asc' }] } } });
+    return (a?.captions ?? []).map((x) => ({ id: x.id, lang: x.lang, label: x.label, isDefault: x.isDefault, src: `/api/learn/${slug}/lessons/${l.id}/captions/${x.id}.vtt` }));
+  }
+
+  /** Trạng thái điều kiện hoàn thành của một bài với một người học. */
+  private async completionStatus(userId: string, l: VLesson, p: { watchedMap?: Uint8Array | null; startedAt?: Date | null } | null) {
+    const rule = completionRule(l);
+    const map = rule.minWatchPercent ? await fullMap(this.redis, p?.watchedMap, userId, l.id) : null;
+    const watched = rule.minWatchPercent ? watchedPercent(map, l.durationSec) : null;
+    const readRemainingSec = rule.minReadSec && p?.startedAt ? Math.max(0, rule.minReadSec - Math.floor((Date.now() - p.startedAt.getTime()) / 1000)) : rule.minReadSec;
+    return { ...rule, watchedPercent: watched, readRemainingSec };
+  }
+
   @Get('learn/:slug/lessons/:lessonId')
   async lesson(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
     const { course: c, lesson: l, preview } = await this.courseForLesson(slug, lessonId, user);
     const playlistUrl = l.mediaKey ? `/api/media/${c.id}/${l.id}/master.m3u8?t=${signMedia(c.id, l.id, user.id)}` : null;
+    const bodyHtml = this.bodyHtml(c.publishedVersionId!, l);
+    const captions = await this.captionsOf(slug, l);
     if (preview) {
-      // Học thử: chỉ xem nội dung; không ghi tiến độ, không mở lượt làm bài kiểm tra
+      // Học thử: chỉ xem nội dung; không ghi tiến độ, không mở lượt làm bài kiểm tra, không tải tài liệu đính kèm
       return {
-        id: l.id, title: l.title, kind: l.kind, body: l.body, durationSec: l.durationSec, playlistUrl, watermark: user.email,
+        id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec, playlistUrl, watermark: user.email, captions,
+        resources: [], resourceCount: l.resources?.length ?? 0,
         positionSec: 0, done: false, preview: true,
         quiz: l.kind === 'QUIZ' && l.quiz ? { passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts, questionCount: l.quiz.questions.length, locked: true } : null,
       };
@@ -126,9 +163,16 @@ export class LearningController {
     const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
     // Vị trí xem mới nhất có thể còn trong Valkey chưa ghi xuống
     const hb = await this.redis.hget(hbKey(user.id), lessonId).catch(() => null);
-    await this.prisma.lessonProgress.upsert({
-      where: { userId_lessonId: { userId: user.id, lessonId } }, update: { updatedAt: new Date() }, create: { userId: user.id, lessonId },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.lessonProgress.upsert({
+        where: { userId_lessonId: { userId: user.id, lessonId } },
+        update: p?.startedAt ? { updatedAt: new Date() } : { startedAt: new Date() }, create: { userId: user.id, lessonId, startedAt: new Date() },
+      });
+      // Nhật ký: mở bài (bỏ qua nếu vừa mở trong 5 phút, tránh trùng khi trang tải lại)
+      const recent = await tx.learningEvent.findFirst({ where: { userId: user.id, objectId: lessonId, verb: 'launched', createdAt: { gt: new Date(Date.now() - 300_000) } }, select: { id: true } });
+      if (!recent) await recordEvent(tx, { userId: user.id, verb: 'launched', objectType: 'lesson', objectId: l.id, objectName: l.title, courseId: c.id, versionId: c.publishedVersionId });
     });
+    const p2 = p?.startedAt ? p : { ...p, startedAt: new Date() };
     let quiz = null;
     if (l.kind === 'QUIZ' && l.quiz) {
       const attempts = await this.prisma.attempt.findMany({ where: { userId: user.id, lessonId }, orderBy: { startedAt: 'desc' } });
@@ -141,9 +185,11 @@ export class LearningController {
       };
     }
     return {
-      id: l.id, title: l.title, kind: l.kind, body: l.body, durationSec: l.durationSec,
-      playlistUrl, watermark: user.email,
+      id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec,
+      playlistUrl, watermark: user.email, captions,
+      resources: (l.resources ?? []).map((r) => ({ ...r, url: `/api/learn/${slug}/lessons/${l.id}/resources/${r.id}` })),
       positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, preview: false, quiz,
+      completion: l.kind === 'QUIZ' ? null : await this.completionStatus(user.id, l, p2),
     };
   }
 
@@ -167,21 +213,39 @@ export class LearningController {
   @Post('learn/:slug/lessons/:lessonId/heartbeat')
   async heartbeat(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Body() dto: HeartbeatDto, @CurrentUser() user: AuthUser) {
     const { content } = await this.courseWithAccess(slug, user);
-    this.lessonOf(content, lessonId);
+    const l = this.lessonOf(content, lessonId);
     await this.redis.multi().hset(hbKey(user.id), lessonId, String(dto.positionSec)).sadd(HB_USERS, user.id).exec();
-    return { ok: true };
+    if (l.kind !== 'VIDEO') return { ok: true };
+    const map = await recordWatch(this.redis, user.id, lessonId, dto.positionSec, l.durationSec);
+    const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } }, select: { watchedMap: true } });
+    return { ok: true, watchedPercent: watchedPercent(orMaps(p?.watchedMap, map), l.durationSec) };
   }
 
   /** Hoàn thành bài (sự kiện quan trọng: ghi thẳng PostgreSQL và kiểm tra cấp chứng chỉ). */
   @Post('learn/:slug/lessons/:lessonId/complete')
-  async complete(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+  async complete(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Body() dto: CompleteDto, @CurrentUser() user: AuthUser) {
     const { course: c, content } = await this.courseWithAccess(slug, user);
     const l = this.lessonOf(content, lessonId);
     if (l.kind === 'QUIZ') throw new BadRequestException('Bài kiểm tra hoàn thành khi bạn làm đạt');
+    const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
+    if (p?.completedAt) return { ok: true, completedCourse: await this.prisma.$transaction((tx) => checkCompletion(tx, this.outbox, user.id, c.id)) };
+    // Điều kiện hoàn thành do máy chủ kiểm tra, không tin nút bấm phía trình duyệt
+    if (l.kind === 'VIDEO' && dto.positionSec !== undefined) await recordWatch(this.redis, user.id, lessonId, dto.positionSec, l.durationSec);
+    const st = await this.completionStatus(user.id, l, p);
+    if (st.minWatchPercent && (st.watchedPercent ?? 0) < st.minWatchPercent) {
+      throw new BadRequestException(`Bạn cần xem ít nhất ${st.minWatchPercent}% video mới hoàn thành được bài này (đã xem ${st.watchedPercent}%)`);
+    }
+    if (st.minReadSec && (!p?.startedAt || st.readRemainingSec > 0)) {
+      throw new BadRequestException(`Bài này cần đọc ít nhất ${st.minReadSec} giây, còn ${p?.startedAt ? st.readRemainingSec : st.minReadSec} giây nữa`);
+    }
     const completedCourse = await this.prisma.$transaction(async (tx) => {
       await tx.lessonProgress.upsert({
         where: { userId_lessonId: { userId: user.id, lessonId } }, update: { completedAt: new Date() },
         create: { userId: user.id, lessonId, completedAt: new Date() },
+      });
+      await recordEvent(tx, {
+        userId: user.id, verb: 'completed', objectType: 'lesson', objectId: l.id, objectName: l.title, courseId: c.id, versionId: c.publishedVersionId,
+        result: { completion: true, ...(st.watchedPercent !== null ? { extensions: { [`${(process.env.WEB_ORIGIN ?? '').replace(/\/$/, '')}/xapi/extensions/watched-percent`]: st.watchedPercent } } : {}) },
       });
       return checkCompletion(tx, this.outbox, user.id, c.id);
     });
@@ -201,12 +265,16 @@ export class LearningController {
     if (attempts.filter((a) => a.submittedAt || a.deadlineAt <= new Date()).length >= l.quiz.maxAttempts) {
       throw new ConflictException(`Bạn đã dùng hết ${l.quiz.maxAttempts} lượt làm bài`);
     }
-    const a = await this.prisma.attempt.create({
-      data: {
-        id: newId(), userId: user.id, lessonId, courseId: c.id, versionId: c.publishedVersionId!,
-        questions: { passPercent: l.quiz.passPercent, items: l.quiz.questions } as any,
-        deadlineAt: new Date(Date.now() + l.quiz.timeLimitSec * 1000),
-      },
+    const a = await this.prisma.$transaction(async (tx) => {
+      const a = await tx.attempt.create({
+        data: {
+          id: newId(), userId: user.id, lessonId, courseId: c.id, versionId: c.publishedVersionId!,
+          questions: { passPercent: l.quiz!.passPercent, items: l.quiz!.questions } as any,
+          deadlineAt: new Date(Date.now() + l.quiz!.timeLimitSec * 1000),
+        },
+      });
+      await recordEvent(tx, { userId: user.id, verb: 'attempted', objectType: 'lesson', objectId: l.id, objectName: l.title, courseId: c.id, versionId: c.publishedVersionId, result: { extensions: { attemptId: a.id } } });
+      return a;
     });
     return this.attemptView(a);
   }
@@ -253,6 +321,14 @@ export class LearningController {
       const snap = a.questions as any;
       const g = grade(snap.items, answers, snap.passPercent);
       const u = await tx.attempt.update({ where: { id }, data: { answers: answers as any, submittedAt: new Date(), scorePercent: g.scorePercent, passed: g.passed } });
+      const title = allLessons(await this.version(a.versionId)).find((x) => x.id === a.lessonId)?.title ?? 'Bài kiểm tra';
+      await recordEvent(tx, {
+        userId: user.id, verb: g.passed ? 'passed' : 'failed', objectType: 'lesson', objectId: a.lessonId, objectName: title, courseId: a.courseId, versionId: a.versionId,
+        result: {
+          score: { scaled: g.scorePercent / 100, raw: g.scorePercent, min: 0, max: 100 }, success: g.passed, completion: g.passed,
+          duration: isoDuration((Date.now() - a.startedAt.getTime()) / 1000), extensions: { attemptId: a.id, correct: g.right, total: g.total },
+        },
+      });
       if (g.passed) {
         await tx.lessonProgress.upsert({
           where: { userId_lessonId: { userId: user.id, lessonId: a.lessonId } }, update: { completedAt: new Date() },
@@ -263,6 +339,62 @@ export class LearningController {
       return u;
     });
     return this.attemptView(res);
+  }
+
+  // ─── Phụ đề, bản chép lời, tài liệu đính kèm ───
+
+  private async captionOf(slug: string, lessonId: string, captionId: string, user: AuthUser) {
+    const { lesson: l } = await this.courseForLesson(slug, lessonId, user);
+    if (!l.mediaKey) throw new NotFoundException('Bài này không có video');
+    const cap = await this.prisma.caption.findFirst({ where: { id: captionId, mediaAsset: { hlsKey: l.mediaKey } } });
+    if (!cap) throw new NotFoundException('Không tìm thấy phụ đề');
+    return cap;
+  }
+
+  @Get('learn/:slug/lessons/:lessonId/captions/:file')
+  async caption(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Param('file') file: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const m = /^([0-9a-f-]{36})\.vtt$/.exec(file);
+    if (!m) throw new NotFoundException();
+    const cap = await this.captionOf(slug, lessonId, m[1], user);
+    res.type('text/vtt; charset=utf-8').setHeader('Cache-Control', 'private, max-age=300').setHeader('X-Content-Type-Options', 'nosniff')
+      .send(await storage().getBuffer(cap.storageKey));
+  }
+
+  /** Bản chép lời: các câu phụ đề kèm mốc thời gian, để người học đọc và bấm vào để tua. */
+  @Get('learn/:slug/lessons/:lessonId/transcript')
+  async transcript(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Query('caption') captionId: string | undefined, @CurrentUser() user: AuthUser) {
+    const { lesson: l } = await this.courseForLesson(slug, lessonId, user);
+    const caps = await this.captionsOf(slug, l);
+    const pick = caps.find((x) => x.id === captionId) ?? caps[0];
+    if (!pick) return { caption: null, cues: [] };
+    const cap = await this.captionOf(slug, lessonId, pick.id, user);
+    const cues = parseCues((await storage().getBuffer(cap.storageKey)).toString('utf8')).map((c) => ({ start: c.start, end: c.end, text: plainCueText(c.text) }));
+    return { caption: { id: cap.id, lang: cap.lang, label: cap.label }, cues };
+  }
+
+  /** Tải tài liệu đính kèm: cần quyền học (học thử không tải được); luôn trả về dạng tải xuống. */
+  @Get('learn/:slug/lessons/:lessonId/resources/:resourceId')
+  async resource(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Param('resourceId') resourceId: string, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const { content } = await this.courseWithAccess(slug, user);
+    const l = this.lessonOf(content, lessonId);
+    const r = l.resources?.find((x) => x.id === resourceId);
+    if (!r) throw new NotFoundException('Không tìm thấy tài liệu');
+    const row = await this.prisma.lessonResource.findUnique({ where: { id: r.id } });
+    if (!row) throw new NotFoundException('Không tìm thấy tài liệu');
+    const ascii = r.filename.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w.\- ]+/g, '_');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(r.filename)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    (await storage().get(row.storageKey)).pipe(res);
+  }
+
+  // ─── Nhật ký học tập (xAPI) của chính người học ───
+
+  @Get('me/learning-records')
+  async myRecords(@CurrentUser() user: AuthUser) {
+    const evs = await this.prisma.learningEvent.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 500 });
+    return evs.map((e) => toStatement(e, user.fullName));
   }
 
   // ─── Ghi chú và hỏi đáp ───
@@ -411,4 +543,11 @@ export class LearningController {
     res.type('video/mp2t').setHeader('Cache-Control', 'private, max-age=600');
     (await storage().get(`${mediaKey}/${variant}/${seg}`)).pipe(res);
   }
+}
+
+/** Thời lượng dạng ISO 8601 (PT1M30S) cho trường result.duration của xAPI. */
+function isoDuration(sec: number) {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return `PT${h ? `${h}H` : ''}${m ? `${m}M` : ''}${r || (!h && !m) ? `${r}S` : ''}`;
 }

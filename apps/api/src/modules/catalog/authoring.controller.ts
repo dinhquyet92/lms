@@ -1,4 +1,12 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { createReadStream } from 'node:fs';
+import { open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { extname } from 'node:path';
+import { storage } from '../../adapters/storage.js';
+import { renderBody } from '../content/markdown.js';
+import { toStatement } from '../../common/learning-record.js';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
@@ -40,7 +48,44 @@ class UpdateLessonDto {
   @IsOptional() @IsInt() @Min(0) @Max(86_400) durationSec?: number;
   @IsOptional() @IsBoolean() isPreview?: boolean;
   @IsOptional() @IsUUID() mediaAssetId?: string;
+  @IsOptional() @IsIn(['PLAIN', 'MARKDOWN']) bodyFormat?: 'PLAIN' | 'MARKDOWN';
+  /** Bài video: phần trăm thời lượng phải xem (0 = không yêu cầu). */
+  @IsOptional() @IsInt() @Min(0) @Max(100) minWatchPercent?: number;
+  /** Bài đọc: số giây tối thiểu kể từ khi mở bài (0 = không yêu cầu). */
+  @IsOptional() @IsInt() @Min(0) @Max(3600) minReadSec?: number;
 }
+class MoveToDto {
+  @IsUUID() sectionId: string;
+}
+class PreviewDto {
+  @IsString() @MaxLength(50_000) body: string;
+}
+class ResourceTitleDto {
+  @IsOptional() @IsString() @MaxLength(200) title?: string;
+}
+
+/** Tài liệu đính kèm được nhận (luôn trả về dạng tải xuống, không hiển thị trong trình duyệt). */
+const RESOURCE_TYPES: Record<string, string> = {
+  '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.odt': 'application/vnd.oasis.opendocument.text', '.ods': 'application/vnd.oasis.opendocument.spreadsheet', '.odp': 'application/vnd.oasis.opendocument.presentation',
+  '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+};
+const MAX_RESOURCE_BYTES = 100 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** Nhận diện ảnh theo mấy byte đầu, không tin phần mở rộng hay Content-Type do trình duyệt gửi. */
+function sniffImage(h: Buffer): string | null {
+  if (h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return 'image/jpeg';
+  if (h.subarray(0, 6).toString('ascii') === 'GIF87a' || h.subarray(0, 6).toString('ascii') === 'GIF89a') return 'image/gif';
+  if (h.subarray(0, 4).toString('ascii') === 'RIFF' && h.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return null;
+}
+type Upload = { path: string; originalname: string; size: number } | undefined;
+/** Multer giải mã tên file theo latin1: đổi lại sang UTF-8 để giữ dấu tiếng Việt. */
+const fixName = (n: string) => { try { const u = Buffer.from(n, 'latin1').toString('utf8'); return u.includes('\uFFFD') ? n : u; } catch { return n; } };
 class MoveDto {
   @IsIn(['up', 'down']) dir: 'up' | 'down';
 }
@@ -128,19 +173,22 @@ export class AuthoringController {
     const c = await this.prisma.course.findUnique({
       where: { id },
       include: {
-        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } },
+        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { orderBy: { position: 'asc' } } } } } } } },
         versions: { orderBy: { number: 'desc' }, select: { id: true, number: true, lessonCount: true, totalSec: true, publishedAt: true } },
         _count: { select: { enrollments: true } },
       },
     });
     if (!c) throw new NotFoundException('Không tìm thấy khóa học');
     const assetIds = c.sections.flatMap((s) => s.lessons.map((l) => l.mediaAssetId)).filter(Boolean) as string[];
-    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: assetIds } }, omit: { encKey: true } });
+    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: assetIds } }, omit: { encKey: true }, include: { captions: { select: { id: true, lang: true, label: true } } } });
     const owner = c.ownerId ? await this.prisma.user.findUnique({ where: { id: c.ownerId }, select: { id: true, fullName: true, email: true } }) : null;
     return {
       ...c, enrollments: c._count.enrollments, owner,
       sections: c.sections.map((s) => ({
-        ...s, lessons: s.lessons.map((l) => ({ ...l, media: assets.find((a) => a.id === l.mediaAssetId) ?? null })),
+        ...s, lessons: s.lessons.map((l) => ({
+          ...l, media: assets.find((a) => a.id === l.mediaAssetId) ?? null,
+          resources: l.resources.map((r) => ({ id: r.id, title: r.title, filename: r.filename, mime: r.mime, sizeBytes: Number(r.sizeBytes) })),
+        })),
       })),
     };
   }
@@ -166,7 +214,7 @@ export class AuthoringController {
     await courseForEdit(this.prisma, u, id);
     const v = await this.prisma.$transaction((tx) => publishCourse(tx, id, u.id));
     await this.audit.log(u, 'course.publish', 'Course', id, { version: v.number });
-    return { ok: true, version: v.number };
+    return { ok: true, version: v.number, warnings: v.warnings };
   }
 
   @Post('courses/:id/unpublish')
@@ -195,6 +243,20 @@ export class AuthoringController {
     return { ok: true };
   }
 
+  /** Đổi thứ tự chương (dùng được bằng bàn phím, không cần kéo thả). */
+  @Post('sections/:id/move')
+  async moveSection(@Param('id') id: string, @Body() dto: MoveDto, @CurrentUser() u: AuthUser) {
+    const s = await this.courseOfSection(id, u);
+    const sib = await this.prisma.section.findMany({ where: { courseId: s.courseId, deletedAt: null }, orderBy: { position: 'asc' } });
+    const i = sib.findIndex((x) => x.id === id);
+    const j = dto.dir === 'up' ? i - 1 : i + 1;
+    if (j < 0 || j >= sib.length) return { ok: true };
+    [sib[i], sib[j]] = [sib[j], sib[i]];
+    await this.prisma.$transaction(sib.map((x, k) => this.prisma.section.update({ where: { id: x.id }, data: { position: k } })));
+    await this.touch(s.courseId);
+    return { ok: true };
+  }
+
   @Delete('sections/:id')
   async deleteSection(@Param('id') id: string, @CurrentUser() u: AuthUser) {
     const s = await this.courseOfSection(id, u);
@@ -216,7 +278,7 @@ export class AuthoringController {
     const n = (last?.position ?? -1) + 1;
     const l = await this.prisma.lesson.create({
       data: {
-        id: newId(), sectionId: id, title: dto.title, kind: dto.kind, position: n,
+        id: newId(), sectionId: id, title: dto.title, kind: dto.kind, position: n, bodyFormat: 'MARKDOWN',
         ...(dto.kind === 'QUIZ' ? { quiz: { create: { id: newId() } } } : {}),
       },
     });
@@ -252,6 +314,103 @@ export class AuthoringController {
     await this.prisma.$transaction(sib.map((x, k) => this.prisma.lesson.update({ where: { id: x.id }, data: { position: k } })));
     await this.touch(l.section.courseId);
     return { ok: true };
+  }
+
+  /** Chuyển bài sang chương khác của cùng khóa (xếp cuối chương đó). Mã bài giữ nguyên nên tiến độ không mất. */
+  @Post('lessons/:id/move-to')
+  async moveTo(@Param('id') id: string, @Body() dto: MoveToDto, @CurrentUser() u: AuthUser) {
+    const l = await this.lessonWithCourse(id, u);
+    const target = await this.courseOfSection(dto.sectionId, u);
+    if (target.courseId !== l.section.courseId) throw new BadRequestException('Chỉ chuyển được sang chương của cùng khóa học');
+    if (target.id === l.sectionId) return { ok: true };
+    const last = await this.prisma.lesson.findFirst({ where: { sectionId: target.id, deletedAt: null }, orderBy: { position: 'desc' } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.lesson.update({ where: { id }, data: { sectionId: target.id, position: (last?.position ?? -1) + 1 } });
+      const rest = await tx.lesson.findMany({ where: { sectionId: l.sectionId, deletedAt: null }, orderBy: { position: 'asc' } });
+      for (const [k, x] of rest.entries()) await tx.lesson.update({ where: { id: x.id }, data: { position: k } });
+    });
+    await this.touch(l.section.courseId);
+    return { ok: true };
+  }
+
+  // ─── Tài liệu đính kèm ───
+
+  @Post('lessons/:id/resources')
+  @UseInterceptors(FileInterceptor('file', { dest: tmpdir(), limits: { fileSize: MAX_RESOURCE_BYTES } }))
+  async addResource(@Param('id') id: string, @UploadedFile() file: Upload, @Body() dto: ResourceTitleDto, @CurrentUser() u: AuthUser) {
+    if (!file) throw new BadRequestException('Chưa chọn file');
+    try {
+      const l = await this.lessonWithCourse(id, u);
+      if (l.kind === 'QUIZ') throw new BadRequestException('Bài kiểm tra không đính kèm tài liệu');
+      const name = fixName(file.originalname).slice(0, 200);
+      const ext = extname(name).toLowerCase();
+      const mime = RESOURCE_TYPES[ext];
+      if (!mime) throw new BadRequestException('Chỉ nhận PDF, Word, Excel, PowerPoint, OpenDocument, TXT, CSV, ZIP, PNG, JPG');
+      if (!file.size) throw new BadRequestException('File rỗng');
+      const rid = newId();
+      const key = `resources/${rid}${ext}`;
+      await storage().put(key, createReadStream(file.path), mime);
+      const last = await this.prisma.lessonResource.findFirst({ where: { lessonId: id }, orderBy: { position: 'desc' } });
+      const r = await this.prisma.lessonResource.create({
+        data: { id: rid, lessonId: id, title: (dto.title?.trim() || name.replace(/\.[^.]+$/, '')).slice(0, 200), filename: name, mime, sizeBytes: BigInt(file.size), storageKey: key, position: (last?.position ?? -1) + 1, createdById: u.id },
+      });
+      await this.touch(l.section.courseId);
+      await this.audit.log(u, 'lesson.resource.add', 'Lesson', id, { filename: name });
+      return { id: r.id, title: r.title, filename: r.filename, sizeBytes: Number(r.sizeBytes) };
+    } finally {
+      await rm(file.path, { force: true });
+    }
+  }
+
+  /** Xóa mềm: phiên bản đang bán vẫn tải được cho đến khi xuất bản lại. */
+  @Delete('resources/:id')
+  async deleteResource(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    const r = await this.prisma.lessonResource.findUnique({ where: { id } });
+    if (!r || r.deletedAt) throw new NotFoundException('Không tìm thấy tài liệu');
+    const l = await this.lessonWithCourse(r.lessonId, u);
+    await this.prisma.lessonResource.update({ where: { id }, data: { deletedAt: new Date() } });
+    await this.touch(l.section.courseId);
+    return { ok: true };
+  }
+
+  // ─── Bài đọc Markdown: xem trước và ảnh chèn ───
+
+  /** Xem trước dùng đúng bộ chuyển và bộ lọc mà người học sẽ thấy. */
+  @Post('markdown/preview')
+  preview(@Body() dto: PreviewDto) {
+    return { html: renderBody(dto.body, 'MARKDOWN') };
+  }
+
+  @Post('content-images')
+  @UseInterceptors(FileInterceptor('file', { dest: tmpdir(), limits: { fileSize: MAX_IMAGE_BYTES } }))
+  async addImage(@UploadedFile() file: Upload, @CurrentUser() u: AuthUser) {
+    if (!file) throw new BadRequestException('Chưa chọn ảnh');
+    try {
+      const fh = await open(file.path, 'r');
+      const head = Buffer.alloc(12);
+      await fh.read(head, 0, 12, 0);
+      await fh.close();
+      const mime = sniffImage(head);
+      if (!mime) throw new BadRequestException('Chỉ nhận ảnh PNG, JPG, GIF, WebP');
+      const id = newId();
+      const key = `content-images/${id}`;
+      await storage().put(key, createReadStream(file.path), mime);
+      await this.prisma.contentImage.create({ data: { id, storageKey: key, mime, sizeBytes: file.size, createdById: u.id } });
+      return { id, url: `/api/content-images/${id}`, markdown: `![${fixName(file.originalname).replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](/api/content-images/${id})` };
+    } finally {
+      await rm(file.path, { force: true });
+    }
+  }
+
+  // ─── Nhật ký học tập (xAPI) của khóa ───
+
+  @Get('courses/:id/learning-records')
+  async records(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
+    const evs = await this.prisma.learningEvent.findMany({ where: { courseId: id }, orderBy: { createdAt: 'desc' }, take: 500 });
+    const users = await this.prisma.user.findMany({ where: { id: { in: [...new Set(evs.map((e) => e.userId))] } }, select: { id: true, fullName: true, deletedAt: true } });
+    const name = (uid: string) => { const x = users.find((y) => y.id === uid); return x && !x.deletedAt ? x.fullName : null; };
+    return evs.map((e) => toStatement(e, name(e.userId)));
   }
 
   @Delete('lessons/:id')

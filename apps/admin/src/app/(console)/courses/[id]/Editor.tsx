@@ -7,6 +7,9 @@ import { clock, dateTime, MODE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui';
 import { QuizEditor } from './QuizEditor';
+import { MarkdownEditor } from './MarkdownEditor';
+import { LessonResources } from './LessonResources';
+import { LearningRecords } from './LearningRecords';
 
 const KIND_ICON: Record<string, any> = { VIDEO: PlayCircle, TEXT: FileText, QUIZ: ListChecks };
 const KIND_LABEL: Record<string, string> = { VIDEO: 'Video', TEXT: 'Bài đọc', QUIZ: 'Bài kiểm tra' };
@@ -28,7 +31,7 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
   const publish = async () => {
     if (!window.confirm('Xuất bản phiên bản mới? Học viên đang học sẽ thấy nội dung mới, tiến độ của họ được giữ nguyên.')) return;
     const r: any = await call(`/admin/courses/${course.id}/publish`, 'POST', {}, 'Đã xuất bản');
-    if (r) toast.show(`Đã xuất bản phiên bản ${r.version}`);
+    if (r) toast.show(`Đã xuất bản phiên bản ${r.version}${r.warnings?.length ? `. Lưu ý: ${r.warnings.join('; ')}` : ''}`);
   };
   const live = course.status === 'PUBLISHED';
 
@@ -54,15 +57,17 @@ export function Editor({ course, media, siteUrl, tab, lessonId, staff = null }: 
         <Link className={tab === 'content' ? 'on' : ''} href={url('content')}>Nội dung</Link>
         <Link className={tab === 'info' ? 'on' : ''} href={url('info')}>Thông tin và giá</Link>
         <Link className={tab === 'versions' ? 'on' : ''} href={url('versions')}>Phiên bản ({course.versions.length})</Link>
+        <Link className={tab === 'records' ? 'on' : ''} href={url('records')}>Nhật ký học tập</Link>
       </div>
 
       {tab === 'content' && (
         <div className="editor">
           <Outline course={course} current={current} busy={busy} call={call} url={url} />
-          {current ? <LessonPane key={current.id} lesson={current} media={media} call={call} busy={busy} /> : <div className="card empty"><h4>Chưa có bài học</h4>Thêm bài học đầu tiên ở cột bên trái.</div>}
+          {current ? <LessonPane key={current.id} lesson={current} sections={course.sections} media={media} call={call} busy={busy} toast={toast} /> : <div className="card empty"><h4>Chưa có bài học</h4>Thêm bài học đầu tiên ở cột bên trái.</div>}
         </div>
       )}
       {tab === 'info' && <InfoForm course={course} call={call} busy={busy} staff={staff} />}
+      {tab === 'records' && <LearningRecords courseId={course.id} />}
       {tab === 'versions' && (
         <div className="card table-wrap">
           <table className="table">
@@ -98,6 +103,8 @@ function Outline({ course, current, busy, call, url }: any) {
         <div className="sec" key={s.id}>
           <div className="sec-h">
             <span className="grow">Chương {si + 1}: {s.title}</span>
+            <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đưa chương lên" aria-label={`Đưa chương ${si + 1} lên`} disabled={busy || si === 0} onClick={() => call(`/admin/sections/${s.id}/move`, 'POST', { dir: 'up' }, 'Đã đổi thứ tự chương')}><ArrowUp size={14} /></button>
+            <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đưa chương xuống" aria-label={`Đưa chương ${si + 1} xuống`} disabled={busy || si === course.sections.length - 1} onClick={() => call(`/admin/sections/${s.id}/move`, 'POST', { dir: 'down' }, 'Đã đổi thứ tự chương')}><ArrowDown size={14} /></button>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Đổi tên chương" onClick={() => { const t = window.prompt('Tên chương', s.title); if (t) call(`/admin/sections/${s.id}`, 'PATCH', { title: t }); }}>✎</button>
             <button className="icon-btn" style={{ width: 28, height: 28 }} title="Xóa chương" disabled={busy} onClick={() => window.confirm(`Xóa chương "${s.title}" và ${s.lessons.length} bài trong đó?`) && call(`/admin/sections/${s.id}`, 'DELETE', undefined, 'Đã xóa chương')}><Trash2 size={15} /></button>
           </div>
@@ -128,11 +135,21 @@ function Outline({ course, current, busy, call, url }: any) {
   );
 }
 
-function LessonPane({ lesson, media, call, busy }: any) {
-  const [f, setF] = useState({ title: lesson.title, body: lesson.body ?? '', isPreview: lesson.isPreview, mediaAssetId: lesson.mediaAssetId ?? '' });
-  useEffect(() => { setF({ title: lesson.title, body: lesson.body ?? '', isPreview: lesson.isPreview, mediaAssetId: lesson.mediaAssetId ?? '' }); }, [lesson]);
+function LessonPane({ lesson, sections, media, call, busy, toast }: any) {
+  const init = () => ({
+    title: lesson.title, body: lesson.body ?? '', isPreview: lesson.isPreview, mediaAssetId: lesson.mediaAssetId ?? '',
+    minWatchPercent: String(lesson.minWatchPercent ?? 90), minReadSec: String(lesson.minReadSec ?? 0),
+  });
+  const [f, setF] = useState(init);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setF(init()); }, [lesson]);
   const ready = media.filter((m: any) => m.status === 'READY');
-  const save = () => call(`/admin/lessons/${lesson.id}`, 'PATCH', { title: f.title, body: f.body, isPreview: f.isPreview, ...(f.mediaAssetId && f.mediaAssetId !== lesson.mediaAssetId ? { mediaAssetId: f.mediaAssetId } : {}) });
+  const save = () => call(`/admin/lessons/${lesson.id}`, 'PATCH', {
+    title: f.title, body: f.body, bodyFormat: 'MARKDOWN', isPreview: f.isPreview,
+    ...(lesson.kind === 'VIDEO' ? { minWatchPercent: Math.min(100, Number(f.minWatchPercent || 0)) } : {}),
+    ...(lesson.kind === 'TEXT' ? { minReadSec: Math.min(3600, Number(f.minReadSec || 0)) } : {}),
+    ...(f.mediaAssetId && f.mediaAssetId !== lesson.mediaAssetId ? { mediaAssetId: f.mediaAssetId } : {}),
+  });
   return (
     <div className="stack">
       <div className="card">
@@ -146,6 +163,13 @@ function LessonPane({ lesson, media, call, busy }: any) {
         </div>
         <div className="card-body">
           <div className="field"><label className="label" htmlFor="lt">Tên bài</label><input id="lt" className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></div>
+          {sections.length > 1 && (
+            <div className="field"><label className="label" htmlFor="ls">Thuộc chương</label>
+              <select id="ls" className="input" value={lesson.sectionId} disabled={busy} onChange={(e) => call(`/admin/lessons/${lesson.id}/move-to`, 'POST', { sectionId: e.target.value }, 'Đã chuyển bài sang chương khác')}>
+                {sections.map((s: any, i: number) => <option key={s.id} value={s.id}>Chương {i + 1}: {s.title}</option>)}
+              </select>
+              <div className="hint">Bài chuyển sang sẽ đứng cuối chương mới. Tiến độ của học viên không đổi.</div></div>
+          )}
           {lesson.kind === 'VIDEO' && (
             <div className="field">
               <label className="label" htmlFor="lm">Video</label>
@@ -154,17 +178,32 @@ function LessonPane({ lesson, media, call, busy }: any) {
                 {ready.map((m: any) => <option key={m.id} value={m.id}>{m.filename} ({clock(m.durationSec)})</option>)}
               </select>
               <div className="hint">{lesson.media ? `Đang gắn: ${lesson.media.filename}, ${lesson.media.status === 'READY' ? `${clock(lesson.media.durationSec)}, mã hóa HLS ${(lesson.media.renditions ?? []).join(', ')}` : 'đang chuyển mã'}` : 'Chưa gắn video.'} Tải video mới ở <Link href="/media">Thư viện video</Link>.</div>
+              {lesson.media && (lesson.media.captions?.length
+                ? <div className="hint">Phụ đề: {lesson.media.captions.map((c: any) => c.label).join(', ')}.</div>
+                : <div className="notice notice-warn" style={{ marginTop: 8 }}>Video này chưa có phụ đề. Người khiếm thính không theo dõi được bài. Thêm phụ đề ở <Link href="/media">Thư viện video</Link>.</div>)}
             </div>
+          )}
+          {lesson.kind === 'VIDEO' && (
+            <div className="field"><label className="label" htmlFor="lw">Phải xem ít nhất (%) mới hoàn thành bài</label>
+              <input id="lw" className="input num" style={{ maxWidth: 120 }} inputMode="numeric" value={f.minWatchPercent} onChange={(e) => setF({ ...f, minWatchPercent: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+              <div className="hint">Máy chủ tính phần đã thực sự xem; tua tới không được tính. Đặt 0 để không yêu cầu.</div></div>
+          )}
+          {lesson.kind === 'TEXT' && (
+            <div className="field"><label className="label" htmlFor="lr">Thời gian đọc tối thiểu (giây)</label>
+              <input id="lr" className="input num" style={{ maxWidth: 120 }} inputMode="numeric" value={f.minReadSec} onChange={(e) => setF({ ...f, minReadSec: e.target.value.replace(/\D/g, '').slice(0, 4) })} />
+              <div className="hint">Tính từ lần đầu học viên mở bài. Đặt 0 để học viên đánh dấu hoàn thành ngay.</div></div>
           )}
           {lesson.kind !== 'QUIZ' && (
             <div className="field"><label className="label" htmlFor="lb">{lesson.kind === 'TEXT' ? 'Nội dung bài đọc' : 'Mô tả dưới video'}</label>
-              <textarea id="lb" className="input textarea" rows={lesson.kind === 'TEXT' ? 14 : 5} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
-              <div className="hint">Xuống dòng để tách đoạn. Dòng bắt đầu bằng "- " thành gạch đầu dòng.</div></div>
+              <MarkdownEditor id="lb" value={f.body} rows={lesson.kind === 'TEXT' ? 16 : 6} onChange={(v) => setF({ ...f, body: v })} onError={(m) => toast.show(m)} />
+              <div className="hint">Soạn bằng Markdown: **đậm**, *nghiêng*, ## tiêu đề, - danh sách, bảng, khối mã, ảnh. Bấm Xem trước để xem đúng như học viên thấy.</div>
+              {lesson.bodyFormat === 'PLAIN' && f.body && <div className="notice notice-info" style={{ marginTop: 8 }}>Bài này soạn trước khi có định dạng. Khi lưu, nội dung được hiểu theo Markdown; xem trước để kiểm tra.</div>}</div>
           )}
           <label className="check"><input type="checkbox" checked={f.isPreview} onChange={(e) => setF({ ...f, isPreview: e.target.checked })} /> Cho học thử miễn phí (người chưa mua xem được bài này)</label>
           <div className="row" style={{ marginTop: 16 }}><button className="btn" disabled={busy} onClick={save}>Lưu bài học</button><span className="small muted">Lưu vào bản nháp. Học viên thấy sau khi xuất bản.</span></div>
         </div>
       </div>
+      {lesson.kind !== 'QUIZ' && <LessonResources lesson={lesson} call={call} busy={busy} toast={toast} />}
       {lesson.kind === 'QUIZ' && <QuizEditor lesson={lesson} call={call} busy={busy} />}
     </div>
   );

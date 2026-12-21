@@ -11,14 +11,16 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Trang khóa học: mục tiêu, yêu cầu, nội dung theo chương, bài học thử, dữ liệu cấu trúc Course (JSON-LD), sitemap.
 - Thanh toán VNPay hoặc chuyển khoản có mã VietQR, mã giảm giá, xuất hóa đơn công ty.
 - Khóa của tôi: tiếp tục bài đang học, phần trăm hoàn thành, chứng chỉ.
-- Trang học kiểu Udemy: video HLS có hình mờ email người học, xem tiếp từ chỗ dừng, mục lục có tiến độ, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ.
+- Trang học kiểu Udemy: video HLS có hình mờ email người học, phụ đề và bản chép lời bấm để tua, xem tiếp từ chỗ dừng, mục lục có tiến độ, bài đọc có định dạng, tài liệu đính kèm tải về, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ.
+- Hoàn thành bài do máy chủ quyết định: video phải xem thật đủ tỉ lệ giảng viên đặt (mặc định 90%, tua tới không được tính); bài đọc có thể đặt thời gian đọc tối thiểu.
+- Nhật ký học tập theo xAPI 1.0.3 (mở bài, hoàn thành, làm bài, đạt, chưa đạt), học viên tải được trong dữ liệu cá nhân.
 - Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
 - Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF.
 
 **Back-office** (ứng dụng riêng, cổng 3001, khi chạy thật đặt sau VPN)
 - Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
-- Khóa học: trình soạn chương, bài video, bài đọc, bài kiểm tra; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản.
-- Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128.
+- Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
+- Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
 - Hỏi đáp: trả lời câu hỏi của học viên.
 - Đơn hàng: lọc theo trạng thái, xác nhận chuyển khoản, hoàn tiền (thu hồi quyền học).
 - Đối soát VNPay: chạy theo ngày, xem giao dịch lệch, ghi nhận thanh toán theo kết quả tra cứu cổng.
@@ -75,7 +77,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 164 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 210 bước qua HTTP
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học

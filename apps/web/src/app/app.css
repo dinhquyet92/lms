@@ -228,3 +228,43 @@
 .vp-full { position: absolute; top: 10px; right: 10px; z-index: 3; width: 36px; height: 36px; border-radius: 8px; border: 0; background: rgba(0, 0, 0, .55); color: #fff; display: grid; place-items: center; cursor: pointer; opacity: .85; }
 .vp-full:hover, .vp-full:focus-visible { opacity: 1; background: rgba(0, 0, 0, .75); }
 .vp-err { position: absolute; left: 16px; right: 16px; bottom: 56px; z-index: 3; background: rgba(0, 0, 0, .8); color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 14px; }
+
+/* ── Bài đọc Markdown ── */
+.prose { font-size: 16px; line-height: 1.75; color: var(--ink-2); max-width: 72ch; }
+.prose > * + * { margin-top: 14px; }
+.prose h2 { font-size: 22px; color: var(--ink); margin-top: 28px; }
+.prose h3 { font-size: 18px; color: var(--ink); margin-top: 24px; }
+.prose h4 { font-size: 16px; color: var(--ink); margin-top: 20px; }
+.prose ul, .prose ol { padding-left: 24px; }
+.prose li + li { margin-top: 4px; }
+.prose a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.prose code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.prose pre { background: var(--dark); color: #f3f4f6; border-radius: var(--r); padding: 14px 16px; overflow-x: auto; line-height: 1.55; }
+.prose pre code { background: none; border: 0; padding: 0; color: inherit; font-size: 14px; }
+.prose blockquote { border-left: 3px solid var(--line-strong); padding-left: 14px; color: var(--ink-3); }
+.prose table { border-collapse: collapse; width: 100%; font-size: 15px; display: block; overflow-x: auto; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+.prose th { background: var(--bg-soft); color: var(--ink); font-weight: 600; }
+.prose img { max-width: 100%; height: auto; border-radius: var(--r); border: 1px solid var(--line); }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+.prose input[type=checkbox] { margin-right: 6px; }
+
+/* ── Tài liệu đính kèm ── */
+.res-box { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px 18px; }
+.res-list { list-style: none; padding: 0; margin: 0; }
+.res-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.res-list li:first-child { border-top: 0; }
+.res-list svg { color: var(--ink-3); flex: none; }
+
+/* ── Điều kiện hoàn thành video ── */
+.watch { display: grid; gap: 6px; }
+.watch-bar { position: relative; height: 6px; background: var(--bg-soft); border-radius: 3px; border: 1px solid var(--line); }
+.watch-bar span { position: absolute; inset: 0 auto 0 0; background: var(--brand); border-radius: 3px; transition: width .4s; }
+.watch-bar i { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink-2); }
+
+/* ── Bản chép lời ── */
+.transcript { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-lg); }
+.transcript button { display: grid; grid-template-columns: 52px 1fr; gap: 10px; width: 100%; text-align: left; background: none; border: 0; padding: 10px 14px; font: inherit; color: var(--ink-2); cursor: pointer; line-height: 1.55; }
+.transcript button:hover, .transcript button:focus-visible { background: var(--bg-soft); }
+.transcript button.on { background: var(--brand-soft); color: var(--ink); font-weight: 500; }
+.transcript li + li { border-top: 1px solid var(--line); }

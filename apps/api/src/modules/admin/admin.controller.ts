@@ -96,6 +96,7 @@ export class AdminController {
       });
       await tx.session.deleteMany({ where: { userId: r.userId } });
       await tx.lessonNote.deleteMany({ where: { userId: r.userId } });
+      await tx.learningEvent.deleteMany({ where: { userId: r.userId } });
       await tx.discussion.updateMany({ where: { userId: r.userId }, data: { authorName: 'Người dùng đã xóa' } });
       await tx.projectMember.updateMany({ where: { userId: r.userId }, data: { email: `deleted-${r.userId}@deleted.invalid`, fullName: '', status: 'REMOVED' } });
       await tx.dataRequest.update({ where: { id }, data: { status: 'DONE', completedAt: new Date() } });

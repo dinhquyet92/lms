@@ -12,6 +12,7 @@ import { transcodeToHls } from '../modules/media/transcode.js';
 import { renderCertificate } from '../modules/certificates/pdf.js';
 import { allLessons, type VContent } from '../modules/catalog/version.js';
 import { HB_USERS, hbKey } from '../common/redis.service.js';
+import { mapKey, orMaps } from '../modules/learning/watch.js';
 
 const log = new Logger('Worker');
 const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
@@ -159,8 +160,12 @@ export async function flushHeartbeats(prisma: PrismaService, redis: any) {
       const [[, data]] = await redis.multi().hgetall(key).del(key).exec();
       const rows = Object.entries(data as Record<string, string>);
       for (const [lessonId, pos] of rows) {
+        // Các giây đã xem: hợp phần ở Valkey vào phần đã có trong PostgreSQL (không bao giờ làm mất phần đã ghi)
+        const rmap: Buffer | null = await redis.getBuffer(mapKey(userId, lessonId));
+        const cur = rmap ? await prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId, lessonId } }, select: { watchedMap: true } }) : null;
+        const watched = rmap ? { watchedMap: new Uint8Array(orMaps(cur?.watchedMap, rmap)) } : {};
         await prisma.lessonProgress.upsert({
-          where: { userId_lessonId: { userId, lessonId } }, update: { positionSec: Number(pos) }, create: { userId, lessonId, positionSec: Number(pos) },
+          where: { userId_lessonId: { userId, lessonId } }, update: { positionSec: Number(pos), ...watched }, create: { userId, lessonId, positionSec: Number(pos), ...watched },
         });
         n++;
       }
