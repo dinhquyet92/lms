@@ -254,7 +254,7 @@ export class LearningController {
       const same = pa?.packageId === l.package.id;
       pkg = {
         standard: l.package.standard, title: l.package.title, graded: l.package.graded, passPercent: l.package.passPercent, contentOrigin: contentOrigin(),
-        launchUrl: l.package.standard === 'CMI5' ? null : launchUrl({ u: user.id, l: l.id, c: c.id, k: l.package.id, v: c.publishedVersionId }),
+        launchUrl: launchUrl({ u: user.id, l: l.id, c: c.id, k: l.package.id, v: c.publishedVersionId }) + (l.package.standard === 'CMI5' ? 'cmi5' : ''),
         status: same ? { completion: pa!.completion, success: pa!.success, scorePercent: pa!.scorePercent, totalSec: pa!.totalSec } : null,
       };
     }
@@ -517,6 +517,16 @@ export class LearningController {
     } finally {
       for (const f of fs) await rm(f.path, { force: true });
     }
+  }
+
+  /** Trạng thái bài gói nội dung (trang học hỏi định kỳ với cmi5, vì AU gửi kết quả thẳng về kho xAPI). */
+  @Get('learn/:slug/lessons/:lessonId/package-status')
+  async packageStatus(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @CurrentUser() user: AuthUser) {
+    const { lesson: l } = await this.openLesson(slug, lessonId, user);
+    const pa = await this.prisma.packageAttempt.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
+    const p = await this.prisma.lessonProgress.findUnique({ where: { userId_lessonId: { userId: user.id, lessonId } } });
+    if (!pa || pa.packageId !== l.package?.id) return { completion: null, success: null, scorePercent: null, done: !!p?.completedAt };
+    return { completion: pa.completion, success: pa.success, scorePercent: pa.scorePercent, totalSec: pa.totalSec, done: !!p?.completedAt };
   }
 
   /** Tải lại tệp mình đã nộp. */

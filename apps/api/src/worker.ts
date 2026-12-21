@@ -8,6 +8,7 @@ import { AuditService } from './common/audit.service.js';
 import { EnrollmentService } from './modules/enrollment/enrollment.service.js';
 import { CommerceService } from './modules/commerce/commerce.service.js';
 import { assertRuntimeConfig } from './common/config.js';
+import { forwardXapi } from './modules/xapi/forward.js';
 import { expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
 
 assertRuntimeConfig();
@@ -80,6 +81,7 @@ every(Number(process.env.HEARTBEAT_FLUSH_MS ?? 30_000), () => flushHeartbeats(pr
 every(60_000, () => commerce.expireOrders());
 every(60 * 60_000, () => expireProjects(prisma));
 every(10 * 60_000, dailyReconcile);
+every(Number(process.env.XAPI_FORWARD_MS ?? 30_000), () => forwardXapi(prisma, log));
 log.log('Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ');
 void loop();
 

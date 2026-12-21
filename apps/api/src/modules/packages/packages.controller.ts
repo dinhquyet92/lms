@@ -11,6 +11,10 @@ import { AuditService } from '../../common/audit.service.js';
 import { newId } from '../../common/ids.js';
 import { OutboxService } from '../../common/outbox.service.js';
 import { PrismaService } from '../../common/prisma.service.js';
+import { RedisService } from '../../common/redis.service.js';
+import { newFetchCode } from '../xapi/cmi5.js';
+import { lmsStatement } from '../xapi/lrs.controller.js';
+import { agentKey, moveOnMet, V } from '../xapi/xapi.js';
 import { courseForEdit } from '../../common/ownership.js';
 import { recordEvent } from '../../common/learning-record.js';
 import { allLessons, type VContent } from '../catalog/version.js';
@@ -35,7 +39,7 @@ function contentHeaders(res: Response, extraCsp = '') {
 
 @Controller()
 export class PackagesController {
-  constructor(private prisma: PrismaService, private audit: AuditService, private outbox: OutboxService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private outbox: OutboxService, private redis: RedisService) {}
 
   // ─── Giảng viên: tải gói lên bài ───
 
@@ -195,6 +199,59 @@ export class PackagesController {
       return { completion: st.completion, success: st.success, scorePercent: st.score, done: st.done, completedCourse };
     });
     res.json(out);
+  }
+
+  /**
+   * Mở AU cmi5 (cmi5 mục 8): ghi LMS.LaunchData, ghi statement launched, tạo mã fetch dùng một lần,
+   * rồi chuyển tới AU kèm endpoint, fetch, actor, registration, activityId.
+   */
+  @Public() @SkipThrottle() @Get('pkg/:tok/cmi5')
+  async cmi5Launch(@Param('tok') tok: string, @Res() res: Response) {
+    const t = this.ticket(tok);
+    if (t.r) throw new ForbiddenException('Gói cmi5 cần mở từ trang học');
+    const p = await this.pkg(t);
+    if (p.standard !== 'CMI5' || !p.auId) throw new NotFoundException();
+    const cfg = await this.lessonCfg(t);
+    const actor = { objectType: 'Agent', account: { homePage: webOrigin(), name: t.u } };
+    const a = await this.prisma.$transaction(async (tx) => {
+      let a = await tx.packageAttempt.findUnique({ where: { userId_lessonId: { userId: t.u, lessonId: t.l } } });
+      if (!a || a.packageId !== p.id) {
+        a = await tx.packageAttempt.upsert({
+          where: { userId_lessonId: { userId: t.u, lessonId: t.l } },
+          update: { packageId: p.id, versionId: t.v, registration: newId(), cmi: {}, completion: null, success: null, scorePercent: null, totalSec: 0, sessions: 0 },
+          create: { id: newId(), userId: t.u, lessonId: t.l, courseId: t.c, packageId: p.id, versionId: t.v, registration: newId() },
+        });
+        await recordEvent(tx, { userId: t.u, verb: 'attempted', objectType: 'lesson', objectId: t.l, objectName: cfg.title || p.title, courseId: t.c, versionId: t.v, result: { extensions: { packageId: p.id, standard: 'CMI5' } } });
+      }
+      return tx.packageAttempt.update({ where: { id: a.id }, data: { sessions: { increment: 1 } } });
+    });
+    const mastery = cfg.graded ? (cfg.passPercent ?? null) : null;
+    const s = {
+      u: t.u, l: t.l, c: t.c, k: p.id, v: t.v, reg: a.registration, sid: newId(), activityId: p.auId, actor, actorKey: agentKey(actor)!,
+      title: cfg.title || p.title, moveOn: p.moveOn ?? 'CompletedOrPassed', mastery: mastery !== null ? mastery / 100 : p.masteryScore, graded: cfg.graded, passPercent: cfg.passPercent ?? 80,
+    };
+    const launchData = {
+      contextTemplate: { extensions: { 'https://w3id.org/xapi/cmi5/context/extensions/sessionid': s.sid } },
+      launchMode: 'Normal', launchMethod: 'AnyWindow', moveOn: s.moveOn, returnURL: `${webOrigin()}/learn`, ...(s.mastery !== null && s.mastery !== undefined ? { masteryScore: s.mastery } : {}),
+    };
+    const docKey = { kind: 'state', activityId: s.activityId, agentKey: s.actorKey, registration: s.reg, docId: 'LMS.LaunchData' };
+    const body = new Uint8Array(Buffer.from(JSON.stringify(launchData)));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.xapiDocument.upsert({ where: { kind_activityId_agentKey_registration_docId: docKey }, update: { body, contentType: 'application/json' }, create: { id: newId(), ...docKey, body, contentType: 'application/json' } });
+      await tx.xapiStatement.create({ data: lmsStatement(s, V.launched, 'launched') });
+      // moveOn = NotApplicable: AU được tính là đạt ngay khi mở
+      if (moveOnMet(s.moveOn, null, null) && t.v && !(await tx.lessonProgress.findFirst({ where: { userId: t.u, lessonId: t.l, completedAt: { not: null } } }))) {
+        await tx.lessonProgress.upsert({ where: { userId_lessonId: { userId: t.u, lessonId: t.l } }, update: { completedAt: new Date() }, create: { userId: t.u, lessonId: t.l, completedAt: new Date() } });
+        await recordEvent(tx, { userId: t.u, verb: 'completed', objectType: 'lesson', objectId: t.l, objectName: s.title, courseId: t.c, versionId: t.v, result: { completion: true } });
+        await tx.xapiStatement.create({ data: lmsStatement(s, V.satisfied, 'satisfied') });
+        await checkCompletion(tx, this.outbox, t.u, t.c);
+      }
+    });
+    const code = await newFetchCode(this.redis, s);
+    const o = contentOrigin();
+    const q = new URLSearchParams({ endpoint: `${o}/xapi/`, fetch: `${o}/xapi/cmi5/fetch/${code}`, actor: JSON.stringify(actor), registration: s.reg, activityId: s.activityId });
+    contentHeaders(res);
+    res.redirect(302, `/pkg/${tok}/c/${p.launch}${p.launch.includes('?') ? '&' : '?'}${q.toString()}`);
   }
 
   /** Tệp trong gói. Đường dẫn được chuẩn hóa, không ra ngoài thư mục của gói. */

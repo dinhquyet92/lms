@@ -3,6 +3,7 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -785,6 +786,109 @@ ok(g10.items.length === 2 && g10.percent === 88, 'điểm tổng tính cả bài
 const ev10 = (await u10.get('/me/learning-records')).body.map((r) => r.verb.id.split('/').pop());
 ok(ev10.includes('attempted') && ev10.filter((v) => v === 'passed').length === 2 && ev10.includes('failed'), 'nhật ký xAPI ghi bắt đầu, đạt, chưa đạt của bài gói', ev10);
 ok((await anon.post(`${b04}commit`, { values: {} }, { csrf: false })).status === 201 && (await u10.get('/me/certificates')).status !== 500, 'lưu lại sau khi xong không lỗi');
+
+console.log('22. cmi5 và kho xAPI (LRS): mở CAU, fetch, State API, luật cmi5, khóa công cụ ngoài, chuyển sang LRS ngoài');
+// LRS ngoài giả lập để nhận statement chuyển tiếp
+const forwarded = [];
+const fwdServer = createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { try { forwarded.push({ auth: req.headers.authorization, ver: req.headers['x-experience-api-version'], body: JSON.parse(b) }); } catch {} res.writeHead(200, { 'content-type': 'application/json' }); res.end('[]'); }); });
+await new Promise((r) => fwdServer.listen(4950, '127.0.0.1', r));
+const CAU = 'https://hocvien.example/cmi5/au/phishing-1';
+const cmi5Xml = (url, extra = '') => `<?xml version="1.0"?><courseStructure xmlns="https://w3id.org/xapi/profiles/cmi5/v1/CourseStructure.xsd"><course id="https://hocvien.example/cmi5/course"><title><langstring lang="vi">Lừa đảo qua email</langstring></title><description><langstring lang="vi">x</langstring></description></course>
+<au id="${CAU}" moveOn="CompletedAndPassed" masteryScore="0.8" ${extra}><title><langstring lang="vi">Nhận diện email lừa đảo</langstring></title><description><langstring lang="vi">x</langstring></description><url>${url}</url></au></courseStructure>`;
+const cxc = await gv.post('/admin/courses', { title: 'Khóa cmi5 kiểm thử' });
+await gv.patch(`/admin/courses/${cxc.body.id}`, { accessMode: 'FREE', summary: 'cmi5' });
+const xSec = (await gv.get(`/admin/courses/${cxc.body.id}`)).body.sections[0].id;
+const cxl = await gv.post(`/admin/sections/${xSec}/lessons`, { title: 'Bài cmi5', kind: 'PACKAGE' });
+ok(/bên ngoài/.test((await upPkg(cxl.body.id, 'ngoai.zip', await zipOf({ 'cmi5.xml': cmi5Xml('https://ngoai.example/au.html') }))).body.message), 'AU trỏ ra địa chỉ ngoài gói bị từ chối');
+const cux = await upPkg(cxl.body.id, 'cmi5.zip', await zipOf({ 'cmi5.xml': cmi5Xml('au/index.html?che-do=hoc'), 'au/index.html': '<!doctype html><title>CAU</title><p>CAU</p>' }));
+ok(cux.status === 201 && cux.body.standard === 'CMI5' && cux.body.auId === CAU && cux.body.moveOn === 'CompletedAndPassed' && cux.body.masteryScore === 0.8 && cux.body.title === 'Nhận diện email lừa đảo', 'tải gói cmi5: đọc CAU, moveOn, masteryScore', cux.body);
+await gv.patch(`/admin/lessons/${cxl.body.id}`, { packageGraded: true, packagePassPercent: 80 });
+await gv.post(`/admin/courses/${cxc.body.id}/publish`);
+const slugX = (await gv.get('/admin/courses')).body.find((x) => x.id === cxc.body.id).slug;
+const u11 = await newLearner('Học viên cmi5');
+await u11.post(`/courses/${slugX}/enroll-free`);
+const clx = (await u11.get(`/learn/${slugX}/lessons/${cxl.body.id}`)).body;
+ok(clx.package.standard === 'CMI5' && clx.package.launchUrl.endsWith('/cmi5'), 'bài cmi5 có đường mở CAU');
+const clr = await anon.get(new URL(clx.package.launchUrl).pathname, { raw: true });
+const cloc = new URL(clr.headers.get('location'), 'http://localhost:4000');
+const clq = Object.fromEntries(cloc.searchParams);
+ok(clr.status === 302 && cloc.pathname.endsWith('/c/au/index.html') && clq['che-do'] === 'hoc' && clq.endpoint === 'http://localhost:4000/xapi/' && clq.activityId === CAU && /^[0-9a-f-]{36}$/.test(clq.registration) && JSON.parse(clq.actor).account.name && /\/xapi\/cmi5\/fetch\//.test(clq.fetch),
+  'mở CAU: chuyển tới CAU kèm endpoint, fetch, actor, registration, activityId (cmi5 mục 8.1)', clq);
+const cfpath = new URL(clq.fetch).pathname;
+const cf1 = await anon.post(cfpath, undefined, { csrf: false });
+const cf2 = await anon.post(cfpath, undefined, { csrf: false });
+ok(cf1.status === 200 && cf1.body['auth-token'] && cf2.body['error-code'] === '1', 'fetch trả auth-token một lần; lần hai báo lỗi', [cf1.body, cf2.body]);
+const tok11 = cf1.body['auth-token'];
+const actor11 = JSON.parse(clq.actor), reg11 = clq.registration;
+const cxr = async (method, path, { auth = `Basic ${tok11}`, body, ver = true, type = 'application/json' } = {}) => {
+  const h = { ...(auth ? { authorization: auth } : {}), ...(ver ? { 'x-experience-api-version': '1.0.3' } : {}), ...(body !== undefined ? { 'content-type': type } : {}) };
+  const r = await fetch(API + path, { method, headers: h, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+  const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
+  return { status: r.status, body: j, headers: r.headers };
+};
+const cqs = (o) => new URLSearchParams(o).toString();
+const cstQ = cqs({ activityId: CAU, agent: JSON.stringify(actor11), registration: reg11, stateId: 'LMS.LaunchData' });
+const cld = await cxr('GET', `/xapi/activities/state?${cstQ}`);
+const sid11 = cld.body?.contextTemplate?.extensions?.['https://w3id.org/xapi/cmi5/context/extensions/sessionid'];
+ok(cld.status === 200 && sid11 && cld.body.launchMode === 'Normal' && cld.body.moveOn === 'CompletedAndPassed' && cld.body.masteryScore === 0.8 && cld.headers.get('x-experience-api-version') === '1.0.3', 'AU đọc LMS.LaunchData: sessionid, chế độ, moveOn, masteryScore', cld.body);
+ok((await cxr('PUT', `/xapi/activities/state?${cstQ}`, { body: { x: 1 } })).status === 403, 'AU không sửa được LMS.LaunchData');
+ok((await cxr('GET', `/xapi/activities/state?${cstQ}`, { ver: false })).status === 400, 'thiếu header phiên bản xAPI bị từ chối');
+ok((await cxr('GET', `/xapi/activities/state?${cstQ}`, { auth: 'Basic sai' })).status === 401, 'auth-token sai bị từ chối');
+const cstmt = (verb, extra = {}) => ({ actor: actor11, verb: { id: verb }, object: { id: CAU, objectType: 'Activity' }, context: { registration: reg11, extensions: { 'https://w3id.org/xapi/cmi5/context/extensions/sessionid': sid11 }, contextActivities: { category: [{ id: 'https://w3id.org/xapi/cmi5/context/categories/cmi5' }] } }, ...extra });
+const cini = await cxr('POST', '/xapi/statements', { body: cstmt('http://adlnet.gov/expapi/verbs/initialized') });
+ok(cini.status === 200 && /^[0-9a-f-]{36}$/.test(cini.body[0]), 'AU gửi initialized');
+ok((await cxr('POST', '/xapi/statements', { body: { ...cstmt('http://adlnet.gov/expapi/verbs/initialized'), actor: { mbox: 'mailto:khac@x.vn' } } })).status === 403, 'statement mang tên người khác bị từ chối');
+ok((await cxr('POST', '/xapi/statements', { body: { ...cstmt('http://adlnet.gov/expapi/verbs/completed'), context: { registration: '00000000-0000-4000-8000-000000000000' } } })).status === 403, 'sai registration bị từ chối');
+ok((await cxr('POST', '/xapi/statements', { body: cstmt('https://w3id.org/xapi/adl/verbs/satisfied') })).status === 403, 'AU không tự ghi satisfied được');
+ok((await cxr('POST', '/xapi/statements', { body: { actor: actor11, verb: { id: 'khong-phai-iri' }, object: { id: CAU } } })).status === 400, 'statement sai định dạng bị từ chối');
+await cxr('POST', '/xapi/statements', { body: cstmt('http://adlnet.gov/expapi/verbs/completed') });
+let cps = (await u11.get(`/learn/${slugX}/lessons/${cxl.body.id}/package-status`)).body;
+ok(cps.completion === 'completed' && cps.done === false, 'mới completed, moveOn cần cả passed: chưa xong bài', cps);
+await cxr('POST', '/xapi/statements', { body: cstmt('http://adlnet.gov/expapi/verbs/passed', { result: { score: { scaled: 0.9 }, success: true } }) });
+cps = (await u11.get(`/learn/${slugX}/lessons/${cxl.body.id}/package-status`)).body;
+ok(cps.done === true && cps.success === 'passed' && cps.scorePercent === 90, 'passed 90%: đủ moveOn, bài hoàn thành, có điểm', cps);
+const cterm = await cxr('POST', '/xapi/statements', { body: cstmt('http://adlnet.gov/expapi/verbs/terminated', { result: { duration: 'PT2M30S' } }) });
+ok(cterm.status === 200 && (await cxr('POST', '/xapi/statements', { body: cstmt('http://adlnet.gov/expapi/verbs/completed') })).status === 403, 'sau terminated không ghi thêm được');
+cps = (await u11.get(`/learn/${slugX}/lessons/${cxl.body.id}/package-status`)).body;
+ok(cps.totalSec === 150, 'thời lượng phiên lấy từ terminated', cps);
+const cmine = await cxr('GET', `/xapi/statements?${cqs({ registration: reg11 })}`);
+const cmv = cmine.body.statements?.map((x) => x.verb.id.split('/').pop());
+ok(cmine.status === 200 && ['launched', 'initialized', 'completed', 'passed', 'satisfied', 'terminated'].every((v) => cmv.includes(v)), 'đọc lại được statement của chính phiên: launched và satisfied do hệ thống ghi', cmv);
+ok((await u11.get(`/learn/${slugX}/grades`)).body.percent === 90 && (await u11.get(`/learn/${slugX}`)).body.completed === 1, 'điểm và tiến độ khóa tính cả bài cmi5');
+// Khóa cho công cụ bên ngoài
+ok((await gv.post('/admin/lrs/clients', { name: 'x', canRead: true, canWrite: true })).status === 403, 'giảng viên không tạo được khóa LRS');
+const ccli = (await admin.post('/admin/lrs/clients', { name: 'Công cụ mô phỏng', canRead: true, canWrite: true })).body;
+const ccliW = (await admin.post('/admin/lrs/clients', { name: 'Chỉ ghi', canRead: false, canWrite: true })).body;
+const cba = (c) => 'Basic ' + Buffer.from(`${c.key}:${c.secret}`).toString('base64');
+ok(ccli.key?.startsWith('lrs_') && ccli.secret?.length > 20 && !JSON.stringify((await admin.get('/admin/lrs')).body).includes(ccli.secret), 'tạo khóa LRS: mật khẩu chỉ hiện một lần');
+const extS = { actor: { mbox: 'mailto:hocvien@doitac.vn', name: 'Học viên đối tác' }, verb: { id: 'http://adlnet.gov/expapi/verbs/experienced', display: { 'vi-VN': 'đã xem' } }, object: { id: 'https://doitac.vn/bai/1' } };
+const ce1 = await cxr('POST', '/xapi/statements', { auth: cba(ccli), body: [extS, { ...extS, object: { id: 'https://doitac.vn/bai/2' } }] });
+ok(ce1.status === 200 && ce1.body.length === 2, 'công cụ ngoài ghi 2 statement');
+const csidX = '3f1b6a8e-0c4d-4c1e-9d0a-1f2e3d4c5b6a';
+ok((await cxr('PUT', `/xapi/statements?statementId=${csidX}`, { auth: cba(ccli), body: extS })).status === 204 && (await cxr('PUT', `/xapi/statements?statementId=${csidX}`, { auth: cba(ccli), body: extS })).status === 204, 'PUT theo statementId; gửi lại y hệt không lỗi');
+ok((await cxr('PUT', `/xapi/statements?statementId=${csidX}`, { auth: cba(ccli), body: { ...extS, object: { id: 'https://doitac.vn/khac' } } })).status === 409, 'cùng id khác nội dung: 409');
+const cbyV = await cxr('GET', `/xapi/statements?${cqs({ verb: 'http://adlnet.gov/expapi/verbs/experienced', agent: JSON.stringify({ mbox: 'mailto:hocvien@doitac.vn' }) })}`, { auth: cba(ccli) });
+ok(cbyV.body.statements.length === 3 && cbyV.body.statements.every((x) => x.authority?.name === 'Công cụ mô phỏng'), 'tìm statement theo động từ và người học; có authority', cbyV.body.statements.length);
+await cxr('POST', '/xapi/statements', { auth: cba(ccli), body: { actor: extS.actor, verb: { id: 'http://adlnet.gov/expapi/verbs/voided' }, object: { objectType: 'StatementRef', id: csidX } } });
+ok((await cxr('GET', `/xapi/statements?statementId=${csidX}`, { auth: cba(ccli) })).status === 404 && (await cxr('GET', `/xapi/statements?voidedStatementId=${csidX}`, { auth: cba(ccli) })).status === 200, 'hủy statement (voided): chỉ còn đọc theo voidedStatementId');
+ok((await cxr('GET', '/xapi/statements', { auth: cba(ccliW) })).status === 403, 'khóa chỉ ghi không đọc được');
+const csq = cqs({ activityId: 'https://doitac.vn/bai/1', agent: JSON.stringify(extS.actor), stateId: 'tien-do' });
+await cxr('PUT', `/xapi/activities/state?${csq}`, { auth: cba(ccli), body: { trang: 3 } });
+await cxr('POST', `/xapi/activities/state?${csq}`, { auth: cba(ccli), body: { diem: 7 } });
+ok(JSON.stringify((await cxr('GET', `/xapi/activities/state?${csq}`, { auth: cba(ccli) })).body) === '{"trang":3,"diem":7}', 'State API: ghi, gộp, đọc');
+await cxr('DELETE', `/xapi/activities/state?${csq}`, { auth: cba(ccli) });
+ok((await cxr('GET', `/xapi/activities/state?${csq}`, { auth: cba(ccli) })).status === 404, 'State API: xóa');
+ok((await cxr('GET', `/xapi/statements?registration=${reg11}`, { auth: cba(ccli) })).body.statements.length >= 6, 'khóa đọc được thấy statement của cmi5');
+await admin.post(`/admin/lrs/clients/${ccliW.id}/revoke`);
+ok((await cxr('POST', '/xapi/statements', { auth: cba(ccliW), body: extS })).status === 401, 'khóa đã thu hồi bị từ chối');
+ok((await cxr('GET', '/xapi/about', { auth: null, ver: false })).body.version.includes('1.0.3'), 'about trả phiên bản xAPI');
+ok(await waitFor(() => forwarded.some((f) => f.body.some((x) => x.verb?.id?.endsWith('/satisfied'))) && forwarded.some((f) => f.body.some((x) => x.object?.id?.includes('/xapi/activities/lesson/'))), 20000),
+  'worker chuyển nhật ký học tập và statement cmi5 sang LRS ngoài', forwarded.length);
+const cf0 = forwarded[0];
+ok(cf0 && cf0.auth === 'Basic ' + Buffer.from('k:s').toString('base64') && cf0.ver === '1.0.3' && !JSON.stringify(forwarded).includes('@demo.vn'), 'chuyển tiếp có xác thực, đúng phiên bản, không lộ email người học');
+const lrsInfo = (await admin.get('/admin/lrs')).body;
+ok(lrsInfo.statements >= 10 && lrsInfo.clients.length >= 2, 'trang quản trị LRS có số statement và danh sách khóa');
+fwdServer.close();
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

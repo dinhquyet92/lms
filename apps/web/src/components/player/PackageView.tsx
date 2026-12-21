@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ArrowRight, CircleCheck, CircleX, Maximize2 } from 'lucide-react';
 import { LessonBody } from './LessonExtras';
+import { api } from '@/lib/api';
 
 const STD: Record<string, string> = { SCORM12: 'SCORM 1.2', SCORM2004: 'SCORM 2004', CMI5: 'cmi5' };
 
@@ -28,6 +29,23 @@ export function PackageView({ slug, lesson, next }: { slug: string; lesson: any;
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, [p.contentOrigin, router]);
+  // cmi5: AU gửi kết quả thẳng về kho xAPI, trang học hỏi lại trạng thái định kỳ
+  useEffect(() => {
+    if (p.standard !== 'CMI5') return;
+    let stop = false;
+    const t = setInterval(async () => {
+      if (stop) return;
+      try {
+        const s = await api(`/learn/${slug}/lessons/${lesson.id}/package-status`);
+        setSt((old: any) => {
+          if (s.done && !old?.done) { setToast('Bài này đã được ghi nhận hoàn thành.'); router.refresh(); }
+          return s;
+        });
+        if (s.done) clearInterval(t);
+      } catch { /* thử lại lần sau */ }
+    }, 5000);
+    return () => { stop = true; clearInterval(t); };
+  }, [p.standard, slug, lesson.id, router]);
   const done = st?.done ?? (st ? st.success === 'passed' || (st.completion === 'completed' && st.success !== 'failed') : false);
   return (
     <div className="stack-lg">

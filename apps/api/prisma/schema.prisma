@@ -319,9 +319,12 @@ model LearningEvent {
   versionId  String?  @db.Uuid
   result     Json?
   createdAt  DateTime @default(now()) @db.Timestamptz
+  /// Đã chuyển sang LRS bên ngoài (XAPI_FORWARD_ENDPOINT) lúc nào; null là chưa
+  forwardedAt DateTime? @db.Timestamptz
 
   @@index([userId, createdAt])
   @@index([courseId, createdAt])
+  @@index([forwardedAt, createdAt])
 }
 
 model MediaAsset {
@@ -780,4 +783,51 @@ model PackageAttempt {
   updatedAt    DateTime @updatedAt @db.Timestamptz
   @@unique([userId, lessonId])
   @@index([courseId])
+}
+
+/// Statement xAPI nhận qua kho LRS của hệ thống (từ nội dung cmi5 hoặc công cụ bên ngoài có khóa).
+model XapiStatement {
+  id           String    @id @db.Uuid
+  statement    Json
+  verbId       String
+  activityId   String?
+  agentKey     String
+  registration String?   @db.Uuid
+  userId       String?   @db.Uuid
+  clientId     String?   @db.Uuid
+  voided       Boolean   @default(false)
+  stored       DateTime  @default(now()) @db.Timestamptz
+  forwardedAt  DateTime? @db.Timestamptz
+  @@index([activityId, stored])
+  @@index([registration, stored])
+  @@index([agentKey, stored])
+  @@index([stored])
+}
+
+/// Tài liệu trạng thái (State API) và hồ sơ người học (Agent Profile API) của LRS.
+model XapiDocument {
+  id           String   @id @db.Uuid
+  kind         String   // state | agent-profile
+  activityId   String   @default("")
+  agentKey     String
+  registration String   @default("")
+  docId        String
+  contentType  String
+  body         Bytes
+  updatedAt    DateTime @updatedAt @db.Timestamptz
+  @@unique([kind, activityId, agentKey, registration, docId])
+}
+
+/// Khóa cho công cụ bên ngoài gửi, đọc statement (HTTP Basic: key:secret).
+model LrsClient {
+  id          String    @id @db.Uuid
+  name        String
+  key         String    @unique
+  secretHash  String
+  canRead     Boolean   @default(false)
+  canWrite    Boolean   @default(true)
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  lastUsedAt  DateTime? @db.Timestamptz
+  revokedAt   DateTime? @db.Timestamptz
 }
