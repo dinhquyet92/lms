@@ -16,11 +16,15 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Hoàn thành bài do máy chủ quyết định: video phải xem thật đủ tỉ lệ giảng viên đặt (mặc định 90%, tua tới không được tính); bài đọc có thể đặt thời gian đọc tối thiểu.
 - Nhật ký học tập theo xAPI 1.0.3 (mở bài, hoàn thành, làm bài, đạt, chưa đạt), học viên tải được trong dữ liệu cá nhân.
 - Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
-- Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF.
+- Bài dạng gói SCORM 1.2, SCORM 2004 hoặc cmi5 chạy trong khung, giữ vị trí học lần sau.
+- Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF; mỗi chứng chỉ có huy hiệu số Open Badges 3.0 đã ký, tải về được.
 
 **Back-office** (ứng dụng riêng, cổng 3001, khi chạy thật đặt sau VPN)
 - Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
 - Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; bài kiểm tra 7 loại câu, xáo đề, điểm từng phần, rút đề từ ngân hàng câu hỏi theo nhãn và độ khó; ngân hàng câu hỏi nhập, xuất QTI 3.0 (nhận cả QTI 2.1) và Excel, thống kê tỉ lệ làm đúng; bài tập chấm theo tiêu chí; trọng số điểm, bài tiên quyết, học tuần tự, hẹn ngày mở chương, điểm tổng tối thiểu để nhận chứng chỉ; sổ điểm tải Excel; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
+- Học liệu theo chuẩn: tải gói SCORM 1.2, 2004, cmi5 vào bài; xuất, nhập khóa dạng Common Cartridge 1.3 (.imscc).
+- Kết nối LTI 1.3 Advantage: Moodle, Canvas, Blackboard nhúng khóa của LMS, giáo viên chọn khóa bằng Deep Linking, điểm tự gửi về sổ điểm của nền tảng, danh sách lớp đồng bộ.
+- Kho xAPI (LRS) 1.0.3 có khóa truy cập cho hệ thống bên ngoài; tùy chọn chuyển nhật ký học tập sang LRS khác.
 - Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
 - Chấm bài: chấm câu tự luận, chấm bài tập theo tiêu chí, giải quyết phúc khảo.
 - Hỏi đáp: trả lời câu hỏi của học viên.
@@ -76,14 +80,21 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/modules/commerce     đơn hàng, VNPay, chuyển khoản, VietQR, hoàn tiền, đối soát, hóa đơn
   src/modules/projects     dự án B2B, Excel, lời mời, mã kích hoạt, báo cáo
   src/modules/admin        tổng quan, người dùng, hỏi đáp, nhật ký, hộp thư mô phỏng
+  src/modules/assessment   ngân hàng câu hỏi, QTI, Excel, chấm tay, sổ điểm, phúc khảo
+  src/modules/packages     gói SCORM 1.2, 2004, cmi5: đọc gói, trang bọc API, lưu cmi
+  src/modules/xapi         kho xAPI (LRS), cmi5, chuyển sang LRS ngoài
+  src/modules/lti          LTI 1.3: OIDC, Deep Linking, AGS, NRPS
+  src/modules/cartridge    xuất, nhập Common Cartridge
+  src/modules/badges       huy hiệu Open Badges 3.0
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 210 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 379 bước qua HTTP
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
-deploy/nginx   cấu hình Nginx: trang học viên công khai, back-office chỉ mạng nội bộ
+apps/api/samples          gói SCORM 1.2 và cmi5 mẫu để thử
+deploy/nginx   cấu hình Nginx: trang học viên công khai, back-office chỉ mạng nội bộ, miền nội dung gói riêng
 Dockerfile     bốn image: api, worker, web, admin
 ```
 
@@ -129,6 +140,7 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 - `DEMO_MODE=on` bật cổng VNPay giả lập, nút đăng nhập tài khoản mẫu và dải "Bản demo" trên trang học viên. Mặc định tắt.
 - Khi `NODE_ENV=production` (các image Docker), API và worker dừng ngay lúc khởi động nếu thiếu `MEDIA_SIGNING_SECRET`, `MEDIA_MASTER_KEY`, `VNPAY_HASH_SECRET`, nếu khóa còn là giá trị mẫu, nếu chưa đặt `VNPAY_MODE`, hoặc nếu dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`. Tạo khóa bằng `openssl rand -hex 32`.
 - Khi có người học thật: tắt `DEMO_MODE`, không nạp dữ liệu mẫu (`db:seed` tạo các tài khoản mật khẩu `Demo@1234`), đặt `WEB_ORIGIN` là địa chỉ https.
+- `CONTENT_ORIGIN` là miền chạy nội dung gói SCORM, cmi5 và kho xAPI. Chạy thật phải là https và khác tên miền trang học, nếu không API dừng lúc khởi động, vì mã trong gói do bên ngoài soạn.
 - `MEDIA_MASTER_KEY` mã hóa khóa giải mã của từng video trong cơ sở dữ liệu. Cần sao lưu khóa này ở nơi an toàn: mất khóa thì phải chuyển mã lại toàn bộ video.
 
 ## Những gì đang giả lập
@@ -139,4 +151,4 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
 - **Tài khoản ngân hàng** trên mã VietQR là số mẫu.
 
-Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), SCORM, LTI, ứng dụng di động (ngoài giai đoạn đầu).
+Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), ứng dụng di động (ngoài giai đoạn đầu). SCORM, cmi5, LTI, Common Cartridge, Open Badges đã làm nhưng mới thử với nền tảng giả lập, chưa thử với Moodle hay Canvas thật.

@@ -69,5 +69,13 @@ export function assertRuntimeConfig() {
   }
   if (process.env.VNPAY_MODE === 'mock' && !demoMode()) problems.push('VNPAY_MODE=mock chỉ được dùng khi DEMO_MODE=on');
   if (!process.env.WEB_ORIGIN?.startsWith('https://') && !demoMode()) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
+  if (!demoMode()) {
+    // Gói SCORM, cmi5 chạy mã của bên thứ ba: phải ở miền khác trang học để không đọc được cookie phiên.
+    const content = process.env.CONTENT_ORIGIN ?? '';
+    let sameHost = true;
+    try { sameHost = new URL(content).hostname === new URL(process.env.WEB_ORIGIN ?? '').hostname; } catch { /* để kiểm tra bên dưới báo */ }
+    if (!content.startsWith('https://')) problems.push('CONTENT_ORIGIN phải là địa chỉ https:// của miền phục vụ nội dung gói (SCORM, cmi5)');
+    else if (sameHost) problems.push('CONTENT_ORIGIN phải là tên miền khác WEB_ORIGIN (ví dụ https://noidung.tenmien.vn)');
+  }
   if (problems.length) throw new Error(`Không khởi động được:\n- ${problems.join('\n- ')}`);
 }

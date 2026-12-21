@@ -58,10 +58,11 @@ openssl rand -hex 32
 | `VNPAY_MODE` | `sandbox` khi thử với VNPay, `production` khi bán thật |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | Do VNPay cấp |
 | `ADMIN_URL` | `https://quantri.example.vn` (nút "Trang quản trị" trên trang học viên) |
+| `CONTENT_ORIGIN` | `https://noidung.example.vn`. Miền phục vụ gói SCORM, cmi5 và kho xAPI. Phải là `https://` và khác tên miền của `WEB_ORIGIN`, vì mã trong gói do bên ngoài soạn |
 
-Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, hoặc `WEB_ORIGIN` không phải `https://`. Log ghi rõ khóa nào sai.
+Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, `WEB_ORIGIN` không phải `https://`, hoặc `CONTENT_ORIGIN` không phải `https://` hay trùng tên miền với `WEB_ORIGIN`. Log ghi rõ khóa nào sai.
 
-**Cất `MEDIA_MASTER_KEY` ở nơi an toàn, ngoài máy chủ.** Mất khóa này thì mọi video đã chuyển mã không phát được nữa, phải tải lên và chuyển mã lại.
+**Cất `MEDIA_MASTER_KEY` ở nơi an toàn, ngoài máy chủ.** Mất khóa này thì mọi video đã chuyển mã không phát được nữa, phải tải lên và chuyển mã lại. Khóa này cũng mã hóa khóa ký của hệ thống (dùng cho LTI và huy hiệu Open Badges); mất nó thì các nền tảng LTI và huy hiệu đã cấp không kiểm tra được chữ ký mới.
 
 ### Các biến khác
 
@@ -80,6 +81,8 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `INVOICE_ISSUE_AT` | `payment` | `payment`: xuất hóa đơn khi thanh toán; `completion`: khi học xong |
 | `HEARTBEAT_FLUSH_MS` | 30000 | Chu kỳ ghi tiến độ xem video từ Valkey xuống PostgreSQL |
 | `CERT_FONT`, `CERT_FONT_BOLD` | Trống | Đường dẫn phông TTF có tiếng Việt cho chứng chỉ; trống thì dùng DejaVu Sans |
+| `XAPI_FORWARD_ENDPOINT`, `XAPI_FORWARD_KEY`, `XAPI_FORWARD_SECRET` | Trống | Worker chuyển nhật ký học tập sang một LRS bên ngoài (Learning Locker, Veracity, SCORM Cloud...) bằng Basic auth. Trống thì không chuyển |
+| `XAPI_FORWARD_MS`, `LTI_GRADE_SYNC_MS` | 30000, 60000 | Chu kỳ chuyển nhật ký xAPI và gửi điểm về nền tảng LTI |
 
 ## 4. PostgreSQL
 
@@ -151,8 +154,8 @@ Các bước này đã chạy thử trên cơ sở dữ liệu trống ngày 20/
 
 Cấu hình mẫu ở `deploy/nginx/lms.conf`, đã gắn vào dịch vụ `nginx` trong compose.
 
-1. Đổi `hocvien.example.vn` và `quantri.example.vn` thành tên miền thật ở cả ba khối `server`.
-2. Đặt chứng chỉ vào `deploy/tls/`: `hocvien.crt`, `hocvien.key`, `quantri.crt`, `quantri.key`. Dùng chứng chỉ của đơn vị, hoặc Let's Encrypt: khối cổng 80 đã có sẵn đường dẫn `/.well-known/acme-challenge/` trỏ tới `/var/www/acme` (cần gắn thêm thư mục đó vào container nginx nếu dùng cách này).
+1. Đổi `hocvien.example.vn`, `quantri.example.vn` và `noidung.example.vn` thành tên miền thật ở cả bốn khối `server`. Tên miền nội dung phải trùng `CONTENT_ORIGIN`.
+2. Đặt chứng chỉ vào `deploy/tls/`: `hocvien.crt`, `hocvien.key`, `quantri.crt`, `quantri.key`, `noidung.crt`, `noidung.key`. Dùng chứng chỉ của đơn vị, hoặc Let's Encrypt: khối cổng 80 đã có sẵn đường dẫn `/.well-known/acme-challenge/` trỏ tới `/var/www/acme` (cần gắn thêm thư mục đó vào container nginx nếu dùng cách này).
 3. Back-office chỉ cho phép dải `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. Sửa các dòng `allow` cho khớp mạng nội bộ và dải VPN của bạn.
 4. Khi đã có dải IP do VNPay công bố, bỏ dấu `#` ở dòng `allow ... deny all;` trong khối `location = /api/payments/vnpay/ipn` và điền đúng các IP đó.
 
@@ -210,6 +213,8 @@ Khi nâng cấp cơ sở dữ liệu tạo từ bản trước ngày 20/12/2026 
 - Các khóa học cũ chưa có giảng viên phụ trách, nên chỉ quản trị sửa được. Quản trị vào từng khóa, thẻ **Thông tin và giá**, khung **Giảng viên phụ trách**, chọn người và bấm **Lưu**.
 - Worker tự chuyển khóa giải mã video cũ vào cơ sở dữ liệu (mã hóa bằng `MEDIA_MASTER_KEY`) khi khởi động. Phải đặt `MEDIA_MASTER_KEY` trước lần khởi động đó.
 
+Khi nâng cấp từ bản trước ngày 21/12/2026 (trước commit b1f66b4): `docker compose run --rm migrate` chạy thêm các migration học liệu theo chuẩn (giai đoạn 1 đến 3). Cần thêm `CONTENT_ORIGIN`, một tên miền nội dung trên Nginx và chứng chỉ của nó (mục 3 và mục 8) trước khi khởi động lại.
+
 ## 13. Sao lưu
 
 Mã chưa có việc sao lưu tự động. Cần lên lịch ở máy chủ những phần sau:
@@ -234,7 +239,9 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 5. Gắn video vào bài, xuất bản, mở bằng tài khoản học viên: video phát được, có hình mờ email.
 6. Mua thử một khóa qua VNPay sandbox: đơn chuyển sang Đã thanh toán và khóa học mở ngay.
 7. Tạo đơn chuyển khoản: mã VietQR hiện đúng tài khoản thật; kế toán bấm **Xác nhận nhận tiền** thì khóa mở.
-8. Học xong một khóa ngắn: chứng chỉ PDF được cấp và gửi email.
+8. Học xong một khóa ngắn: chứng chỉ PDF được cấp và gửi email. Trang xác minh chứng chỉ có huy hiệu, bấm **Tải huy hiệu đã ký** tải được tệp.
+9. Tải gói mẫu `apps/api/samples/mat-khau-scorm12.zip` vào một bài loại **Gói SCORM, cmi5**, xuất bản, mở bằng tài khoản học viên: nội dung hiện trong khung, học xong thì bài được đánh dấu hoàn thành.
+10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI.
 
 ## 15. Chưa có trong mã
 
