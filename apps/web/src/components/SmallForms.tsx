@@ -6,7 +6,7 @@ import { CircleCheck, KeyRound, Mail } from 'lucide-react';
 import { date } from '@lms/ui/format';
 import { api } from '@/lib/api';
 
-export function ActivateForm() {
+export function ActivateForm({ demo = false }: { demo?: boolean }) {
   const [code, setCode] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<any>(null);
@@ -33,7 +33,7 @@ export function ActivateForm() {
           {err && <div className="notice notice-bad" style={{ marginBottom: 16 }}>{err}</div>}
           <div className="field"><label className="label" htmlFor="code">Mã kích hoạt</label>
             <input id="code" className="input" style={{ fontSize: 18, letterSpacing: '.08em', textTransform: 'uppercase', fontFamily: 'ui-monospace, Menlo, monospace' }} placeholder="XXXX-XXXX-XXXX-XXXX" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
-            <div className="hint">Bản demo: thử ABCD-EFGH-JKLM-2028. Mỗi mã dùng một lần.</div></div>
+            <div className="hint">{demo ? 'Bản demo: thử ABCD-EFGH-JKLM-2028. ' : ''}Mỗi mã dùng một lần.</div></div>
           <button className="btn btn-lg btn-block" disabled={busy || code.replace(/[^a-z0-9]/gi, '').length < 12}>Kích hoạt</button>
         </form>
       )}

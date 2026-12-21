@@ -8,7 +8,7 @@ import { vnd } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { categoryIcon } from './categoryIcon';
 
-export function CheckoutForm({ course, email }: { course: any; email: string }) {
+export function CheckoutForm({ course, email, demo = false }: { course: any; email: string; demo?: boolean }) {
   const router = useRouter();
   const [method, setMethod] = useState<'VNPAY' | 'BANK_TRANSFER'>('VNPAY');
   const [code, setCode] = useState('');
@@ -82,7 +82,8 @@ export function CheckoutForm({ course, email }: { course: any; email: string }) 
               <button className="btn btn-ghost btn-sm" style={{ height: 36 }} onClick={apply} disabled={!code}>Áp dụng</button>
             </div>
             {couponErr && <div className="hint" style={{ color: 'var(--bad)' }}>{couponErr}</div>}
-            <div className="hint">Mã thử: GIAM20 giảm 20%, TANG100 tặng 100%</div>
+            {/* Mã thử chỉ có trong dữ liệu mẫu, chỉ hiện khi DEMO_MODE=on */}
+            {demo && <div className="hint">Mã thử: GIAM20 giảm 20%, TANG100 tặng 100%</div>}
           </div>
           <button className="btn btn-lg btn-block" style={{ marginTop: 16 }} disabled={busy} onClick={pay}>
             {busy ? <span className="spinner" /> : free ? 'Nhận khóa học' : method === 'VNPAY' ? `Thanh toán ${vnd(q.totalVnd)}` : 'Tạo đơn chuyển khoản'}

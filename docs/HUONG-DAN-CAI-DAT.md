@@ -1,6 +1,6 @@
 # Hướng dẫn cài đặt LMS lên hạ tầng thật
 
-Cập nhật 20/12/2026, theo mã ở nhánh `main` (commit ced3ed1). Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
+Cập nhật 21/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
 
 > Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) đã được viết nhưng chưa từng được dựng và chạy thử trên máy có Docker. Bộ kiểm thử đầu-cuối chạy trên tiến trình Node trực tiếp. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
 
@@ -227,7 +227,7 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 
 ## 14. Kiểm tra sau khi cài
 
-1. `https://hocvien.example.vn` mở được, không còn dải "Bản demo" ở đầu trang.
+1. `https://hocvien.example.vn` mở được, không còn dải "Bản demo" ở đầu trang, và trang thanh toán, trang nhập mã kích hoạt không còn gợi ý mã thử.
 2. Từ ngoài mạng nội bộ, `https://quantri.example.vn` bị chặn (403).
 3. Quản trị đăng nhập được, tạo một khóa học thử.
 4. Giảng viên tải một video ngắn lên Thư viện video; trạng thái chuyển sang **Sẵn sàng** sau vài phút.
@@ -247,4 +247,3 @@ Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn b�
 - Sao lưu tự động (mục 13).
 - Nhà cung cấp hóa đơn điện tử thật (mục 11).
 - Quên mật khẩu, đổi mật khẩu, xác minh email. Người dùng quên mật khẩu hiện chưa tự lấy lại được.
-- Trang thanh toán (dòng "Mã thử: GIAM20 ...") và trang nhập mã kích hoạt (dòng "Bản demo: thử ABCD-...") vẫn hiện gợi ý mã thử kể cả khi tắt `DEMO_MODE`. Nên sửa trước khi mở cho người học thật.
