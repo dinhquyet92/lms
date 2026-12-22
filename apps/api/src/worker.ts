@@ -11,6 +11,7 @@ import { assertRuntimeConfig } from './common/config.js';
 import { forwardXapi } from './modules/xapi/forward.js';
 import { syncLtiGrades } from './modules/lti/services.js';
 import { expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
+import { WORKER_BEAT_KEY } from './common/redis.service.js';
 
 assertRuntimeConfig();
 
@@ -32,13 +33,14 @@ const media = new Queue('media', { connection }); // chuyển mã nặng: hàng 
 async function relayOnce() {
   // SKIP LOCKED: chạy nhiều worker cùng lúc cũng không lấy trùng dòng
   const batch = await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: string; type: string; payload: unknown }[]>`
-      SELECT id, type, payload FROM "OutboxEvent"
-      WHERE "publishedAt" IS NULL ORDER BY "createdAt" LIMIT 50 FOR UPDATE SKIP LOCKED`;
+    const rows = await tx.$queryRaw<{ id: string; type: string; payload: unknown; attempts: number }[]>`
+      SELECT id, type, payload, attempts FROM "OutboxEvent"
+      WHERE "publishedAt" IS NULL AND "processedAt" IS NULL AND "deadAt" IS NULL ORDER BY "createdAt" LIMIT 50 FOR UPDATE SKIP LOCKED`;
     for (const r of rows) {
       const q = r.type === 'MediaUploaded' ? media : events;
+      // Mã việc kèm số lần phát, để phát lại một sự kiện (sau khi mất hàng đợi hay khi quản trị bấm Chạy lại) không bị BullMQ bỏ qua vì trùng mã
       await q.add(r.type, { id: r.id, type: r.type, payload: r.payload }, {
-        jobId: r.id, attempts: 8, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 1000,
+        jobId: `${r.id}-${r.attempts + 1}`, attempts: JOB_ATTEMPTS, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 1000, removeOnFail: 5000,
       });
     }
     if (rows.length) {
@@ -49,19 +51,51 @@ async function relayOnce() {
   if (batch) log.log(`Relay: đã đẩy ${batch} sự kiện vào hàng đợi`);
 }
 
-const run = (job: any) => handleEvent(prisma, enroll, job.data);
-new Worker('domain-events', run, { connection, concurrency: 4 }).on('failed', (job, err) => log.error(`Job ${job?.id} lỗi: ${err.message}`));
-new Worker('media', run, { connection, concurrency: 1, lockDuration: 30 * 60_000 }).on('failed', (job, err) => log.error(`Media ${job?.id} lỗi: ${err.message}`));
+const JOB_ATTEMPTS = Math.max(1, Number(process.env.JOB_ATTEMPTS ?? 8));
+/** Chạy bộ xử lý; xong thì đánh dấu sự kiện đã xử lý (chỉ khi đó mới coi là xong, không phải lúc đẩy vào hàng đợi). */
+const run = async (job: any) => {
+  await handleEvent(prisma, enroll, job.data);
+  await prisma.outboxEvent.update({ where: { id: job.data.id }, data: { processedAt: new Date(), lastError: null } }).catch(() => {});
+};
+/** Lỗi đủ số lần thử: chuyển vào hàng chờ lỗi (deadAt) để quản trị xem lỗi và bấm Chạy lại. */
+const onFailed = (label: string) => async (job: any, err: Error) => {
+  log.error(`${label} ${job?.id} lỗi (lần ${job?.attemptsMade}): ${err.message}`);
+  if (!job?.data?.id) return;
+  const dead = (job.attemptsMade ?? 0) >= (job.opts?.attempts ?? JOB_ATTEMPTS);
+  await prisma.outboxEvent.update({
+    where: { id: job.data.id },
+    data: { lastError: String(err.message).slice(0, 1000), ...(dead ? { deadAt: new Date() } : {}) },
+  }).catch(() => {});
+  if (dead) log.error(`${label} ${job.data.type} ${job.data.id}: hết ${JOB_ATTEMPTS} lần thử, chuyển vào hàng chờ lỗi`);
+};
+new Worker('domain-events', run, { connection, concurrency: 4 }).on('failed', onFailed('Job'));
+new Worker('media', run, { connection, concurrency: 1, lockDuration: 30 * 60_000 }).on('failed', onFailed('Media'));
+
+/**
+ * Sự kiện đã đẩy vào hàng đợi lâu mà chưa xử lý xong, chưa vào hàng chờ lỗi (Valkey mất dữ liệu, việc bị xóa):
+ * phát lại. Bộ xử lý chạy đúng một lần nhờ ProcessedEvent nên phát lại không sinh trùng.
+ */
+async function republishStuck() {
+  const r = await prisma.$executeRaw`UPDATE "OutboxEvent" SET "publishedAt" = NULL
+    WHERE "processedAt" IS NULL AND "deadAt" IS NULL AND "publishedAt" IS NOT NULL
+      AND "publishedAt" < now() - (CASE WHEN type = 'MediaUploaded' THEN interval '90 minutes' ELSE interval '20 minutes' END)`;
+  if (r) log.warn(`Phát lại ${r} sự kiện bị kẹt trong hàng đợi`);
+}
+
+/** Nhịp sống của worker: API đọc khóa này để cảnh báo trên trang quản trị khi worker im lặng. */
+const beat = () => redis.set(WORKER_BEAT_KEY, new Date().toISOString(), 'EX', 180);
 
 const vnDate = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
-/** Mỗi sáng sau 6 giờ (giờ Việt Nam) đối soát ngày hôm trước, nếu chưa chạy. */
+/** Mỗi sáng sau 6 giờ (giờ Việt Nam) đối soát ngày hôm trước; ngày nào trong 7 ngày gần nhất bị lỡ (worker dừng) thì chạy bù. */
 async function dailyReconcile() {
   const nowVn = new Date(Date.now() + 7 * 3600_000);
   if (nowVn.getUTCHours() < 6) return;
-  const y = vnDate(new Date(Date.now() - 86400_000));
-  if (await prisma.reconciliationRun.findFirst({ where: { forDate: y } })) return;
-  const r = await commerce.reconcile(y);
-  log.log(`Đối soát VNPay ${y}: ${r.checked} đơn, lệch ${r.mismatched}`);
+  for (let back = 7; back >= 1; back--) {
+    const y = vnDate(new Date(Date.now() - back * 86400_000));
+    if (await prisma.reconciliationRun.findFirst({ where: { forDate: y } })) continue;
+    const r = await commerce.reconcile(y);
+    log.log(`Đối soát VNPay ${y}: ${r.checked} đơn, lệch ${r.mismatched}`);
+  }
 }
 
 const every = (ms: number, fn: () => Promise<unknown>) => {
@@ -82,6 +116,8 @@ every(Number(process.env.HEARTBEAT_FLUSH_MS ?? 30_000), () => flushHeartbeats(pr
 every(60_000, () => commerce.expireOrders());
 every(60 * 60_000, () => expireProjects(prisma));
 every(10 * 60_000, dailyReconcile);
+every(5 * 60_000, republishStuck);
+every(30_000, beat);
 every(Number(process.env.XAPI_FORWARD_MS ?? 30_000), () => forwardXapi(prisma, log));
 every(Number(process.env.LTI_GRADE_SYNC_MS ?? 60_000), () => syncLtiGrades(prisma, log));
 log.log('Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ');

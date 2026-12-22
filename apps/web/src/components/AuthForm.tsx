@@ -26,6 +26,8 @@ export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 're
   // Tài khoản đã bật xác thực hai lớp: bước 2 nhập mã từ ứng dụng xác thực
   const [ticket, setTicket] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  // Đăng ký xong: không đăng nhập ngay, chờ người dùng mở liên kết xác minh trong email
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const done = (r: { role?: string }) => {
     const next = safeNext(sp.get('next'));
     if (!next && r.role && r.role !== 'LEARNER') { window.location.href = adminUrl; return; }
@@ -34,8 +36,9 @@ export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 're
   const submit = async (data = f) => {
     setBusy(true); setErr(null);
     try {
-      const r = await api<{ role?: string; mfa?: string; ticket?: string }>(`/auth/${mode}`, { body: mode === 'login' ? { email: data.email, password: data.password } : data });
+      const r = await api<{ role?: string; mfa?: string; ticket?: string; checkEmail?: boolean }>(`/auth/${mode}`, { body: mode === 'login' ? { email: data.email, password: data.password } : data });
       if (r.mfa && r.ticket) { setTicket(r.ticket); setBusy(false); return; }
+      if (r.checkEmail) { setSentTo(data.email.trim()); setBusy(false); return; }
       done(r);
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
@@ -45,12 +48,24 @@ export function AuthForm({ mode, adminUrl, demo = false }: { mode: 'login' | 're
     catch (e: any) { setErr(e.message); setBusy(false); if (/đăng nhập lại|hết hạn/.test(e.message)) { setTicket(null); setCode(''); } }
   };
   const q = sp.toString() ? `?${sp}` : '';
+  if (sentTo) return (
+    <div className="auth-wrap">
+      <div className="auth-card card card-pad">
+        <h1 style={{ fontSize: 26 }}>Kiểm tra hộp thư của bạn</h1>
+        <div className="notice notice-ok" style={{ margin: '16px 0' }} role="status">
+          Chúng tôi đã gửi thư tới {sentTo}. Mở liên kết trong thư để xác minh email và vào học. Không thấy thư thì xem cả mục thư rác.
+        </div>
+        <p className="small muted">Nếu email này đã có tài khoản, thư sẽ hướng dẫn bạn đăng nhập hoặc đặt lại mật khẩu.</p>
+        <p className="small" style={{ marginTop: 16 }}><Link href={`/login${q}`}>Đã xác minh? Đăng nhập</Link></p>
+      </div>
+    </div>
+  );
   return (
     <div className="auth-wrap">
       <div className="auth-card stack-lg">
         <div className="card card-pad">
           <h1 style={{ fontSize: 26 }}>{mode === 'login' ? 'Chào mừng bạn trở lại' : 'Tạo tài khoản miễn phí'}</h1>
-          <p className="muted" style={{ margin: '6px 0 20px' }}>{mode === 'login' ? 'Đăng nhập để tiếp tục học.' : 'Học thử các khóa miễn phí ngay sau khi đăng ký.'}</p>
+          <p className="muted" style={{ margin: '6px 0 20px' }}>{mode === 'login' ? 'Đăng nhập để tiếp tục học.' : 'Đăng ký, mở liên kết xác minh trong email, rồi học thử các khóa miễn phí.'}</p>
           {err && <div className="notice notice-bad" style={{ marginBottom: 16 }} role="alert">{err}</div>}
           {sp.get('done') === 'reset' && !err && <div className="notice notice-ok" style={{ marginBottom: 16 }}>Đã đặt mật khẩu mới. Hãy đăng nhập lại.</div>}
           {ticket ? (

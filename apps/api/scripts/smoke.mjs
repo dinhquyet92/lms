@@ -18,9 +18,9 @@ const waitFor = async (fn, ms = 15000) => { const t = Date.now(); while (Date.no
 
 // Mỗi "người dùng" đi qua một địa chỉ IP riêng (API tin X-Forwarded-For từ proxy nội bộ, như khi đứng sau Nginx)
 let ipSeq = 10;
-function client() {
+function client(fixedIp) {
   let cookie = '';
-  const ip = `10.9.${Math.floor(ipSeq / 250)}.${ipSeq++ % 250}`;
+  const ip = fixedIp ?? `10.9.${Math.floor(ipSeq / 250)}.${ipSeq++ % 250}`;
   const call = async (method, path, body, { csrf = true, raw = false, form } = {}) => {
     const headers = { cookie, 'x-forwarded-for': ip };
     if (csrf) headers['x-lms-csrf'] = '1';
@@ -44,13 +44,33 @@ async function login(email, password = 'Demo@1234') {
   if (r.status !== 201) throw new Error('Đăng nhập lỗi ' + email + JSON.stringify(r.body));
   return c;
 }
+/** Đăng ký không đăng nhập ngay: lấy liên kết xác minh trong hộp thư mô phỏng rồi mở, mở xong là đăng nhập. */
+let mailAdmin = null;
+async function verifyByMail(c, email) {
+  mailAdmin ??= await login('admin@demo.vn');
+  let m;
+  await waitFor(async () => (m = (await mailAdmin.get(`/admin/mailbox?to=${encodeURIComponent(email)}`)).body.find((x) => /verify-email\//.test(x.body))), 20000);
+  const tok = m?.body.match(/verify-email\/([A-Za-z0-9_-]+)/)?.[1];
+  const r = tok ? await c.post(`/auth/verify-email/${tok}`) : { status: 0, body: 'không có thư xác minh' };
+  if (r.status !== 201 || !r.body.signedIn) throw new Error('Xác minh email lỗi ' + email + JSON.stringify(r.body));
+}
 async function newLearner(name = 'Người học') {
   const c = client();
   const email = `t${Date.now()}${Math.floor(Math.random() * 1e4)}@demo.vn`;
-  const r = await c.post('/auth/register', { email, fullName: name, password: 'MatKhau@123' });
-  if (r.status !== 201) throw new Error('Đăng ký lỗi ' + JSON.stringify(r.body));
+  const r = await c.post('/auth/register', { email, fullName: name, password: 'HocTot#2026' });
+  if (r.status !== 201 || !r.body.checkEmail) throw new Error('Đăng ký lỗi ' + JSON.stringify(r.body));
+  await verifyByMail(c, email);
   c.email = email;
   return c;
+}
+/** Chuyển khoản: kế toán ghi nhận số tiền và mã giao dịch ngân hàng, quản trị duyệt. */
+let bankSeq = 0;
+async function payByTransfer(code) {
+  const o = (await acc.get('/admin/orders?method=BANK_TRANSFER')).body.find((x) => x.code === code);
+  const c1 = await acc.post(`/admin/orders/${o.id}/confirm-transfer`, { amountVnd: Number(o.totalVnd), bankRef: `FT${Date.now()}${bankSeq++}`, note: 'Đã đối chiếu sao kê' });
+  const c2 = await admin.post(`/admin/orders/${o.id}/approve-transfer`);
+  if (c1.status !== 201 || c2.status !== 201) throw new Error('Xác nhận chuyển khoản lỗi ' + JSON.stringify([c1.body, c2.body]));
+  return o;
 }
 /**
  * Xem video theo thời gian thực: máy chủ chỉ tính đoạn đã xem khi vị trí tiến lên không nhanh hơn 2 lần thời gian trôi qua.
@@ -200,8 +220,16 @@ ok(o3d.body.bank?.qrDataUrl?.startsWith('data:image/png;base64,'), 'có mã Viet
 ok((await u2.get('/admin/orders')).status === 403, 'người học không vào được back-office');
 const target = (await acc.get('/admin/orders?status=PENDING&method=BANK_TRANSFER')).body.find((x) => x.code === o3.body.code);
 ok(!!target, 'kế toán thấy đơn chờ xác nhận');
-ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, { note: 'Đã nhận tiền' })).status === 201, 'kế toán xác nhận');
-ok((await acc.post(`/admin/orders/${target.id}/confirm-transfer`, {})).status === 409, 'xác nhận lần hai bị chặn');
+const cfPath = `/admin/orders/${target.id}/confirm-transfer`;
+const bank7 = `FT${Date.now()}`;
+ok((await acc.post(cfPath, { note: 'Đã nhận tiền' })).status === 400, 'thiếu số tiền và mã giao dịch ngân hàng thì không xác nhận được');
+ok((await acc.post(cfPath, { amountVnd: 100000, bankRef: bank7 })).status === 400, 'số tiền nhận khác số tiền đơn bị từ chối');
+const cf7 = await acc.post(cfPath, { amountVnd: Number(target.totalVnd), bankRef: bank7, note: 'Đã đối chiếu sao kê' });
+ok(cf7.status === 201 && cf7.body.status === 'AWAITING_APPROVAL', 'kế toán ghi nhận tiền về: chờ người thứ hai duyệt', cf7.body);
+ok(!(await u2.get(`/orders/${o3.body.code}`)).body.accessGranted, 'chưa duyệt thì chưa mở khóa học');
+ok((await acc.post(`/admin/orders/${target.id}/approve-transfer`)).status === 403, 'người ghi nhận không tự duyệt');
+ok((await admin.post(`/admin/orders/${target.id}/approve-transfer`)).status === 201, 'một người khác (quản trị) duyệt');
+ok((await acc.post(cfPath, { amountVnd: Number(target.totalVnd), bankRef: bank7 })).status === 409, 'xác nhận lần hai bị chặn');
 ok(await waitFor(async () => (await u2.get(`/orders/${o3.body.code}`)).body.accessGranted), 'cấp quyền sau khi kế toán xác nhận');
 
 console.log('8. Đối soát VNPay');
@@ -291,7 +319,7 @@ const req = (await admin.get('/admin/data-requests')).body.find((r) => r.id === 
 ok(req?.status === 'OPEN', 'quản trị thấy yêu cầu');
 ok((await admin.post(`/admin/data-requests/${dr.body.id}/complete`)).status === 201, 'quản trị ẩn danh hóa tài khoản');
 ok((await u5.get('/me/courses')).status === 401, 'phiên của tài khoản đã xóa hết hiệu lực');
-ok((await client().post('/auth/login', { email: u5.email, password: 'MatKhau@123' })).status === 401, 'không đăng nhập lại được');
+ok((await client().post('/auth/login', { email: u5.email, password: 'HocTot#2026' })).status === 401, 'không đăng nhập lại được');
 ok(!(await admin.get('/admin/users')).body.some((x) => x.email === u5.email), 'email thật không còn trong hệ thống');
 
 console.log('14. Dự án doanh nghiệp: mã kích hoạt');
@@ -316,7 +344,7 @@ ok(await waitFor(async () => (await admin.get('/admin/mailbox')).body.some((m) =
 const mail = (await admin.get('/admin/mailbox')).body.find((m) => m.to === 'moi1@abc.vn');
 const setupToken = mail?.body.match(/setup\/([\w-]+)/)?.[1];
 const nv = client();
-ok((await nv.post(`/auth/setup/${setupToken}`, { password: 'MatKhau@123' })).status === 201, 'nhân viên nhập từ Excel đặt mật khẩu qua link email');
+ok((await nv.post(`/auth/setup/${setupToken}`, { password: 'HocTot#2026' })).status === 201, 'nhân viên nhập từ Excel đặt mật khẩu qua link email');
 ok((await nv.get('/me/courses')).body.length === 2, 'và thấy 2 khóa của dự án');
 const codes = await admin.post(`/admin/projects/${pid}/codes`, { count: 3 });
 ok(codes.body.codes.length === 3 && /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/.test(codes.body.codes[0]), 'sinh 3 mã kích hoạt 16 ký tự');
@@ -334,7 +362,7 @@ ok((await gv.get('/admin/users')).status === 403, 'giảng viên không quản l
 const invMail = (await admin.get('/admin/mailbox')).body.find((m) => m.to === 'loimoi@abc.vn');
 const invToken = invMail.body.match(/invite\/([\w-]+)/)[1];
 ok((await u4.post(`/invites/${invToken}/accept`)).status === 403, 'người khác không dùng được lời mời');
-const lm = client(); await lm.post('/auth/register', { email: 'loimoi@abc.vn', fullName: 'Người được mời', password: 'MatKhau@123' });
+const lm = client(); await lm.post('/auth/register', { email: 'loimoi@abc.vn', fullName: 'Người được mời', password: 'HocTot#2026' }); await verifyByMail(lm, 'loimoi@abc.vn');
 ok((await lm.post(`/invites/${invToken}/accept`)).status === 201, 'đúng người: nhận lời mời, được cấp quyền');
 
 console.log('16. Bảng điều khiển, nhật ký');
@@ -360,8 +388,8 @@ ok(!walk(join(process.cwd(), 'storage', 'hls')).includes('enc.key'), 'kho file k
 
 // Tài khoản do đơn vị tạo sẵn: người lạ không đăng ký chiếm được
 const thief = client();
-const steal = await thief.post('/auth/register', { email: 'moi2@abc.vn', fullName: 'Người lạ', password: 'MatKhau@123' });
-ok(steal.status === 409, 'đăng ký bằng email nhân viên đã nhập từ Excel bị từ chối', steal.body);
+const steal = await thief.post('/auth/register', { email: 'moi2@abc.vn', fullName: 'Người lạ', password: 'HocTot#2026' });
+ok(steal.status === 201 && steal.body.checkEmail, 'đăng ký bằng email nhân viên đã nhập từ Excel: trả lời chung, không tạo được tài khoản', steal.body);
 ok((await thief.get('/me/courses')).status === 401, 'người lạ không có phiên, không thấy khóa của dự án');
 ok((await nv.post(`/auth/setup/${setupToken}`, { password: 'MatKhau@456' })).status === 400, 'liên kết đặt mật khẩu chỉ dùng một lần');
 
@@ -380,7 +408,7 @@ ok((await gv.patch(`/admin/lessons/${l1.body.id}`, { title: 'Sửa bài đã xó
 const gv2New = await newLearner('Giảng viên Hai');
 const gv2Id = (await admin.get(`/admin/users?q=${encodeURIComponent(gv2New.email)}`)).body[0].id;
 ok((await admin.patch(`/admin/users/${gv2Id}/role`, { role: 'INSTRUCTOR' })).status === 200, 'quản trị cấp vai trò giảng viên');
-const gv2 = await login(gv2New.email, 'MatKhau@123'); // đổi vai trò thì phải đăng nhập lại
+const gv2 = await login(gv2New.email, 'HocTot#2026'); // đổi vai trò thì phải đăng nhập lại
 ok(!(await gv2.get('/admin/courses')).body.some((c) => c.id === cid), 'giảng viên khác không thấy khóa của người khác trong danh sách');
 ok((await gv2.get(`/admin/courses/${cid}`)).status === 403, 'giảng viên khác không mở được trình soạn khóa của người khác');
 ok((await gv2.patch(`/admin/courses/${cid}`, { title: 'Bị sửa trộm' })).status === 403, 'giảng viên khác không sửa được thông tin khóa');
@@ -1153,7 +1181,7 @@ const totp = (secret, offset = 0) => { const c = Buffer.alloc(8); c.writeBigUInt
 const st27 = await newLearner('Nhân viên bảo mật');
 const st27id = (await admin.get(`/admin/users?q=${encodeURIComponent(st27.email)}`)).body[0].id;
 await admin.patch(`/admin/users/${st27id}/role`, { role: 'INSTRUCTOR' });
-const s27 = await login(st27.email, 'MatKhau@123');
+const s27 = await login(st27.email, 'HocTot#2026');
 const me27 = (await s27.get('/auth/me')).body;
 ok(me27.mfa && me27.mfa.enabled === false && me27.mfa.required === false && (await s27.get('/admin/courses')).status === 200, 'chưa bật TOTP: máy lập trình (STAFF_MFA optional) vẫn vào được', me27.mfa);
 const setup27 = await s27.post('/auth/totp/setup');
@@ -1163,34 +1191,38 @@ ok((await s27.post('/auth/totp/enable', { code: totp(setup27.body.secret) })).st
 ok((await s27.get('/auth/me')).body.mfa.enabled && (await s27.get('/auth/me')).body.mfa.verified, 'phiên hiện tại tính là đã xác thực');
 ok((await s27.post('/auth/totp/setup')).status === 409, 'đã bật thì không tạo khóa mới được (phải nhờ quản trị đặt lại)');
 const c27 = client();
-const l27 = await c27.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+const l27 = await c27.post('/auth/login', { email: st27.email, password: 'HocTot#2026' });
 ok(l27.status === 201 && l27.body.mfa === 'totp' && l27.body.ticket && !(await c27.get('/auth/me')).body.user, 'đã bật TOTP: đăng nhập trả vé bước 2, chưa tạo phiên', l27.body);
 ok((await c27.post('/auth/login/totp', { ticket: l27.body.ticket, code: '123456' })).status === 401, 'mã sai ở bước 2 bị từ chối');
 const code27 = totp(setup27.body.secret, 1);
 ok((await c27.post('/auth/login/totp', { ticket: l27.body.ticket, code: code27 })).status === 201 && (await c27.get('/admin/courses')).status === 200, 'nhập đúng mã thì vào được back-office');
 const c27b = client();
-const l27b = await c27b.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+const l27b = await c27b.post('/auth/login', { email: st27.email, password: 'HocTot#2026' });
 ok((await c27b.post('/auth/login/totp', { ticket: l27b.body.ticket, code: code27 })).status === 401, 'mã đã dùng không dùng lại được');
 const c27c = client();
-const l27c = await c27c.post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+const l27c = await c27c.post('/auth/login', { email: st27.email, password: 'HocTot#2026' });
 for (let i = 0; i < 4; i++) await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: '111111' });
 const last27 = await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: '111111' });
 ok(last27.status === 401 && (await c27c.post('/auth/login/totp', { ticket: l27c.body.ticket, code: totp(setup27.body.secret, 1) })).status === 401, 'sai 5 lần thì vé đăng nhập bị hủy');
 ok((await s27.post(`/admin/users/${st27id}/totp-reset`)).status === 403, 'giảng viên không đặt lại TOTP được');
 ok((await admin.post(`/admin/users/${(await admin.get('/auth/me')).body.user.id}/totp-reset`)).status === 403, 'quản trị không tự đặt lại TOTP của mình');
 ok((await admin.post(`/admin/users/${st27id}/totp-reset`)).status === 201 && !(await c27.get('/auth/me')).body.user, 'quản trị đặt lại TOTP: người đó bị đăng xuất mọi thiết bị');
-const l27d = await client().post('/auth/login', { email: st27.email, password: 'MatKhau@123' });
+const l27d = await client().post('/auth/login', { email: st27.email, password: 'HocTot#2026' });
 ok(l27d.status === 201 && !l27d.body.mfa, 'sau khi đặt lại, đăng nhập không cần mã (phải bật lại)');
 ok((await admin.get('/admin/audit')).body.some((x) => x.action === 'auth.totp_reset' && x.entityId === st27id), 'ghi nhật ký đặt lại TOTP');
 
 // c) Xác minh email
 const mailTo = async (to, re) => { let m; await waitFor(async () => (m = (await admin.get('/admin/mailbox')).body.find((x) => x.to === to && re.test(x.subject + x.body)))); return m; };
-const v27 = await newLearner('Người cần xác minh');
-ok((await v27.get('/auth/me')).body.mfa.emailVerified === false, 'tài khoản mới đăng ký chưa xác minh email');
-const vm = await mailTo(v27.email, /verify-email\//);
+const v27 = client(); const v27mail = `xm${Date.now()}@demo.vn`;
+const reg27 = await v27.post('/auth/register', { email: v27mail, fullName: 'Người cần xác minh', password: 'HocTot#2026' });
+ok(reg27.status === 201 && reg27.body.checkEmail && !(await v27.get('/auth/me')).body.user, 'đăng ký xong chưa đăng nhập, chờ xác minh email');
+const l27u = await client().post('/auth/login', { email: v27mail, password: 'HocTot#2026' });
+ok(l27u.status === 401 && /xác minh/.test(l27u.body.message), 'chưa xác minh email thì chưa đăng nhập được (trả lời như sai mật khẩu)', l27u.body);
+const vm = await mailTo(v27mail, /verify-email\//);
 const vtok = vm?.body.match(/verify-email\/([A-Za-z0-9_-]+)/)?.[1];
 ok(!!vtok, 'đăng ký gửi email xác minh');
-ok((await anon.post(`/auth/verify-email/${vtok}`)).status === 201 && (await v27.get('/auth/me')).body.mfa.emailVerified === true, 'mở liên kết thì email được xác minh');
+const vr27 = await v27.post(`/auth/verify-email/${vtok}`);
+ok(vr27.status === 201 && vr27.body.signedIn && (await v27.get('/auth/me')).body.mfa.emailVerified === true, 'mở liên kết thì email được xác minh và đăng nhập luôn');
 ok((await anon.post(`/auth/verify-email/${vtok}`)).status === 400, 'liên kết xác minh chỉ dùng một lần');
 
 // d) Chiếm trước tài khoản bằng email nhân viên: đơn vị nhập Excel thì tài khoản chưa xác minh bị lấy lại cho chủ hộp thư
@@ -1211,7 +1243,7 @@ ok(!!stok && (await real.post(`/auth/setup/${stok}`, { password: 'ThatSu@123' })
 
 // e) Quên mật khẩu, đổi mật khẩu
 const f27 = await newLearner('Người quên mật khẩu');
-const f27b = await login(f27.email, 'MatKhau@123');
+const f27b = await login(f27.email, 'HocTot#2026');
 ok((await anon.post('/auth/password/forgot', { email: f27.email })).status === 201 && (await anon.post('/auth/password/forgot', { email: `khong-co-${Date.now()}@x.vn` })).status === 201, 'quên mật khẩu trả lời như nhau dù email có hay không');
 const rm = await mailTo(f27.email, /Đặt lại mật khẩu/);
 const rtok = rm?.body.match(/setup\/([A-Za-z0-9_-]+)/)?.[1];
@@ -1228,7 +1260,7 @@ ok((await client().post('/auth/login', { email: f27.email, password: 'DoiTiep@12
 const r27 = await newLearner('Người mua rồi hoàn');
 const o27 = await r27.post('/orders', { courseSlug: 'ky-nang-thuyet-trinh', method: 'BANK_TRANSFER' });
 const t27 = (await acc.get('/admin/orders?status=PENDING&method=BANK_TRANSFER')).body.find((x) => x.code === o27.body.code);
-await acc.post(`/admin/orders/${t27.id}/confirm-transfer`, { note: 'Đã nhận' });
+await payByTransfer(o27.body.code);
 const rf27 = await acc.post(`/admin/orders/${t27.id}/refund`, { reason: 'Khách đổi ý' });
 ok(rf27.status === 201, 'kế toán hoàn tiền ngay sau khi xác nhận', rf27.body);
 await sleep(6000);
@@ -1247,6 +1279,110 @@ ok((await gv.post('/admin/courses/import-cc', undefined, { form: fdc })).status 
 const fdx = new FormData(); fdx.append('file', new Blob([bomb]), 'bom.xlsx');
 ok((await gv.post(`/admin/courses/${sc.body.id}/bank/import`, undefined, { form: fdx })).status === 400, 'tệp Excel giả (zip độc) bị từ chối');
 ok((await anon.get('/courses')).status === 200, 'API vẫn chạy sau các tệp độc');
+
+{ // khối riêng để tên biến của mục 28 không trùng mục trước
+console.log('28. Đợt 2: luồng tiền, hóa đơn, dữ liệu cá nhân, giới hạn yêu cầu, hàng đợi lỗi, chống dò mật khẩu');
+// a) Một đơn chờ cho mỗi người mỗi khóa; trả cả đơn cũ đã hủy thì đơn đó được đánh dấu thu trùng
+const d28 = await newLearner('Người bấm mua hai lần');
+const b1 = await d28.post('/orders', { courseSlug: 'phan-tich-du-lieu-voi-sql', method: 'BANK_TRANSFER' });
+const b2 = await d28.post('/orders', { courseSlug: 'phan-tich-du-lieu-voi-sql', method: 'BANK_TRANSFER' });
+ok(b1.status === 201 && b2.body.code === b1.body.code && b2.body.reused, 'bấm mua chuyển khoản lần hai: dùng lại đơn đang chờ, không tạo đơn mới', [b1.body, b2.body]);
+const v28 = await d28.post('/orders', { courseSlug: 'phan-tich-du-lieu-voi-sql', method: 'VNPAY' });
+ok(v28.body.code !== b1.body.code && (await d28.get(`/orders/${b1.body.code}`)).body.status === 'CANCELLED', 'đổi sang VNPay: đơn chuyển khoản cũ bị hủy, chỉ còn một đơn chờ');
+ok(new URLSearchParams(v28.body.payUrl.split('?')[1]).get('vnp_CreateDate')?.length === 14, 'URL thanh toán có vnp_CreateDate (lưu lại để tra cứu VNPay)');
+await d28.post('/payments/vnpay/mock', { query: v28.body.payUrl.split('?')[1], result: 'success' });
+ok(await waitFor(async () => (await d28.get(`/orders/${v28.body.code}`)).body.accessGranted), 'trả bằng VNPay: có quyền học');
+await payByTransfer(b1.body.code); // khách vẫn chuyển khoản theo đơn cũ
+const dup = await d28.get(`/orders/${b1.body.code}`);
+ok(dup.body.status === 'PAID' && dup.body.duplicate === true, 'tiền về cho đơn đã hủy vẫn ghi nhận, đơn được đánh dấu thu trùng để hoàn', dup.body);
+ok((await acc.get('/admin/orders?status=PAID')).body.find((x) => x.code === b1.body.code)?.duplicateOfCode === v28.body.code, 'kế toán thấy đơn thu trùng và đơn gốc');
+
+// b) Mã giảm giá: mỗi người một lượt; IPN thành công đến sau khi đơn đã bị hủy vẫn ghi nhận
+const e28 = await newLearner('Người săn mã');
+const c1 = await e28.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'VNPAY', couponCode: 'GIAM20' });
+ok(c1.status === 201, 'dùng mã GIAM20 lần đầu', c1.body);
+const c2 = await e28.post('/orders', { courseSlug: 'thiet-ke-giao-dien-voi-figma', method: 'VNPAY', couponCode: 'GIAM20' });
+ok(c2.status === 400 && /hết số lượt/.test(c2.body.message), 'một người không giữ thêm lượt mã cho khóa khác', c2.body);
+const c1q = c1.body.payUrl.split('?')[1];
+await e28.post('/payments/vnpay/mock', { query: c1q, result: 'cancel' });
+ok((await e28.get(`/orders/${c1.body.code}`)).body.status === 'CANCELLED', 'VNPay báo hủy: đơn hủy, trả lượt mã');
+const late = await e28.post('/payments/vnpay/mock', { query: c1q, result: 'success' });
+ok(late.body.ipn?.RspCode === '00' && (await e28.get(`/orders/${c1.body.code}`)).body.status === 'PAID', 'VNPay báo trừ tiền sau khi đơn đã hủy: vẫn ghi nhận, khách không mất tiền', late.body.ipn);
+ok(await waitFor(async () => (await e28.get(`/orders/${c1.body.code}`)).body.accessGranted), 'và được mở khóa học');
+
+// c) Chuyển khoản: không tự xác nhận đơn của mình, một mã giao dịch ngân hàng chỉ dùng một lần
+const self28 = await acc.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'BANK_TRANSFER' });
+const self28o = (await acc.get('/admin/orders?method=BANK_TRANSFER')).body.find((x) => x.code === self28.body.code);
+ok((await acc.post(`/admin/orders/${self28o.id}/confirm-transfer`, { amountVnd: Number(self28o.totalVnd), bankRef: `FT${Date.now()}` })).status === 403, 'kế toán không tự xác nhận đơn của chính mình');
+ok((await admin.post(`/admin/orders/${self28o.id}/confirm-transfer`, { amountVnd: Number(self28o.totalVnd), bankRef: bank7 })).status === 409, 'mã giao dịch ngân hàng đã dùng cho đơn khác bị từ chối');
+
+// d) Hóa đơn: dòng chiết khấu, thuế suất, hủy khi hoàn tiền (đơn GIAM20 ở mục 4 đã hoàn ở mục 5)
+const inv28 = (await acc.get('/admin/invoices')).body.find((i) => i.order.code === order.body.code);
+ok(inv28?.status === 'CANCELLED' && inv28.cancelReason?.includes(order.body.code), 'hoàn tiền thì hóa đơn đã xuất được hủy', inv28);
+ok(Number(inv28?.discountVnd) === 298000 && inv28.lines?.some((l) => l.kind === 'discount' && Number(l.amountVnd) === -298000) && inv28.vatRate === 'KCT', 'hóa đơn có dòng chiết khấu thương mại và thuế suất', inv28);
+const invNos = (await acc.get('/admin/invoices')).body.map((i) => i.number).filter(Boolean);
+ok(invNos.length > 0 && new Set(invNos).size === invNos.length, 'số hóa đơn không trùng');
+const free28 = (await acc.get('/admin/orders?status=PAID')).body.find((x) => x.code === o4.body.code);
+ok((await acc.post(`/admin/orders/${free28.id}/refund`, { reason: 'thử' })).status === 409, 'đơn 0 đồng (mã 100%) không bấm hoàn tiền được');
+
+// e) Giảng viên không thấy doanh thu công ty
+const gd = (await gv.get('/admin/dashboard')).body;
+ok(gd.revenueVnd === null && gd.paidOrders === null && gd.lastReconciliation === null && gd.revenue30d.every((x) => x.revenueVnd === 0), 'trang tổng quan của giảng viên không có doanh thu, đơn hàng, đối soát', gd);
+ok((await admin.get('/admin/dashboard')).body.revenueVnd !== null, 'quản trị vẫn thấy doanh thu');
+
+// f) Giới hạn yêu cầu theo tài khoản: hai người chung một IP (mạng công ty) không chặn lẫn nhau
+const shared = '10.200.0.7';
+const pA = client(shared), pB = client(shared);
+for (const [c, n] of [[pA, 'Chung mạng A'], [pB, 'Chung mạng B']]) {
+  const em = `cm${Date.now()}${Math.floor(Math.random() * 1e4)}@demo.vn`;
+  await c.post('/auth/register', { email: em, fullName: n, password: 'HocTot#2026' }); await verifyByMail(c, em);
+  await c.post(`/courses/${SEC}/enroll-free`);
+}
+const hbLesson = (await pA.get(`/learn/${SEC}`)).body.sections.flatMap((x) => x.lessons).find((l) => l.kind === 'VIDEO');
+const hb = (c) => c.post(`/learn/${SEC}/lessons/${hbLesson.id}/heartbeat`, { positionSec: 10 });
+const hbA = []; for (let i = 0; i < 30; i++) hbA.push((await hb(pA)).status);
+ok(hbA.every((x) => x === 201), '30 nhịp tiến độ một phút của người A đều nhận', hbA);
+ok((await hb(pB)).status === 201, 'người B cùng IP vẫn gửi nhịp được (không chung hạn mức với A)');
+ok((await hb(pA)).status === 429, 'người A vượt hạn mức của riêng mình thì bị chặn');
+
+// g) Chống dò mật khẩu: khóa theo email 15 phút, cả với email không có tài khoản; mật khẩu phổ biến bị từ chối
+const g28 = await newLearner('Người bị dò');
+for (let i = 0; i < 10; i++) await client().post('/auth/login', { email: g28.email, password: `sai-${i}` });
+const lock = await client().post('/auth/login', { email: g28.email, password: 'HocTot#2026' });
+ok(lock.status === 429, 'sai 10 lần (từ 10 IP khác nhau) thì email bị khóa đăng nhập 15 phút, kể cả mật khẩu đúng', lock.body);
+const ghost = `khong-co-${Date.now()}@demo.vn`;
+for (let i = 0; i < 10; i++) await client().post('/auth/login', { email: ghost, password: `sai-${i}` });
+ok((await client().post('/auth/login', { email: ghost, password: 'x' })).status === 429, 'email không có tài khoản cũng bị khóa như vậy (không lộ email nào tồn tại)');
+const weak = await client().post('/auth/register', { email: `yeu${Date.now()}@demo.vn`, fullName: 'Mật khẩu yếu', password: '12345678' });
+ok(weak.status === 400 && /phổ biến/.test(weak.body.message), 'mật khẩu phổ biến bị từ chối', weak.body);
+const again = await client().post('/auth/register', { email: g28.email, fullName: 'Người khác', password: 'KhacHan#2026' });
+ok(again.status === 201 && again.body.checkEmail, 'đăng ký bằng email đã có tài khoản: trả lời giống hệt đăng ký mới', again.body);
+ok(!!(await mailTo(g28.email, /Có người đăng ký bằng email/)), 'chủ email nhận thư báo có người đăng ký bằng email của họ');
+
+// h) Hàng đợi lỗi: việc lỗi hết số lần thử nằm ở hàng chờ lỗi, quản trị chạy lại được
+const badId = crypto.randomUUID();
+const dbUrl = process.env.DATABASE_URL.split('?')[0];
+execFileSync('psql', [dbUrl, '-q', '-c', `INSERT INTO "OutboxEvent" (id, type, payload) VALUES ('${badId}', 'OrderPaid', '{"orderId":"${crypto.randomUUID()}"}')`]);
+ok(await waitFor(async () => (await admin.get('/admin/system/queue')).body.events.some((e) => e.id === badId && e.deadAt), 60000), 'việc lỗi hết số lần thử vào hàng chờ lỗi, kèm lỗi gần nhất');
+const qd = (await admin.get('/admin/dashboard')).body.queue;
+ok(qd?.workerOk === true && qd.dead >= 1, 'trang tổng quan của quản trị báo worker đang chạy và có việc lỗi', qd);
+ok((await acc.get('/admin/system/queue')).status === 403, 'kế toán không xem hàng đợi hệ thống');
+ok((await admin.post(`/admin/system/queue/${badId}/replay`)).status === 201, 'quản trị chạy lại việc lỗi');
+ok(await waitFor(async () => (await admin.get('/admin/system/queue')).body.events.find((e) => e.id === badId)?.attempts === 2, 30000), 'việc được phát lại (lần phát thứ hai)');
+
+// i) Xóa dữ liệu cá nhân: xuất đủ bảng trước khi xóa; xóa thì chứng chỉ, nhật ký học tập, thư, bài làm đều hết
+const exp28 = await u.get('/me/export', { raw: true });
+const ej = JSON.parse(await exp28.text());
+ok(['sessions', 'submissions', 'gradeAppeals', 'packageAttempts', 'xapiStatements', 'ltiAccounts', 'dataRequests', 'emailsSent', 'activity', 'attempts', 'certificates'].every((k) => Array.isArray(ej[k])) && ej.certificates.length > 0, 'tệp dữ liệu cá nhân có đủ các bảng', Object.keys(ej));
+await u.post('/me/delete-request');
+const dr28 = (await admin.get('/admin/data-requests')).body.find((r) => r.email === u.email && r.status === 'OPEN');
+ok((await admin.post(`/admin/data-requests/${dr28.id}/complete`)).status === 201, 'quản trị xử lý yêu cầu xóa');
+ok((await anon.get(`/certificates/${cert.code}`)).status === 404 && (await anon.get(`/badges/${cert.code}`)).status === 404, 'chứng chỉ và huy hiệu mang tên thật bị thu hồi');
+ok((await admin.get(`/admin/mailbox?to=${encodeURIComponent(u.email)}`)).body.length === 0, 'thư gửi tới email cũ bị xóa khỏi hộp thư');
+ok(!(await admin.get('/admin/data-requests')).body.some((r) => r.email === u.email), 'yêu cầu dữ liệu không còn ghi email thật');
+ok(!(await admin.get('/admin/audit')).body.some((a) => a.actorEmail === u.email), 'nhật ký thao tác không còn email thật');
+
+}
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

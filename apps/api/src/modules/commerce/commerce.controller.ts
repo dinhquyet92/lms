@@ -1,7 +1,7 @@
 import { vnpayHashSecret } from '../../common/config.js';
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
-import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { CurrentUser, Public, Roles, type AuthUser } from '../../common/auth.js';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -30,6 +30,10 @@ class MockDto {
   @IsIn(['success', 'cancel']) result: 'success' | 'cancel';
 }
 class ConfirmDto {
+  /** Số tiền ngân hàng báo đã nhận, phải đúng bằng số tiền đơn. */
+  @IsInt() @Min(1) @Max(10_000_000_000) amountVnd: number;
+  /** Mã giao dịch trên sao kê ngân hàng (FT..., mã tham chiếu). */
+  @Matches(/^[A-Za-z0-9._-]{4,40}$/, { message: 'Mã giao dịch ngân hàng gồm 4 đến 40 chữ, số, dấu chấm, gạch' }) bankRef: string;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
 
@@ -97,13 +101,25 @@ export class CommerceController {
     return os.map((o) => ({
       id: o.id, code: o.code, status: o.status, method: o.method, totalVnd: o.totalVnd, discountVnd: o.discountVnd, couponCode: o.couponCode,
       createdAt: o.createdAt, paidAt: o.paidAt, refundedAt: o.refundedAt, expiresAt: o.expiresAt, invoice: o.invoice,
+      cancelReason: o.cancelReason, duplicateOfCode: o.duplicateOfCode, userId: o.userId,
+      transfer: o.transferClaimedById ? { amountVnd: o.transferAmountVnd, ref: o.transferRef, claimedById: o.transferClaimedById, claimedAt: o.transferClaimedAt } : null,
       user: o.user, course: o.items[0]?.titleSnapshot,
     }));
   }
 
   @Roles('ACCOUNTANT') @Post('admin/orders/:id/confirm-transfer')
   confirm(@Param('id') id: string, @Body() dto: ConfirmDto, @CurrentUser() user: AuthUser) {
-    return this.svc.confirmTransfer(user, id, dto.note ?? '');
+    return this.svc.confirmTransfer(user, id, { amountVnd: BigInt(dto.amountVnd), bankRef: dto.bankRef, note: dto.note ?? '' });
+  }
+
+  @Roles('ACCOUNTANT') @Post('admin/orders/:id/approve-transfer')
+  approve(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.svc.approveTransfer(user, id);
+  }
+
+  @Roles('ACCOUNTANT') @Post('admin/orders/:id/reject-transfer')
+  reject(@Param('id') id: string, @Body() dto: RefundDto, @CurrentUser() user: AuthUser) {
+    return this.svc.rejectTransfer(user, id, dto.reason);
   }
 
   @Roles('ACCOUNTANT') @Post('admin/orders/:id/refund')

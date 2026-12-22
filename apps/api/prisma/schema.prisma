@@ -83,6 +83,7 @@ enum InvoiceStatus {
   PENDING
   ISSUED
   FAILED
+  CANCELLED // hủy sau khi hoàn tiền (hoặc chưa kịp xuất thì không xuất nữa)
 }
 
 enum DataRequestKind {
@@ -526,6 +527,7 @@ model Coupon {
   percentOff     Int
   maxRedemptions Int?
   redeemedCount  Int       @default(0)
+  maxPerUser     Int       @default(1) // số đơn (đang chờ hoặc đã trả) một người được dùng mã này
   expiresAt      DateTime? @db.Timestamptz
 }
 
@@ -541,7 +543,16 @@ model Order {
   discountVnd   BigInt        @default(0)
   totalVnd      BigInt
   couponCode    String?
-  confirmedById String?       @db.Uuid // kế toán xác nhận chuyển khoản
+  confirmedById String?       @db.Uuid // kế toán xác nhận chuyển khoản (người duyệt cuối)
+  // Chuyển khoản: người thứ nhất nhập số tiền và mã giao dịch ngân hàng, người thứ hai duyệt
+  transferAmountVnd   BigInt?
+  transferRef         String?
+  transferClaimedById String?   @db.Uuid
+  transferClaimedAt   DateTime? @db.Timestamptz
+  vnpCreateDate String?       // vnp_CreateDate gửi VNPay lúc tạo URL thanh toán, dùng khi tra cứu querydr
+  cancelReason  String?
+  /// Khách đã có quyền học khóa này từ đơn khác khi đơn này được trả: thu trùng, kế toán cần hoàn tiền
+  duplicateOfCode String?
   paidAt        DateTime?     @db.Timestamptz
   expiresAt     DateTime?     @db.Timestamptz
   refundedAt    DateTime?     @db.Timestamptz
@@ -560,14 +571,21 @@ model Invoice {
   orderId   String        @unique @db.Uuid
   order     Order         @relation(fields: [orderId], references: [id])
   provider  String
-  number    String?
+  number    String?       @unique
   lookupCode String?
   status    InvoiceStatus
   buyerName String
   buyerTaxCode String?
   totalVnd  BigInt
+  discountVnd BigInt      @default(0)
+  vatRate   String        @default("KCT") // KCT (không chịu thuế), 0, 5, 8, 10
+  amountBeforeVatVnd BigInt?
+  vatVnd    BigInt?
+  lines     Json?         // dòng hàng gửi nhà cung cấp, kể cả dòng chiết khấu
   error     String?
   issuedAt  DateTime?     @db.Timestamptz
+  cancelledAt DateTime?   @db.Timestamptz
+  cancelReason String?
   createdAt DateTime      @default(now()) @db.Timestamptz
 }
 
@@ -713,6 +731,9 @@ model OutboxEvent {
   createdAt   DateTime  @default(now()) @db.Timestamptz
   publishedAt DateTime? @db.Timestamptz
   attempts    Int       @default(0)
+  processedAt DateTime? @db.Timestamptz // worker chạy xong mọi bộ xử lý
+  deadAt      DateTime? @db.Timestamptz // lỗi hết số lần thử: nằm ở hàng chờ lỗi, quản trị chạy lại
+  lastError   String?
 
   @@index([publishedAt, createdAt])
 }

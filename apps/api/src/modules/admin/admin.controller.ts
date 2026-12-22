@@ -6,6 +6,9 @@ import { AuditService } from '../../common/audit.service.js';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import { IdentityService } from '../identity/identity.service.js';
+import { anonymizeUser } from '../identity/privacy.js';
+import { RedisService, WORKER_BEAT_KEY } from '../../common/redis.service.js';
+import { storage } from '../../adapters/storage.js';
 
 class RoleDto {
   @IsIn(['LEARNER', 'INSTRUCTOR', 'ADMIN', 'ACCOUNTANT', 'ORG_MANAGER']) role: 'LEARNER' | 'INSTRUCTOR' | 'ADMIN' | 'ACCOUNTANT' | 'ORG_MANAGER';
@@ -21,7 +24,7 @@ const vnDay = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().sl
 
 @Controller('admin')
 export class AdminController {
-  constructor(private prisma: PrismaService, private audit: AuditService, private identity: IdentityService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private identity: IdentityService, private redis: RedisService) {}
 
   @Roles('ACCOUNTANT', 'INSTRUCTOR') @Get('dashboard')
   async dashboard(@CurrentUser() u: AuthUser) {
@@ -55,7 +58,27 @@ export class AdminController {
       if (d) { d.revenueVnd += Number(o.totalVnd); d.orders++; }
     }
     const titles = await this.prisma.course.findMany({ where: { id: { in: topCourses.map((t) => t.courseId) } }, select: { id: true, title: true } });
+    if (u.role === 'INSTRUCTOR') {
+      // Giảng viên: chỉ số liệu các khóa mình phụ trách, không có doanh thu, đơn hàng, đối soát của công ty
+      const [myEnroll, myTop, myQuestions] = await Promise.all([
+        this.prisma.enrollment.groupBy({ by: ['source'], _count: true, where: { revokedAt: null, courseId: { in: mine } } }),
+        this.prisma.enrollment.groupBy({ by: ['courseId'], _count: true, where: { revokedAt: null, courseId: { in: mine } }, orderBy: { _count: { courseId: 'desc' } }, take: 5 }),
+        this.prisma.discussion.findMany({ where: { parentId: null, courseId: { in: mine } }, select: { id: true } }),
+      ]);
+      const myTitles = await this.prisma.course.findMany({ where: { id: { in: myTop.map((t) => t.courseId) } }, select: { id: true, title: true } });
+      const answered = new Set((await this.prisma.discussion.findMany({ where: { parentId: { in: myQuestions.map((d) => d.id) }, isStaff: true }, select: { parentId: true } })).map((r) => r.parentId));
+      return {
+        learners: (await this.prisma.enrollment.findMany({ where: { revokedAt: null, courseId: { in: mine } }, distinct: ['userId'], select: { userId: true } })).length,
+        paidOrders: null, pendingTransfers: null, activeProjects: projects, revenueVnd: null,
+        revenue30d: days.map((d) => ({ day: d.day, revenueVnd: 0, orders: 0 })),
+        enrollmentsBySource: Object.fromEntries(myEnroll.map((e) => [e.source, e._count])),
+        unansweredQuestions: myQuestions.filter((d) => !answered.has(d.id)).length, toGrade, mediaProcessing, openDataRequests: null, lastReconciliation: null,
+        topCourses: myTop.map((t) => ({ title: myTitles.find((x) => x.id === t.courseId)?.title ?? '', enrollments: t._count })),
+      };
+    }
+    const queue = u.role === 'ADMIN' ? await this.queueHealth() : null;
     return {
+      queue,
       learners, paidOrders: paid, pendingTransfers, activeProjects: projects,
       revenueVnd: revenue._sum.totalVnd ?? 0n, revenue30d: days,
       enrollmentsBySource: Object.fromEntries(enrollments.map((e) => [e.source, e._count])),
@@ -63,6 +86,35 @@ export class AdminController {
       lastReconciliation: lastRecon ? { forDate: lastRecon.forDate, checked: lastRecon.checked, mismatched: lastRecon.mismatched } : null,
       topCourses: topCourses.map((t) => ({ title: titles.find((x) => x.id === t.courseId)?.title ?? '', enrollments: t._count })),
     };
+  }
+
+  /** Tình trạng worker và hàng chờ lỗi (sự kiện đã thử hết số lần mà vẫn lỗi). */
+  private async queueHealth() {
+    const [beat, dead, stuck] = await Promise.all([
+      this.redis.get(WORKER_BEAT_KEY),
+      this.prisma.outboxEvent.count({ where: { deadAt: { not: null }, processedAt: null } }),
+      this.prisma.outboxEvent.count({ where: { processedAt: null, deadAt: null, createdAt: { lt: new Date(Date.now() - 10 * 60_000) } } }),
+    ]);
+    return { workerBeatAt: beat, workerOk: !!beat, dead, stuck };
+  }
+
+  @Roles() @Get('system/queue')
+  async queue() {
+    const events = await this.prisma.outboxEvent.findMany({
+      where: { OR: [{ deadAt: { not: null }, processedAt: null }, { processedAt: null, createdAt: { lt: new Date(Date.now() - 10 * 60_000) } }] },
+      orderBy: { createdAt: 'desc' }, take: 100,
+      select: { id: true, type: true, createdAt: true, publishedAt: true, attempts: true, deadAt: true, lastError: true },
+    });
+    return { ...(await this.queueHealth()), events };
+  }
+
+  /** Chạy lại một sự kiện trong hàng chờ lỗi (sau khi đã sửa nguyên nhân, ví dụ nhà cung cấp hóa đơn hết lỗi). */
+  @Roles() @Post('system/queue/:id/replay')
+  async replay(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const r = await this.prisma.outboxEvent.updateMany({ where: { id, processedAt: null }, data: { deadAt: null, publishedAt: null, lastError: null } });
+    if (!r.count) throw new NotFoundException('Không tìm thấy sự kiện chưa xử lý');
+    await this.audit.log(actor, 'system.replay_event', 'OutboxEvent', id);
+    return { ok: true };
   }
 
   @Roles() @Get('users')
@@ -114,20 +166,15 @@ export class AdminController {
   async completeDelete(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
     const r = await this.prisma.dataRequest.findUnique({ where: { id } });
     if (!r || r.status !== 'OPEN') throw new NotFoundException('Không tìm thấy yêu cầu đang mở');
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: r.userId },
-        data: { email: `deleted-${r.userId}@deleted.invalid`, fullName: 'Người dùng đã xóa', passwordHash: null, setupTokenHash: null, deletedAt: new Date() },
-      });
-      await tx.session.deleteMany({ where: { userId: r.userId } });
-      await tx.lessonNote.deleteMany({ where: { userId: r.userId } });
-      await tx.learningEvent.deleteMany({ where: { userId: r.userId } });
-      await tx.discussion.updateMany({ where: { userId: r.userId }, data: { authorName: 'Người dùng đã xóa' } });
-      await tx.projectMember.updateMany({ where: { userId: r.userId }, data: { email: `deleted-${r.userId}@deleted.invalid`, fullName: '', status: 'REMOVED' } });
+    const { files } = await this.prisma.$transaction(async (tx) => {
+      const out = await anonymizeUser(tx, r.userId);
       await tx.dataRequest.update({ where: { id }, data: { status: 'DONE', completedAt: new Date() } });
-      await this.audit.log(actor, 'privacy.delete_done', 'User', r.userId, {}, tx);
-    });
-    return { ok: true };
+      await this.audit.log(actor, 'privacy.delete_done', 'User', r.userId, { files: out.files.length }, tx);
+      return out;
+    }, { timeout: 30_000 });
+    // Tệp bài nộp và PDF chứng chỉ: xóa sau khi giao dịch xong; lỗi một tệp không làm hỏng việc xóa
+    for (const k of files) await storage().remove(k).catch(() => {});
+    return { ok: true, filesRemoved: files.length };
   }
 
   /** Hỏi đáp chờ trả lời, cho giảng viên. */
@@ -162,8 +209,8 @@ export class AdminController {
 
   /** Hộp thư mô phỏng: demo không gửi email thật, worker ghi email vào đây. */
   @Roles() @Get('mailbox')
-  mailbox() {
-    return this.prisma.outgoingEmail.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  mailbox(@Query('to') to?: string) {
+    return this.prisma.outgoingEmail.findMany({ where: to ? { to: to.trim().toLowerCase() } : {}, orderBy: { createdAt: 'desc' }, take: 100 });
   }
 
   @Roles() @Get('outbox')

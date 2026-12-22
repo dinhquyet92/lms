@@ -70,6 +70,7 @@ Kiểm tra theo `DEPLOY_ENV` lúc khởi động:
 | `INVOICE_PROVIDER=mock` | được | được | không; dùng nhà cung cấp thật, hoặc `none` để kế toán xuất hóa đơn ngoài hệ thống |
 | `EMAIL_DRIVER` | tùy | tùy | chỉ `smtp` |
 | `STAFF_MFA` | mặc định `optional` khi bật `DEMO_MODE`, ngược lại `required` | `required` | `required` (không nhận `optional`) |
+| `TRANSFER_APPROVAL` | `two-person` (mặc định) hoặc `single` | như demo | chỉ `two-person`: một người ghi nhận tiền chuyển khoản, một người khác duyệt |
 
 Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, `WEB_ORIGIN` không phải `https://`, hoặc `CONTENT_ORIGIN` không phải `https://` hay trùng tên miền với `WEB_ORIGIN`. Log ghi rõ khóa nào sai.
 
@@ -81,7 +82,8 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 |---|---|---|
 | `REDIS_URL` | `redis://valkey:6379` trong compose | Valkey hoặc Redis |
 | `TRUST_PROXY` | `loopback, uniquelocal` trong compose | Địa chỉ proxy được tin để đọc IP thật của khách |
-| `RATE_LIMIT_PER_MIN` | 600 | Giới hạn chung mỗi IP; đăng nhập, đăng ký, nhập mã có giới hạn riêng chặt hơn |
+| `RATE_LIMIT_PER_MIN` | 600 | Giới hạn chung mỗi phút: theo tài khoản khi đã đăng nhập, theo IP khi chưa. Bộ đếm nằm trong Valkey, dùng chung mọi tiến trình. Đoạn video có chữ ký không tính. Đăng nhập, đăng ký, nhập mã có giới hạn riêng chặt hơn |
+| `LOGIN_FAILS_PER_ACCOUNT`, `LOGIN_FAILS_PER_IP` | 10, 100 | Đăng nhập sai bấy nhiêu lần trong 15 phút thì khóa đăng nhập 15 phút (theo email, kể cả email không có tài khoản; theo IP) |
 | `MAX_SESSIONS` | 3 | Số thiết bị đăng nhập cùng lúc cho một tài khoản |
 | `OPENAPI` | `on` | Đặt `off` để tắt trang tài liệu API `/docs` khi chạy thật |
 | `EMAIL_DRIVER` | `mailbox` | Đặt `smtp` và các biến `SMTP_*` để gửi email thật (mục 9) |
@@ -90,6 +92,9 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `BANK_IS_SAMPLE` | `true` | Đặt `false` khi dùng tài khoản thật để ẩn dòng cảnh báo "tài khoản mẫu" |
 | `INVOICE_PROVIDER` | `mock` | `mock` (giả lập, chỉ demo và staging) hoặc `none` (hệ thống không tự xuất hóa đơn; kế toán xuất ngoài). Mục 11 |
 | `STAFF_MFA` | `required` khi chạy thật | Xác thực hai lớp cho nhân viên (mục 7a) |
+| `TRANSFER_APPROVAL` | `two-person` | Xác nhận chuyển khoản: `two-person` cần người ghi nhận và người duyệt khác nhau; `single` chỉ để chạy thử |
+| `INVOICE_VAT_RATE` | `KCT` | Thuế suất GTGT in trên hóa đơn: `KCT` (không chịu thuế), `0`, `5`, `8`, `10`. Kế toán quyết định theo loại dịch vụ. Giá bán là giá đã gồm thuế |
+| `JOB_ATTEMPTS` | 8 | Số lần thử một việc nền (cấp quyền học, email, hóa đơn) trước khi chuyển vào hàng chờ lỗi |
 | `TOTP_ISSUER` | `Học Viện LMS` | Tên hiện trong ứng dụng xác thực trên điện thoại |
 | `INVOICE_ISSUE_AT` | `payment` | `payment`: xuất hóa đơn khi thanh toán; `completion`: khi học xong |
 | `HEARTBEAT_FLUSH_MS` | 30000 | Chu kỳ ghi tiến độ xem video từ Valkey xuống PostgreSQL |
@@ -149,7 +154,7 @@ Log worker có dòng `Worker đã chạy: relay outbox, chuyển mã video, vi�
 
 Cơ sở dữ liệu mới chưa có quản trị nào, và chưa có bản ghi đơn vị chủ nền tảng. Thiếu bản ghi này thì tạo khóa học sẽ lỗi.
 
-1. Mở `https://hocvien.example.vn/register`, tạo tài khoản cho người quản trị.
+1. Mở `https://hocvien.example.vn/register`, tạo tài khoản cho người quản trị, mở liên kết xác minh trong email (cần cấu hình email ở mục 9 trước).
 2. Chạy trong cơ sở dữ liệu `lms` (đổi email cho đúng):
 
 ```sql
@@ -222,6 +227,8 @@ VNPAY_API_URL=https://sandbox.vnpayment.vn/merchant_webapi/api/transaction
 
 ## 11. Hóa đơn điện tử
 
+Hóa đơn ghi giá niêm yết của từng khóa, một dòng chiết khấu thương mại khi khách dùng mã giảm giá, thuế suất theo `INVOICE_VAT_RATE` và tiền thuế tách từ giá đã gồm thuế. Hoàn tiền thì hệ thống gửi yêu cầu hủy hóa đơn tới nhà cung cấp và ghi trạng thái **Đã hủy**; hủy hay lập hóa đơn điều chỉnh theo Nghị định 70/2025 do adapter của nhà cung cấp thật quyết định, kế toán cần thống nhất cách làm trước khi bán thật.
+
 Hiện chỉ có nhà cung cấp giả lập (`INVOICE_PROVIDER=mock`): sinh số hóa đơn và mã tra cứu, không gửi tới cơ quan thuế, nên `DEPLOY_ENV=production` không nhận giá trị này. Khi chưa có hợp đồng, đặt `INVOICE_PROVIDER=none`: hệ thống không tạo hóa đơn, kế toán xuất hóa đơn ở phần mềm đang dùng. Kết nối VNPT Invoice, Viettel hoặc MISA cần viết thêm một adapter trong `apps/api/src/adapters/` khi có hợp đồng và tài liệu API của nhà cung cấp.
 
 ## 12. Nâng cấp phiên bản
@@ -250,6 +257,14 @@ Khi nâng cấp từ bản trước commit đợt sửa bảo mật 1 (21/12/202
 - Nhân viên phải bật xác thực hai lớp ở lần đăng nhập tiếp theo (mục 7a).
 - Nền tảng LTI đã đăng ký chưa có khóa nào được mở: quản trị vào **Kết nối LTI**, bấm **Chọn khóa** ở từng nền tảng. Địa chỉ đăng nhập, token, JWKS của nền tảng phải là `https://` và trỏ tới địa chỉ công cộng.
 
+Khi nâng cấp từ bản trước commit đợt sửa 2 (22/12/2026):
+
+- `docker compose run --rm migrate` thêm cột cho xác nhận chuyển khoản hai bước, thuế suất và dòng hàng của hóa đơn, hàng chờ lỗi của worker, dãy số hóa đơn mô phỏng.
+- Người đăng ký mới phải mở liên kết xác minh trong email mới đăng nhập được. Kiểm tra email (mục 9) chạy được trước khi mở đăng ký.
+- Kế toán xác nhận chuyển khoản phải nhập số tiền và mã giao dịch trên sao kê; một kế toán khác hoặc quản trị bấm **Duyệt** thì khóa học mới mở. Đơn vị chỉ có một kế toán thì quản trị là người duyệt.
+- Đặt `INVOICE_VAT_RATE` theo ý kiến kế toán (mặc định không chịu thuế).
+- Quản trị xem việc nền lỗi ở mục **Hàng đợi xử lý**; trang tổng quan báo khi worker không chạy.
+
 ## 13. Sao lưu
 
 Mã chưa có việc sao lưu tự động. Cần lên lịch ở máy chủ những phần sau:
@@ -273,11 +288,12 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 4. Giảng viên tải một video ngắn lên Thư viện video; trạng thái chuyển sang **Sẵn sàng** sau vài phút.
 5. Gắn video vào bài, xuất bản, mở bằng tài khoản học viên: video phát được, có hình mờ email.
 6. Mua thử một khóa qua VNPay sandbox: đơn chuyển sang Đã thanh toán và khóa học mở ngay.
-7. Tạo đơn chuyển khoản: mã VietQR hiện đúng tài khoản thật; kế toán bấm **Xác nhận nhận tiền** thì khóa mở.
+7. Tạo đơn chuyển khoản: mã VietQR hiện đúng tài khoản thật; kế toán bấm **Ghi nhận tiền về**, nhập số tiền và mã giao dịch trên sao kê; một người khác bấm **Duyệt** thì khóa mở.
 8. Học xong một khóa ngắn: chứng chỉ PDF được cấp và gửi email. Trang xác minh chứng chỉ có huy hiệu, bấm **Tải huy hiệu đã ký** tải được tệp.
 9. Tải gói mẫu `apps/api/samples/mat-khau-scorm12.zip` vào một bài loại **Gói SCORM, cmi5**, xuất bản, mở bằng tài khoản học viên: nội dung hiện trong khung, học xong thì bài được đánh dấu hoàn thành.
 10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI. `https://hocvien.example.vn/api/xapi/about` trả 404.
-11. Đăng ký một tài khoản học viên mới: có email xác minh. Bấm **Quên mật khẩu** ở trang đăng nhập: có email đặt lại, đặt xong thì đăng nhập bằng mật khẩu mới được.
+11. Đăng ký một tài khoản học viên mới: có email xác minh, mở liên kết thì vào học được. Bấm **Quên mật khẩu** ở trang đăng nhập: có email đặt lại, đặt xong thì đăng nhập bằng mật khẩu mới được.
+12. Trang quản trị, mục **Hàng đợi xử lý**: worker **Đang chạy**, không có việc lỗi.
 
 ## 15. Chưa có trong mã
 
@@ -289,4 +305,5 @@ Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn b�
 - Giám sát (Prometheus, Grafana) và cảnh báo.
 - Sao lưu tự động (mục 13).
 - Nhà cung cấp hóa đơn điện tử thật (mục 11).
-- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 2 trở đi): luồng tiền (trả trùng một khóa, kiểm soát xác nhận chuyển khoản, hủy hóa đơn khi hoàn tiền), xóa dữ liệu cá nhân trọn vẹn, giới hạn tần suất theo tài khoản.
+- Đối chiếu sao kê ngân hàng tự động (kế toán vẫn nhập tay số tiền và mã giao dịch).
+- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 3 vận hành, đợt 4 tính năng bán hàng).

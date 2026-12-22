@@ -27,6 +27,8 @@ export default async function Dashboard() {
     finance && d.lastReconciliation?.mismatched > 0 && { href: '/reconciliation', icon: AlertTriangle, tone: 'bad', t: `${d.lastReconciliation.mismatched} giao dịch lệch khi đối soát ngày ${d.lastReconciliation.forDate}`, s: 'Cần kiểm tra với VNPay' },
     content && d.unansweredQuestions > 0 && { href: '/qa', icon: MessageSquare, tone: 'brand', t: `${d.unansweredQuestions} câu hỏi của học viên chưa được trả lời`, s: 'Trả lời trong 24 giờ giúp học viên không bỏ dở' },
     content && d.mediaProcessing > 0 && { href: '/media', icon: Film, tone: 'brand', t: `${d.mediaProcessing} video đang chuyển mã`, s: 'Video sẵn sàng sau vài phút' },
+    me.role === 'ADMIN' && d.queue && !d.queue.workerOk && { href: '/system', icon: AlertTriangle, tone: 'bad', t: 'Worker không chạy', s: 'Khách trả tiền xong chưa được mở khóa học, email và hóa đơn chưa gửi' },
+    me.role === 'ADMIN' && d.queue?.dead > 0 && { href: '/system', icon: AlertTriangle, tone: 'bad', t: `${d.queue.dead} việc nền lỗi hết số lần thử`, s: 'Xem lỗi rồi bấm Chạy lại' },
     me.role === 'ADMIN' && d.openDataRequests > 0 && { href: '/privacy', icon: ShieldCheck, tone: 'warn', t: `${d.openDataRequests} yêu cầu xóa dữ liệu cá nhân`, s: 'Luật bảo vệ dữ liệu cá nhân yêu cầu xử lý đúng hạn' },
   ].filter(Boolean) as any[];
 

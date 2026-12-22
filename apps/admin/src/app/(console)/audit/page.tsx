@@ -6,7 +6,8 @@ export const metadata = { title: 'Nhật ký thao tác' };
 
 const ACTION: Record<string, string> = {
   'course.create': 'Tạo khóa học', 'course.update': 'Sửa thông tin khóa học', 'course.publish': 'Xuất bản khóa học', 'course.unpublish': 'Ngừng bán khóa học',
-  'order.confirm_transfer': 'Xác nhận chuyển khoản', 'order.refund': 'Hoàn tiền đơn hàng', 'order.paid': 'Đơn được thanh toán',
+  'order.confirm_transfer': 'Xác nhận chuyển khoản', 'order.transfer_claim': 'Ghi nhận tiền chuyển khoản', 'order.transfer_approve': 'Duyệt chuyển khoản', 'order.transfer_reject': 'Bỏ ghi nhận chuyển khoản',
+  'order.resolve_gateway': 'Ghi nhận thanh toán theo tra cứu VNPay', 'system.replay_event': 'Chạy lại việc nền', 'privacy.export': 'Tải dữ liệu cá nhân', 'auth.password_change': 'Đổi mật khẩu', 'order.refund': 'Hoàn tiền đơn hàng', 'order.paid': 'Đơn được thanh toán',
   'project.create': 'Tạo dự án', 'project.import': 'Nhập người học từ Excel', 'project.invite': 'Gửi lời mời', 'project.generate_codes': 'Sinh mã kích hoạt',
   'project.remove_member': 'Gỡ người học khỏi dự án', 'project.contract_paid': 'Cập nhật thanh toán hợp đồng', 'user.role': 'Đổi vai trò', 'privacy.delete_done': 'Ẩn danh hóa tài khoản',
 };

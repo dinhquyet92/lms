@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3, BookOpen, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
+  BarChart3, BookOpen, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, ListChecks, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
@@ -30,6 +30,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { href: '/lti', label: 'Kết nối LTI', icon: Plug, roles: ['ADMIN'] },
     { href: '/xapi', label: 'Kho xAPI', icon: Database, roles: ['ADMIN'] },
     { href: '/audit', label: 'Nhật ký thao tác', icon: History, roles: ['ADMIN'] },
+    { href: '/system', label: 'Hàng đợi xử lý', icon: ListChecks, roles: ['ADMIN'] },
   ] },
   { title: 'Tài khoản', items: [{ href: '/security', label: 'Xác thực hai lớp', icon: KeyRound, roles: ['ADMIN', 'ACCOUNTANT', 'INSTRUCTOR', 'ORG_MANAGER'] }] },
 ];

@@ -22,7 +22,7 @@ export default async function Privacy() {
                 <td>{r.status === 'OPEN' ? <span className="tag tag-warn">Chờ xử lý</span> : <span className="tag tag-ok">Đã xử lý {dateTime(r.completedAt)}</span>}</td>
                 <td className="right">{r.status === 'OPEN' && r.kind === 'DELETE' && (
                   <ActionButton path={`/admin/data-requests/${r.id}/complete`} className="btn btn-danger btn-sm" label="Ẩn danh hóa tài khoản"
-                    confirmText={`Ẩn danh hóa tài khoản ${r.email}? Tên, email, ghi chú, phiên đăng nhập bị xóa. Đơn hàng và hóa đơn được giữ lại nhưng không còn gắn với người này. Không hoàn tác được.`} done="Đã ẩn danh hóa tài khoản" />
+                    confirmText={`Ẩn danh hóa tài khoản ${r.email}? Tên, email, phiên đăng nhập, ghi chú, tiến độ, bài làm, bài nộp, nhật ký học tập (xAPI), chứng chỉ và huy hiệu, liên kết LTI bị xóa; quyền học kết thúc. Đơn hàng và hóa đơn được giữ (chứng từ kế toán) nhưng không còn gắn với tên, email. Không hoàn tác được.`} done="Đã ẩn danh hóa tài khoản" />
                 )}</td>
               </tr>
             ))}

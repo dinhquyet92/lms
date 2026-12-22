@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
 import QRCode from 'qrcode';
 import { PrismaService, type Tx } from '../../common/prisma.service.js';
@@ -10,6 +10,7 @@ import { staffMfaMode } from '../../common/config.js';
 import { openMediaKey, sealMediaKey } from '../../common/media-crypto.js';
 import { newTotpSecret, otpauthUrl, verifyTotp, base32Encode } from '../../common/totp.js';
 import { newId, randomToken, sha256 } from '../../common/ids.js';
+import { passwordProblem } from '../../common/password.js';
 
 
 const SESSION_DAYS = 14;
@@ -26,6 +27,12 @@ const ISSUER = () => process.env.TOTP_ISSUER ?? 'Học Viện LMS';
 const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
 // Argon2id, tham số theo khuyến nghị OWASP (19 MiB, 2 vòng)
 const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
+/** Chống dò mật khẩu: đếm lần sai trong Valkey (dùng chung mọi tiến trình), theo email và theo IP, trong 15 phút. */
+const LOGIN_WINDOW_S = 15 * 60;
+const LOGIN_FAILS_PER_ACCOUNT = Number(process.env.LOGIN_FAILS_PER_ACCOUNT ?? 10);
+const LOGIN_FAILS_PER_IP = Number(process.env.LOGIN_FAILS_PER_IP ?? 100);
+/** Một câu trả lời cho mọi lần đăng nhập không thành: không lộ email có tài khoản hay đã xác minh hay chưa. */
+export const LOGIN_FAILED = 'Email hoặc mật khẩu không đúng. Nếu vừa đăng ký, hãy mở liên kết xác minh trong email trước khi đăng nhập.';
 
 @Injectable()
 export class IdentityService {
@@ -35,23 +42,46 @@ export class IdentityService {
     return hash(pw, ARGON);
   }
 
+  /**
+   * Đăng ký: luôn trả lời giống nhau dù email đã có tài khoản hay chưa (không lộ email nào đã đăng ký),
+   * không đăng nhập ngay. Người đăng ký mở liên kết xác minh trong email để vào học.
+   * Email đã có tài khoản: chủ hộp thư nhận thư báo (hoặc liên kết đặt mật khẩu nếu đơn vị tạo sẵn tài khoản).
+   */
   async register(email: string, fullName: string, password: string) {
     email = email.trim().toLowerCase();
-    const exists = await this.prisma.user.findUnique({ where: { email } });
-    if (exists && (exists.passwordHash || exists.deletedAt)) throw new ConflictException('Email này đã có tài khoản');
-    if (exists) {
-      // Tài khoản do đơn vị tạo sẵn (nhập từ Excel) nhưng chưa đặt mật khẩu. Không cho đặt mật khẩu ở đây,
-      // vì ai biết email cũng làm được và chiếm luôn suất học. Chỉ chủ hộp thư mới đặt được, qua liên kết gửi vào email.
-      await this.resendSetupLink(exists);
-      throw new ConflictException('Email này đã được đơn vị của bạn tạo tài khoản. Hãy mở liên kết đặt mật khẩu trong email để bắt đầu học.');
-    }
+    const problem = passwordProblem(password, { email, fullName });
+    if (problem) throw new BadRequestException(problem);
+    // Băm mật khẩu cả khi email đã có tài khoản, để thời gian trả lời không khác nhau
     const passwordHash = await this.hashPassword(password);
+    const exists = await this.prisma.user.findUnique({ where: { email } });
+    if (exists) {
+      // Tài khoản do đơn vị tạo sẵn (nhập từ Excel) chưa đặt mật khẩu: không cho đặt ở đây (ai biết email cũng làm được),
+      // chỉ gửi lại liên kết đặt mật khẩu vào hộp thư.
+      if (!exists.deletedAt && !exists.passwordHash) await this.resendSetupLink(exists);
+      else if (!exists.deletedAt) await this.noticeExistingAccount(exists);
+      return { ok: true, checkEmail: true };
+    }
     const token = randomToken();
-    return this.prisma.$transaction(async (tx) => {
+    const u = await this.prisma.$transaction(async (tx) => {
       const u = await tx.user.create({ data: { id: newId(), email, fullName, passwordHash, emailVerifyTokenHash: sha256(token) } });
       await this.queueVerifyEmail(tx, u, token);
       return u;
     });
+    // Gửi lại (tạo liên kết mới, liên kết cũ hết dùng) tối đa mỗi 10 phút: đăng nhập thử ngay sau khi đăng ký không làm hỏng liên kết vừa gửi
+    await this.redis.set(`lms:verify-sent:${u.id}`, '1', 'EX', 600, 'NX');
+    return { ok: true, checkEmail: true };
+  }
+
+  /** Có người đăng ký bằng email đã có tài khoản: báo chủ hộp thư (tối đa mỗi 10 phút). */
+  private async noticeExistingAccount(u: { id: string; email: string; fullName: string }) {
+    if (!(await this.redis.set(`lms:reg-notice:${u.id}`, '1', 'EX', 600, 'NX'))) return;
+    await this.prisma.$transaction((tx) => this.outbox.add(tx, {
+      type: 'EmailRequested',
+      payload: {
+        to: u.email, subject: 'Có người đăng ký bằng email của bạn',
+        body: `Xin chào ${u.fullName},\n\nVừa có yêu cầu tạo tài khoản mới bằng email này, nhưng email đã có tài khoản. Nếu là bạn, hãy đăng nhập tại ${web()}/login hoặc dùng Quên mật khẩu tại ${web()}/forgot.\n\nNếu không phải bạn, hãy bỏ qua email này; tài khoản của bạn không thay đổi.`,
+      },
+    }));
   }
 
   private queueVerifyEmail(tx: Tx, u: { email: string; fullName: string }, token: string) {
@@ -78,18 +108,35 @@ export class IdentityService {
     return { ok: true };
   }
 
+  /** Mở liên kết xác minh: đánh dấu đã xác minh và trả tài khoản để đăng nhập luôn (chủ hộp thư mới có liên kết). */
   async verifyEmail(token: string) {
     const u = await this.prisma.user.findUnique({ where: { emailVerifyTokenHash: sha256(token) } });
     if (!u || u.deletedAt) throw new BadRequestException('Liên kết xác minh không hợp lệ hoặc đã dùng');
-    await this.prisma.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date(), emailVerifyTokenHash: null } });
-    return { ok: true, email: u.email };
+    return this.prisma.user.update({ where: { id: u.id }, data: { emailVerifiedAt: new Date(), emailVerifyTokenHash: null } });
   }
 
-  async login(email: string, password: string) {
-    const user = await this.prisma.user.findFirst({ where: { email: email.trim().toLowerCase(), deletedAt: null } });
+  async login(email: string, password: string, ip = '') {
+    email = email.trim().toLowerCase();
+    const ek = `lms:lf:e:${sha256(email)}`;
+    const ik = `lms:lf:ip:${ip}`;
+    const [ef, ifl] = await this.redis.mget(ek, ik);
+    // Khóa cả với email không có tài khoản, để việc bị khóa không lộ email nào tồn tại
+    if (Number(ef) >= LOGIN_FAILS_PER_ACCOUNT || Number(ifl) >= LOGIN_FAILS_PER_IP) {
+      throw new HttpException('Đăng nhập sai quá nhiều lần. Thử lại sau 15 phút hoặc dùng Quên mật khẩu.', 429);
+    }
+    const user = await this.prisma.user.findFirst({ where: { email, deletedAt: null } });
     // So sánh cả khi không có user để thời gian phản hồi không lộ email tồn tại hay không
     const ok = user?.passwordHash ? await verify(user.passwordHash, password) : (await this.hashPassword(password), false);
-    if (!user || !ok) throw new UnauthorizedException('Email hoặc mật khẩu không đúng');
+    if (!user || !ok) {
+      await this.redis.multi().incr(ek).expire(ek, LOGIN_WINDOW_S).incr(ik).expire(ik, LOGIN_WINDOW_S).exec();
+      throw new UnauthorizedException(LOGIN_FAILED);
+    }
+    if (!user.emailVerifiedAt) {
+      // Đúng mật khẩu nhưng chưa xác minh email: gửi lại thư xác minh, trả lời như mọi lần không thành
+      await this.resendVerification(user.id).catch(() => {});
+      throw new UnauthorizedException(LOGIN_FAILED);
+    }
+    await this.redis.del(ek);
     return user;
   }
 
@@ -144,6 +191,8 @@ export class IdentityService {
   /** Đặt mật khẩu qua liên kết gửi vào email (tài khoản tạo sẵn hoặc quên mật khẩu): chứng minh sở hữu email, đăng xuất mọi thiết bị cũ. */
   async setupPassword(token: string, password: string) {
     const user = await this.userBySetupToken(token);
+    const problem = passwordProblem(password, user);
+    if (problem) throw new BadRequestException(problem);
     const passwordHash = await this.hashPassword(password);
     return this.prisma.$transaction(async (tx) => {
       await tx.session.deleteMany({ where: { userId: user.id } });
@@ -182,6 +231,8 @@ export class IdentityService {
     const u = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     if (!u.passwordHash || !(await verify(u.passwordHash, current))) throw new BadRequestException('Mật khẩu hiện tại không đúng');
     if (current === next) throw new BadRequestException('Mật khẩu mới phải khác mật khẩu hiện tại');
+    const problem = passwordProblem(next, u);
+    if (problem) throw new BadRequestException(problem);
     const passwordHash = await this.hashPassword(next);
     await this.prisma.$transaction([
       this.prisma.user.update({ where: { id: u.id }, data: { passwordHash } }),

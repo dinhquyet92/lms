@@ -68,3 +68,24 @@ export function buildPaymentUrl(i: PayUrlInput): string {
   const hash = sign(params, i.secret);
   return `${i.payUrl}?${encodeParams(params)}&vnp_SecureHash=${hash}`;
 }
+
+/** Thứ tự trường của chuỗi ký yêu cầu tra cứu querydr (API merchant_webapi 2.1.0). */
+const QUERYDR_REQ = ['vnp_RequestId', 'vnp_Version', 'vnp_Command', 'vnp_TmnCode', 'vnp_TxnRef', 'vnp_TransactionDate', 'vnp_CreateDate', 'vnp_IpAddr', 'vnp_OrderInfo'];
+/** Thứ tự trường của chuỗi ký phản hồi querydr. Trường thiếu tính là chuỗi rỗng. */
+const QUERYDR_RES = ['vnp_ResponseId', 'vnp_Command', 'vnp_ResponseCode', 'vnp_Message', 'vnp_TmnCode', 'vnp_TxnRef', 'vnp_Amount', 'vnp_BankCode',
+  'vnp_PayDate', 'vnp_TransactionNo', 'vnp_TransactionType', 'vnp_TransactionStatus', 'vnp_OrderInfo', 'vnp_PromotionCode', 'vnp_PromotionAmount'];
+
+const pipeHash = (o: Record<string, unknown>, fields: string[], secret: string) =>
+  createHmac('sha512', secret).update(fields.map((f) => (o[f] == null ? '' : String(o[f]))).join('|')).digest('hex');
+
+export const signQueryRequest = (body: Record<string, string>, secret: string) => pipeHash(body, QUERYDR_REQ, secret);
+export const signQueryResponse = (r: Record<string, unknown>, secret: string) => pipeHash(r, QUERYDR_RES, secret);
+
+/** Kiểm chữ ký phản hồi querydr: không tin kết quả tra cứu nếu chữ ký sai. */
+export function verifyQueryResponse(r: Record<string, unknown>, secret: string): boolean {
+  const got = String(r.vnp_SecureHash ?? '').toLowerCase();
+  if (!/^[0-9a-f]{128}$/.test(got)) return false;
+  const a = Buffer.from(signQueryResponse(r, secret), 'hex');
+  const b = Buffer.from(got, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}

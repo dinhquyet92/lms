@@ -103,6 +103,8 @@ export function runtimeConfigProblems(): string[] {
     if ((process.env.INVOICE_PROVIDER ?? 'mock') === 'mock') problems.push('INVOICE_PROVIDER=mock phát hóa đơn giả; khi chạy thật dùng nhà cung cấp thật, hoặc none để kế toán xuất hóa đơn ngoài hệ thống');
     if (process.env.EMAIL_DRIVER !== 'smtp') problems.push('DEPLOY_ENV=production cần EMAIL_DRIVER=smtp (hộp thư mô phỏng không gửi thư thật)');
     if (process.env.STAFF_MFA === 'optional') problems.push('STAFF_MFA=optional không được dùng khi DEPLOY_ENV=production');
+    if (process.env.TRANSFER_APPROVAL === 'single') problems.push('TRANSFER_APPROVAL=single không được dùng khi DEPLOY_ENV=production (xác nhận chuyển khoản cần hai người)');
+    if (process.env.INVOICE_VAT_RATE && !(VAT_RATES as readonly string[]).includes(process.env.INVOICE_VAT_RATE)) problems.push('INVOICE_VAT_RATE phải là KCT, 0, 5, 8 hoặc 10');
   }
   if (!process.env.WEB_ORIGIN?.startsWith('https://')) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
   // Gói SCORM, cmi5 chạy mã của bên thứ ba: luôn phải ở miền khác trang học (kể cả máy demo) để không đọc được phiên đăng nhập.
@@ -119,3 +121,16 @@ export function assertRuntimeConfig() {
   const problems = runtimeConfigProblems();
   if (problems.length) throw new Error(`Không khởi động được:\n- ${problems.join('\n- ')}`);
 }
+
+/**
+ * Xác nhận chuyển khoản: two-person (mặc định) cần một người ghi nhận và một người khác duyệt;
+ * single chỉ dùng khi chạy thử, bị từ chối khi DEPLOY_ENV=production.
+ */
+export const transferApprovalMode = (): 'single' | 'two-person' => (process.env.TRANSFER_APPROVAL === 'single' ? 'single' : 'two-person');
+
+/** Thuế suất GTGT ghi trên hóa đơn: KCT (không chịu thuế, thường gặp với dịch vụ dạy học), 0, 5, 8, 10. Kế toán quyết định. */
+export const VAT_RATES = ['KCT', '0', '5', '8', '10'] as const;
+export const invoiceVatRate = (): (typeof VAT_RATES)[number] => {
+  const v = process.env.INVOICE_VAT_RATE ?? 'KCT';
+  return (VAT_RATES as readonly string[]).includes(v) ? (v as any) : 'KCT';
+};

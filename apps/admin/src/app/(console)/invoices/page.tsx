@@ -19,8 +19,12 @@ export default async function Invoices() {
                 <td className="num small">{i.order?.code}</td>
                 <td className="small">{i.buyerName}</td>
                 <td className="num small">{i.buyerTaxCode || <span className="muted">Cá nhân</span>}</td>
-                <td className="right num">{vnd(i.totalVnd)}</td>
-                <td>{i.status === 'ISSUED' ? <span className="tag tag-ok">Đã xuất</span> : i.status === 'FAILED' ? <span className="tag tag-bad">Lỗi</span> : <span className="tag tag-warn">Chờ xuất</span>}{i.error && <div className="tiny" style={{ color: 'var(--bad)' }}>{i.error}</div>}</td>
+                <td className="right num">{vnd(i.totalVnd)}
+                  {Number(i.discountVnd) > 0 && <div className="tiny muted nowrap">chiết khấu {vnd(i.discountVnd)}</div>}
+                  <div className="tiny muted nowrap">{i.vatRate === 'KCT' ? 'Không chịu thuế' : `Thuế GTGT ${i.vatRate}%${i.vatVnd != null ? `: ${vnd(i.vatVnd)}` : ''}`}</div></td>
+                <td>{i.status === 'ISSUED' ? <span className="tag tag-ok">Đã xuất</span> : i.status === 'FAILED' ? <span className="tag tag-bad">Lỗi</span> : i.status === 'CANCELLED' ? <span className="tag">Đã hủy</span> : <span className="tag tag-warn">Chờ xuất</span>}
+                  {i.error && i.status === 'FAILED' && <div className="tiny" style={{ color: 'var(--bad)' }}>{i.error}</div>}
+                  {i.status === 'CANCELLED' && i.cancelReason && <div className="tiny muted">{i.cancelReason}</div>}</td>
                 <td className="num small">{i.lookupCode}</td>
                 <td className="small muted">{dateTime(i.issuedAt)}</td>
               </tr>

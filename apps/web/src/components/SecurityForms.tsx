@@ -32,19 +32,25 @@ export function ForgotForm() {
   );
 }
 
-/** Xác minh email: người dùng bấm nút (không tự gửi khi mở trang, vì trình quét thư có thể tự mở liên kết). */
+/** Xác minh email: người dùng bấm nút (không tự gửi khi mở trang, vì trình quét thư có thể tự mở liên kết). Xác minh xong là đăng nhập luôn. */
 export function VerifyEmail({ token }: { token: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
+  const [signedIn, setSignedIn] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const submit = async () => {
     setState('busy'); setErr(null);
-    try { await api(`/auth/verify-email/${encodeURIComponent(token)}`, { body: {} }); setState('done'); } catch (e: any) { setErr(e.message); setState('idle'); }
+    try {
+      const r = await api<{ signedIn?: boolean }>(`/auth/verify-email/${encodeURIComponent(token)}`, { body: {} });
+      setSignedIn(!!r.signedIn); setState('done');
+    } catch (e: any) { setErr(e.message); setState('idle'); }
   };
   return (
     <div className="auth-wrap"><div className="auth-card card card-pad">
       <h1 style={{ fontSize: 24 }}>Xác minh email</h1>
       {state === 'done' ? (
-        <><div className="notice notice-ok" style={{ margin: '16px 0' }} role="status">Email đã được xác minh.</div><Link className="btn btn-block" href="/my-learning">Vào học</Link></>
+        signedIn
+          ? <><div className="notice notice-ok" style={{ margin: '16px 0' }} role="status">Email đã được xác minh, bạn đã đăng nhập.</div><a className="btn btn-block" href="/my-learning">Vào học</a></>
+          : <><div className="notice notice-ok" style={{ margin: '16px 0' }} role="status">Email đã được xác minh. Hãy đăng nhập để vào học.</div><Link className="btn btn-block" href="/login">Đăng nhập</Link></>
       ) : (
         <>
           <p className="sub" style={{ margin: '8px 0 20px' }}>Bấm nút dưới đây để xác nhận email này là của bạn.</p>

@@ -31,8 +31,9 @@ export function ActionButton({ path, method = 'POST', body, label, className = '
 export function Modal({ open, onClose, title, children, foot }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; foot?: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (!d) return; if (open && !d.open) d.showModal(); if (!open && d.open) d.close(); }, [open]);
+  // Hộp thoại hay nằm trong ô bảng căn phải, không xuống dòng: đặt lại để chữ không bị cắt
   return (
-    <dialog ref={ref} className="modal" onClose={onClose}>
+    <dialog ref={ref} className="modal" onClose={onClose} style={{ textAlign: 'left', whiteSpace: 'normal' }}>
       <div className="modal-head"><h3>{title}</h3></div>
       <div className="modal-body">{children}</div>
       {foot && <div className="modal-foot">{foot}</div>}

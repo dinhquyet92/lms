@@ -6,7 +6,7 @@ import type { EnrollmentService } from '../modules/enrollment/enrollment.service
 import { newId } from '../common/ids.js';
 import { formatVnd } from '../common/money.js';
 import { emailSender } from '../adapters/email.js';
-import { invoiceIssueAt, invoiceProvider, invoicesDisabled } from '../adapters/invoice.js';
+import { buildInvoiceInput, invoiceIssueAt, invoiceProvider, invoicesDisabled } from '../adapters/invoice.js';
 import { storage } from '../adapters/storage.js';
 import { transcodeToHls } from '../modules/media/transcode.js';
 import { renderCertificate } from '../modules/certificates/pdf.js';
@@ -40,18 +40,37 @@ export async function issueInvoice(prisma: PrismaService, orderId: string) {
   if (o.status !== 'PAID') return;
   if (invoicesDisabled()) return;
   const p = invoiceProvider();
-  const base = { orderId, provider: p.name, buyerName: o.buyerCompany || o.user.fullName, buyerTaxCode: o.buyerTaxCode, totalVnd: o.totalVnd };
+  const input = buildInvoiceInput(o);
+  const base = {
+    orderId, provider: p.name, buyerName: input.buyerName, buyerTaxCode: o.buyerTaxCode, totalVnd: o.totalVnd, discountVnd: o.discountVnd,
+    vatRate: input.vatRate, amountBeforeVatVnd: input.amountBeforeVatVnd, vatVnd: input.vatVnd,
+    lines: input.lines.map((l) => ({ ...l, amountVnd: String(l.amountVnd) })),
+  };
   try {
-    const r = await p.issue({ orderCode: o.code, buyerName: base.buyerName, buyerEmail: o.user.email, buyerTaxCode: o.buyerTaxCode, buyerCompany: o.buyerCompany,
-      items: o.items.map((i) => ({ name: i.titleSnapshot, amountVnd: i.priceVnd })), totalVnd: o.totalVnd });
+    const r = await p.issue(input, prisma);
     await prisma.invoice.upsert({ where: { orderId }, update: { ...base, status: 'ISSUED', number: r.number, lookupCode: r.lookupCode, issuedAt: new Date(), error: null },
       create: { id: newId(), ...base, status: 'ISSUED', number: r.number, lookupCode: r.lookupCode, issuedAt: new Date() } });
     log.log(`[Billing] Đã xuất hóa đơn ${r.number} cho đơn ${o.code}`);
+    // Đơn bị hoàn tiền trong lúc đang xuất hóa đơn: hủy luôn hóa đơn vừa xuất
+    const after = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true, refundReason: true } });
+    if (after?.status === 'REFUNDED') await cancelInvoice(prisma, orderId, `Hoàn tiền đơn ${o.code}: ${after.refundReason ?? ''}`);
   } catch (e: any) {
     await prisma.invoice.upsert({ where: { orderId }, update: { status: 'FAILED', error: String(e.message).slice(0, 500) },
       create: { id: newId(), ...base, status: 'FAILED', error: String(e.message).slice(0, 500) } });
     throw e;
   }
+}
+
+/**
+ * Hoàn tiền: hóa đơn đã xuất được gửi yêu cầu hủy hoặc điều chỉnh tới nhà cung cấp; hóa đơn chưa xuất
+ * (đang chờ, lỗi) thì đóng lại để không xuất nữa.
+ */
+export async function cancelInvoice(prisma: PrismaService, orderId: string, reason: string) {
+  const inv = await prisma.invoice.findUnique({ where: { orderId }, include: { order: { select: { code: true } } } });
+  if (!inv || inv.status === 'CANCELLED') return;
+  if (inv.status === 'ISSUED' && inv.number) await invoiceProvider().cancel({ number: inv.number, orderCode: inv.order.code, reason }, prisma);
+  await prisma.invoice.update({ where: { id: inv.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.slice(0, 300) } });
+  log.log(`[Billing] Đã hủy hóa đơn ${inv.number ?? '(chưa xuất)'} của đơn ${inv.order.code}`);
 }
 
 export async function handleEvent(prisma: PrismaService, enroll: EnrollmentService, ev: { id: string; type: string; payload: any }) {
@@ -80,6 +99,7 @@ export async function handleEvent(prisma: PrismaService, enroll: EnrollmentServi
     const o = await prisma.order.findUniqueOrThrow({ where: { id: ev.payload.orderId }, include: { user: true, items: true } });
     await once(prisma, ev.id, 'notification.refund', (tx) =>
       send(tx, o.user.email, `Đơn ${o.code} đã được hoàn tiền`, `Đơn "${o.items[0]?.titleSnapshot}" đã được hoàn ${formatVnd(o.totalVnd)}. Quyền học từ đơn này đã kết thúc.\nLý do: ${o.refundReason ?? ''}`));
+    await once(prisma, ev.id, 'billing.invoice_cancel', () => cancelInvoice(prisma, o.id, `Hoàn tiền đơn ${o.code}: ${o.refundReason ?? ''}`), 30_000);
     return;
   }
   if (ev.type === 'EmailRequested') {

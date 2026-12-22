@@ -62,12 +62,13 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 
 **Kỹ thuật**
 - Một dịch vụ cấp quyền học (`EnrollmentService`) cho mọi nguồn, cấp lũy đẳng.
-- Transactional outbox: sự kiện ghi cùng giao dịch, worker đẩy sang BullMQ (`FOR UPDATE SKIP LOCKED`), mỗi bộ xử lý chạy đúng một lần (`ProcessedEvent`).
+- Transactional outbox: sự kiện ghi cùng giao dịch, worker đẩy sang BullMQ (`FOR UPDATE SKIP LOCKED`), mỗi bộ xử lý chạy đúng một lần (`ProcessedEvent`). Việc lỗi hết số lần thử vào hàng chờ lỗi, quản trị chạy lại được; việc kẹt tự phát lại; trang quản trị báo khi worker không chạy.
 - Adapter cho dịch vụ bên ngoài: cổng thanh toán, email (hộp thư mô phỏng hoặc SMTP), kho file (thư mục hoặc S3: UniMinIO, SeaweedFS, Garage), hóa đơn điện tử.
-- Phiên lưu ở máy chủ (cookie httpOnly `__Host-` chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id, phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất, helmet, kiểm tra dữ liệu đầu vào.
-- Xác thực hai lớp TOTP cho nhân viên (bắt buộc khi chạy thật, phiên 12 giờ), xác minh email khi đăng ký, quên và đổi mật khẩu (đăng xuất các thiết bị khác).
+- Phiên lưu ở máy chủ (cookie httpOnly `__Host-` chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id (chặn mật khẩu phổ biến), phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất theo tài khoản (bộ đếm trong Valkey), khóa đăng nhập 15 phút sau 10 lần sai, helmet, kiểm tra dữ liệu đầu vào.
+- Xác thực hai lớp TOTP cho nhân viên (bắt buộc khi chạy thật, phiên 12 giờ), xác minh email trước khi đăng nhập (trang đăng ký không lộ email nào đã có tài khoản), quên và đổi mật khẩu (đăng xuất các thiết bị khác).
+- Luồng tiền: mỗi người một đơn chờ cho một khóa, đơn trả trùng được đánh dấu để hoàn; chuyển khoản cần số tiền, mã giao dịch ngân hàng và hai người (ghi nhận, duyệt), không tự xác nhận đơn của mình; mã giảm giá giới hạn lượt theo người; tra cứu VNPay kiểm chữ ký phản hồi; hóa đơn có dòng chiết khấu, thuế suất, hủy khi hoàn tiền.
 - Nhập tệp zip (gói SCORM, Common Cartridge, QTI, Excel) đếm dung lượng giải nén thật, không tin số liệu tệp tự khai; LTI chỉ mở khóa quản trị chọn cho từng nền tảng và không gọi ra địa chỉ nội bộ.
-- Dữ liệu cá nhân theo Luật 91/2025: người học tải toàn bộ dữ liệu của mình; yêu cầu xóa được quản trị ẩn danh hóa, giữ chứng từ kế toán.
+- Dữ liệu cá nhân theo Luật 91/2025: người học tải toàn bộ dữ liệu của mình (mọi bảng, kể cả bài làm, nhật ký xAPI, tài khoản LTI, thư đã gửi); yêu cầu xóa được quản trị ẩn danh hóa trên mọi bảng, thu hồi chứng chỉ và huy hiệu, giữ chứng từ kế toán.
 - Nhật ký kiểm toán cho xác nhận tiền, hoàn tiền, đối soát, xuất bản khóa, dự án, đổi vai trò, xóa dữ liệu.
 - Tài liệu API OpenAPI ở `/docs`.
 
@@ -92,7 +93,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 430 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 474 bước qua HTTP
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
@@ -124,7 +125,8 @@ pnpm test                                # kiểm thử đơn vị: VNPay, chấ
 pnpm smoke                               # kiểm thử đầu-cuối (cần API và worker, chạy trên dữ liệu mẫu vừa nạp)
 # Kiểm thử đầu-cuối cần thêm trong .env của API và worker: các biến BANK_* như .env.example,
 # XAPI_FORWARD_ENDPOINT=http://127.0.0.1:4950/xapi/ XAPI_FORWARD_KEY=k XAPI_FORWARD_SECRET=s XAPI_FORWARD_MS=3000,
-# LTI_GRADE_SYNC_MS=3000 và LTI_ALLOW_INSECURE=on (nền tảng LTI và LRS giả lập chạy ở 127.0.0.1).
+# LTI_GRADE_SYNC_MS=3000, LTI_ALLOW_INSECURE=on (nền tảng LTI và LRS giả lập chạy ở 127.0.0.1) và JOB_ATTEMPTS=2
+# (để thử hàng chờ lỗi nhanh). Máy chạy kiểm thử cần lệnh psql.
 # Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 

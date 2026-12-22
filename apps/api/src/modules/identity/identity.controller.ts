@@ -45,16 +45,14 @@ export class IdentityController {
 
   @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('register')
-  async register(@Body() dto: RegisterDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const u = await this.svc.register(dto.email, dto.fullName, dto.password);
-    await this.startSession(u, req, res);
-    return { ok: true };
+  register(@Body() dto: RegisterDto) {
+    return this.svc.register(dto.email, dto.fullName, dto.password);
   }
 
   @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const u = await this.svc.login(dto.email, dto.password);
+    const u = await this.svc.login(dto.email, dto.password, req.ip ?? '');
     // Đã bật xác thực hai lớp: chưa tạo phiên, trả vé để nhập mã ở bước 2
     if (u.totpEnabledAt) return { ok: true, mfa: 'totp', ticket: await this.svc.issueMfaTicket(u.id) };
     await this.startSession(u, req, res);
@@ -84,8 +82,12 @@ export class IdentityController {
 
   @Public() @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('verify-email/:token')
-  verifyEmail(@Param('token') token: string) {
-    return this.svc.verifyEmail(token);
+  async verifyEmail(@Param('token') token: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const u = await this.svc.verifyEmail(token);
+    // Mở liên kết trong email là đăng nhập luôn; tài khoản đã bật xác thực hai lớp thì vẫn phải đăng nhập đủ hai bước
+    const signedIn = !u.totpEnabledAt;
+    if (signedIn) await this.startSession(u, req, res);
+    return { ok: true, email: u.email, signedIn };
   }
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })

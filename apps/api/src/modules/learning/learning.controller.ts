@@ -3,7 +3,7 @@ import { launchUrl } from '../packages/packages.controller.js';
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Res, UploadedFiles, UseInterceptors,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { Response } from 'express';
 import { CurrentUser, Public, type AuthUser } from '../../common/auth.js';
@@ -679,7 +679,8 @@ export class LearningController {
   }
 
   // ─── Media HLS (AES-128) ───
-  // Danh sách phát và đoạn video: chỉ cần chữ ký trong URL (giống CDN).
+  // Danh sách phát và đoạn video: chỉ cần chữ ký trong URL (giống CDN), không tính vào hạn mức yêu cầu
+  // (một đoạn 6 giây là một yêu cầu; cả lớp xem chung một IP công ty sẽ chạm hạn mức theo IP).
   // Khóa giải mã: kiểm tra lại cả phiên đăng nhập và quyền học.
 
   private async mediaKeyFor(courseId: string, lessonId: string, t: string) {
@@ -692,7 +693,7 @@ export class LearningController {
     return { mediaKey: l.mediaKey, userId: v.userId, courseId, previewOk: l.isPreview && c.accessMode !== 'PRIVATE' };
   }
 
-  @Public() @Get('media/:courseId/:lessonId/master.m3u8')
+  @Public() @SkipThrottle() @Get('media/:courseId/:lessonId/master.m3u8')
   async master(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Query('t') t: string, @Res() res: Response) {
     const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
     const q = `?t=${encodeURIComponent(t)}`;
@@ -716,7 +717,7 @@ export class LearningController {
     res.type('application/octet-stream').setHeader('Cache-Control', 'private, no-store').send(openMediaKey(asset.encKey));
   }
 
-  @Public() @Get('media/:courseId/:lessonId/:variant/index.m3u8')
+  @Public() @SkipThrottle() @Get('media/:courseId/:lessonId/:variant/index.m3u8')
   async variant(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Param('variant') variant: string, @Query('t') t: string, @Res() res: Response) {
     if (!/^v\d+$/.test(variant)) throw new NotFoundException();
     const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
@@ -727,7 +728,7 @@ export class LearningController {
     res.type('application/vnd.apple.mpegurl').setHeader('Cache-Control', 'private, no-store').send(m);
   }
 
-  @Public() @Get('media/:courseId/:lessonId/:variant/:seg')
+  @Public() @SkipThrottle() @Get('media/:courseId/:lessonId/:variant/:seg')
   async segment(@Param('courseId') courseId: string, @Param('lessonId') lessonId: string, @Param('variant') variant: string, @Param('seg') seg: string, @Query('t') t: string, @Res() res: Response) {
     if (!/^v\d+$/.test(variant) || !/^seg_\d+\.ts$/.test(seg)) throw new NotFoundException();
     const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);

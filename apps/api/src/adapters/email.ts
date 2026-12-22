@@ -22,10 +22,14 @@ export class SmtpSender implements EmailSender {
   constructor(private from = process.env.SMTP_FROM ?? 'LMS <no-reply@example.com>') {}
   async send(m: EmailMessage, db: any) {
     await this.t.sendMail({ from: this.from, to: m.to, subject: m.subject, text: m.text });
-    // vẫn lưu bản sao để tra cứu
-    await new MailboxSender().send(m, db);
+    // Lưu bản sao để tra cứu, nhưng che liên kết có mã bí mật (đặt mật khẩu, xác minh email, lời mời):
+    // người xem hộp thư trong trang quản trị không dùng được liên kết của người khác
+    await new MailboxSender().send({ ...m, text: maskSecrets(m.text) }, db);
   }
 }
+
+/** Che phần mã trong đường dẫn (đoạn 20 ký tự trở lên gồm chữ, số, gạch): /setup/abc...xyz thành /setup/[đã che]. */
+export const maskSecrets = (text: string) => text.replace(/(\/)[A-Za-z0-9_-]{20,}(?=[\s?#)"'.,]|$)/g, '$1[đã che]');
 
 let inst: EmailSender | null = null;
 export const emailSender = (): EmailSender => (inst ??= process.env.EMAIL_DRIVER === 'smtp' ? new SmtpSender() : new MailboxSender());
