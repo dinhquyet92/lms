@@ -2,14 +2,20 @@ import Link from 'next/link';
 import { ArrowRight, Building2, ChartNoAxesColumn, FileSpreadsheet, KeyRound, ReceiptText } from 'lucide-react';
 import { CourseCard, type CourseSummary } from '@/components/CourseCard';
 import { HeroArt } from '@/components/HeroArt';
-import { serverApi } from '@/lib/server';
+import { BundleCard, type BundleSummary } from '@/components/BundleCard';
+import { publicApi } from '@/lib/server';
+
+// Dựng mỗi lần (không dựng lúc build vì lúc build không có API), dữ liệu danh mục lưu đệm 60 giây
+export const dynamic = 'force-dynamic';
+const pub = <T,>(p: string) => publicApi<T>(p, { revalidate: 60, tags: ['catalog'] });
 
 export default async function Home() {
-  const [popular, newest, free, facets] = await Promise.all([
-    serverApi<CourseSummary[]>('/courses?sort=popular'),
-    serverApi<CourseSummary[]>('/courses?sort=newest'),
-    serverApi<CourseSummary[]>('/courses?price=free'),
-    serverApi<{ categories: { name: string; n: number }[] }>('/courses-facets'),
+  const [popular, newest, free, facets, bundles] = await Promise.all([
+    pub<CourseSummary[]>('/courses?sort=popular'),
+    pub<CourseSummary[]>('/courses?sort=newest'),
+    pub<CourseSummary[]>('/courses?price=free'),
+    pub<{ categories: { name: string; n: number }[] }>('/courses-facets'),
+    pub<BundleSummary[]>('/bundles'),
   ]);
   const learners = popular.reduce((s, c) => s + c.learners, 0);
   return (
@@ -44,6 +50,13 @@ export default async function Home() {
         <div className="section-head"><div><h2>Được học nhiều nhất</h2><p>Khóa có nhiều người ghi danh nhất</p></div><Link href="/search?sort=popular" className="btn btn-text">Xem tất cả <ArrowRight size={16} /></Link></div>
         <div className="course-grid">{popular.slice(0, 4).map((c) => <CourseCard key={c.slug} c={c} />)}</div>
       </section>
+
+      {bundles.length > 0 && (
+        <section className="container" style={{ paddingBottom: 48 }}>
+          <div className="section-head"><div><h2>Combo tiết kiệm</h2><p>Mua nhiều khóa cùng lúc với giá thấp hơn mua lẻ</p></div></div>
+          <div className="bundle-grid">{bundles.map((b) => <BundleCard key={b.slug} b={b} />)}</div>
+        </section>
+      )}
 
       <section className="container" style={{ paddingBottom: 48 }}>
         <div className="section-head"><div><h2>Bắt đầu miễn phí</h2><p>Không cần thanh toán, đăng ký là học</p></div></div>

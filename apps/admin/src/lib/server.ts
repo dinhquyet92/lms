@@ -22,6 +22,18 @@ export async function serverApi<T = any>(path: string): Promise<T> {
   return data as T;
 }
 
+/** Danh sách có phân trang: API trả tổng số dòng trong header X-Total-Count. */
+export async function serverApiPaged<T = any>(path: string): Promise<{ rows: T[]; total: number }> {
+  const jar = await cookies();
+  const name = SIDS.find((n) => jar.get(n)?.value);
+  const sid = name ? jar.get(name)!.value : undefined;
+  const r = await fetch(`${API}${path}`, { headers: sid ? { cookie: `${name}=${sid}` } : {}, cache: 'no-store' });
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!r.ok) throw new ServerApiError(r.status, Array.isArray(data?.message) ? data.message.join('. ') : data?.message ?? `Lỗi ${r.status}`);
+  return { rows: data as T[], total: Number(r.headers.get('x-total-count') ?? (Array.isArray(data) ? data.length : 0)) };
+}
+
 /** Trả null khi chưa đăng nhập, không có quyền hoặc không tìm thấy. */
 export async function trySafe<T>(p: Promise<T>): Promise<T | null> {
   try { return await p; } catch (e) { if (e instanceof ServerApiError && [401, 403, 404].includes(e.status)) return null; throw e; }

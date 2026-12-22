@@ -52,6 +52,8 @@ enum BodyFormat {
 }
 
 enum MediaStatus {
+  /// Đã cấp URL tải thẳng lên kho, chờ trình duyệt tải xong
+  PENDING_UPLOAD
   UPLOADED
   PROCESSING
   READY
@@ -488,6 +490,9 @@ model Certificate {
   snapshot  Json     // tên người học, tên khóa, giảng viên, số giờ: chụp lúc cấp
   pdfKey    String?
   issuedAt  DateTime @default(now()) @db.Timestamptz
+  /// Thu hồi khi đơn được hoàn tiền (người học không còn quyền học khóa); trang xác minh và huy hiệu báo đã thu hồi
+  revokedAt DateTime? @db.Timestamptz
+  revokeReason String?
 
   @@unique([userId, courseId])
 }
@@ -524,11 +529,77 @@ model Discussion {
 model Coupon {
   id             String    @id @db.Uuid
   code           String    @unique
-  percentOff     Int
+  /// Giảm theo phần trăm (0 nếu giảm số tiền cố định)
+  percentOff     Int       @default(0)
+  /// Giảm số tiền cố định trên phần đơn được áp dụng (null nếu giảm theo phần trăm)
+  amountOffVnd   BigInt?
+  /// Giá trị đơn (phần được áp dụng) tối thiểu để dùng mã
+  minOrderVnd    BigInt    @default(0)
+  /// Chỉ áp dụng cho các khóa này; rỗng = mọi khóa bán lẻ
+  courseIds      String[]  @db.Uuid
   maxRedemptions Int?
   redeemedCount  Int       @default(0)
   maxPerUser     Int       @default(1) // số đơn (đang chờ hoặc đã trả) một người được dùng mã này
+  startsAt       DateTime? @db.Timestamptz
   expiresAt      DateTime? @db.Timestamptz
+  active         Boolean   @default(true)
+  note           String    @default("")
+  createdById    String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  updatedAt      DateTime  @default(now()) @updatedAt @db.Timestamptz
+}
+
+/// Combo: nhiều khóa bán chung một giá
+model Bundle {
+  id          String         @id @db.Uuid
+  orgId       String         @db.Uuid
+  slug        String         @unique
+  title       String
+  summary     String         @default("")
+  priceVnd    BigInt
+  published   Boolean        @default(false)
+  createdAt   DateTime       @default(now()) @db.Timestamptz
+  updatedAt   DateTime       @default(now()) @updatedAt @db.Timestamptz
+  courses     BundleCourse[]
+}
+
+model BundleCourse {
+  bundleId String @db.Uuid
+  bundle   Bundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  courseId String @db.Uuid
+  position Int    @default(0)
+
+  @@id([bundleId, courseId])
+}
+
+/// Giỏ hàng lưu trên máy chủ: mở ở máy khác vẫn còn
+model CartItem {
+  userId  String   @db.Uuid
+  courseId String  @db.Uuid
+  addedAt DateTime @default(now()) @db.Timestamptz
+
+  @@id([userId, courseId])
+}
+
+/// Giao dịch ngân hàng báo về qua webhook (SePay): khớp tự động với đơn chuyển khoản theo mã đơn và số tiền
+model BankTransaction {
+  id            String    @id @db.Uuid
+  provider      String
+  providerTxnId String
+  accountNo     String
+  amountVnd     BigInt
+  content       String
+  bankRef       String?
+  txnAt         DateTime  @db.Timestamptz
+  /// MATCHED: đã ghi nhận đơn; UNMATCHED: không khớp đơn nào, kế toán xử lý tay; IGNORED: tiền ra hoặc tài khoản khác
+  status        String
+  note          String    @default("")
+  orderId       String?   @db.Uuid
+  raw           Json
+  createdAt     DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([provider, providerTxnId])
+  @@index([status, createdAt])
 }
 
 model Order {
@@ -559,6 +630,10 @@ model Order {
   refundReason  String?
   buyerTaxCode  String?
   buyerCompany  String?
+  /// Mua theo combo
+  bundleId      String?       @db.Uuid
+  /// Đơn mới tạo từ nút Thanh toán lại của đơn này
+  retryOfCode   String?
   createdAt     DateTime      @default(now()) @db.Timestamptz
   updatedAt     DateTime      @updatedAt @db.Timestamptz
   items         OrderItem[]
@@ -614,7 +689,14 @@ model OrderItem {
   order         Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
   courseId      String @db.Uuid
   titleSnapshot String // chụp tên và giá tại thời điểm mua
+  /// Giá niêm yết của khóa lúc mua
+  listPriceVnd  BigInt        @default(0)
+  /// Giá bán của dòng trước mã giảm giá (bằng giá niêm yết, hoặc phần chia của giá combo)
   priceVnd      BigInt
+  /// Phần giảm giá của mã ưu đãi chia cho dòng này
+  discountVnd   BigInt        @default(0)
+  /// Tiền thu thực của dòng = priceVnd - discountVnd; tổng các dòng bằng tổng đơn
+  netVnd        BigInt        @default(0)
 }
 
 model Payment {
@@ -928,7 +1010,11 @@ model LtiGrade {
 /// Khóa RSA của công cụ (ký JWT gửi nền tảng). Khóa riêng được mã hóa bằng khóa chủ.
 model ToolKey {
   kid        String   @id
+  /// lti: ký JWT gửi nền tảng LTI; badge: ký huy hiệu; shared: khóa dùng chung của bản cũ (chỉ còn để kiểm tra chữ ký cũ)
+  purpose    String   @default("shared")
   publicJwk  Json
   privateEnc String
+  /// Đã thay bằng khóa mới: không ký nữa, vẫn công bố trong JWKS để kiểm tra chữ ký cũ
+  retiredAt  DateTime? @db.Timestamptz
   createdAt  DateTime @default(now()) @db.Timestamptz
 }

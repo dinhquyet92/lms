@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { SearchX } from 'lucide-react';
 import { CourseRow, type CourseSummary } from '@/components/CourseCard';
-import { serverApi } from '@/lib/server';
+import { publicApi } from '@/lib/server';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata = { title: 'Tìm khóa học' };
 
@@ -12,8 +14,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const qs = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]);
   const [results, facets] = await Promise.all([
-    serverApi<CourseSummary[]>(`/courses?${qs}`),
-    serverApi<{ categories: { name: string; n: number }[]; levels: { name: string; n: number }[] }>('/courses-facets'),
+    publicApi<CourseSummary[]>(`/courses?${qs}`, { revalidate: 60, tags: ['catalog'] }),
+    publicApi<{ categories: { name: string; n: number }[]; levels: { name: string; n: number }[] }>('/courses-facets', { revalidate: 60, tags: ['catalog'] }),
   ]);
   const link = (patch: Partial<SP>) => {
     const n = new URLSearchParams(qs);

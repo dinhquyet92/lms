@@ -13,7 +13,10 @@ const web = () => process.env.WEB_ORIGIN ?? 'http://localhost:3000';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface CreateProjectInput {
-  orgName: string;
+  /** Đơn vị đã có trong hệ thống */
+  orgId?: string;
+  /** Tạo đơn vị mới với tên này */
+  orgName?: string;
   name: string;
   contractNo: string;
   seats: number;
@@ -43,7 +46,7 @@ export class ProjectsService {
     const where = user.role === 'ADMIN' ? {} : { orgId: user.orgId ?? '00000000-0000-0000-0000-000000000000' };
     const ps = await this.prisma.project.findMany({
       where, orderBy: { createdAt: 'desc' },
-      include: { org: true, courses: { include: { course: { select: { title: true } } } }, _count: { select: { members: { where: { status: 'ACTIVE' } } } } },
+      include: { org: true, courses: { include: { course: { select: { title: true } } } }, _count: { select: { members: { where: { activatedAt: { not: null } } } } } },
     });
     return ps.map((p) => ({
       id: p.id, name: p.name, org: p.org.name, contractNo: p.contractNo, seats: p.seats, used: p._count.members,
@@ -52,14 +55,28 @@ export class ProjectsService {
     }));
   }
 
+  organizations() {
+    return this.prisma.organization.findMany({ where: { isPlatform: false }, orderBy: { name: 'asc' }, select: { id: true, name: true, _count: { select: { projects: true } } } });
+  }
+
   async create(actor: AuthUser, i: CreateProjectInput) {
     if (!i.courseIds.length) throw new BadRequestException('Chọn ít nhất một khóa học');
     const startsAt = new Date(i.startsAt);
     const endsAt = new Date(i.endsAt);
     if (!(endsAt > startsAt)) throw new BadRequestException('Ngày kết thúc phải sau ngày bắt đầu');
     return this.prisma.$transaction(async (tx) => {
-      let org = await tx.organization.findFirst({ where: { name: i.orgName.trim() } });
-      if (!org) org = await tx.organization.create({ data: { id: newId(), name: i.orgName.trim() } });
+      // Chọn đơn vị có sẵn theo mã, hoặc tạo đơn vị mới. Không gộp theo tên: hai khách trùng tên sẽ thấy người học của nhau.
+      let org;
+      if (i.orgId) {
+        org = await tx.organization.findUnique({ where: { id: i.orgId } });
+        if (!org || org.isPlatform) throw new BadRequestException('Không tìm thấy đơn vị khách hàng');
+      } else {
+        const name = (i.orgName ?? '').trim();
+        if (name.length < 2) throw new BadRequestException('Chọn đơn vị có sẵn hoặc nhập tên đơn vị mới');
+        const same = await tx.organization.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+        if (same) throw new ConflictException(`Đã có đơn vị "${same.name}". Chọn đơn vị đó trong danh sách nếu là cùng một khách hàng, hoặc đặt tên khác.`);
+        org = await tx.organization.create({ data: { id: newId(), name } });
+      }
       const p = await tx.project.create({
         data: {
           id: newId(), orgId: org.id, name: i.name, contractNo: i.contractNo, seats: i.seats, startsAt, endsAt, note: i.note ?? '',
@@ -82,7 +99,8 @@ export class ProjectsService {
         codes: { orderBy: { createdAt: 'asc' }, select: { id: true, hint: true, usedAt: true, usedById: true, createdAt: true } },
       },
     });
-    const used = p.members.filter((m) => m.status === 'ACTIVE').length;
+    // Suất tính theo số người đã từng kích hoạt: xóa người không trả lại suất, để một suất không phục vụ nhiều người lần lượt
+    const used = p.members.filter((m) => m.activatedAt).length;
     return {
       id: p.id, name: p.name, org: p.org.name, contractNo: p.contractNo, seats: p.seats, used,
       startsAt: p.startsAt, endsAt: p.endsAt, status: p.status, contractPaid: p.contractPaid, note: p.note,
@@ -104,7 +122,7 @@ export class ProjectsService {
     if (!p) throw new NotFoundException('Không tìm thấy dự án');
     const now = new Date();
     if (p.status !== 'ACTIVE' || now > p.endsAt) throw new BadRequestException('Dự án đã hết hạn');
-    const used = await tx.projectMember.count({ where: { projectId: id, status: 'ACTIVE' } });
+    const used = await tx.projectMember.count({ where: { projectId: id, activatedAt: { not: null } } });
     return { p, seatsLeft: p.seats - used };
   }
 
@@ -145,9 +163,14 @@ export class ProjectsService {
         if (!EMAIL_RE.test(r.email)) { result.errors.push({ row: r.row, email: r.email, reason: 'Email không hợp lệ' }); continue; }
         const existing = await tx.projectMember.findUnique({ where: { projectId_email: { projectId, email: r.email } } });
         if (existing?.status === 'ACTIVE') { result.alreadyMember++; continue; }
-        if (left <= 0) { result.errors.push({ row: r.row, email: r.email, reason: 'Hết suất của dự án' }); continue; }
+        // Người đã từng kích hoạt (bị xóa rồi thêm lại) dùng lại suất cũ của mình
+        const reuse = !!existing?.activatedAt;
+        if (!reuse && left <= 0) { result.errors.push({ row: r.row, email: r.email, reason: 'Hết suất của dự án' }); continue; }
 
         let user = await tx.user.findUnique({ where: { email: r.email } });
+        // Tài khoản nhân viên và tài khoản thuộc đơn vị khác không được ghi danh qua file của một khách hàng
+        if (user && user.role !== 'LEARNER') { result.errors.push({ row: r.row, email: r.email, reason: 'Tài khoản nhân viên, không ghi danh qua file' }); continue; }
+        if (user && user.orgId && user.orgId !== p.orgId) { result.errors.push({ row: r.row, email: r.email, reason: 'Tài khoản thuộc đơn vị khác' }); continue; }
         let setupToken: string | null = null;
         if (!user) {
           setupToken = randomToken();
@@ -167,7 +190,8 @@ export class ProjectsService {
           create: { id: newId(), projectId, email: r.email, fullName: r.fullName, userId: user.id, status: 'ACTIVE', joinedVia: 'excel', activatedAt: new Date() },
         });
         await this.grantProject(tx, p, user.id, 'PROJECT');
-        left--; result.added++;
+        if (!reuse) left--;
+        result.added++;
         await this.outbox.add(tx, {
           type: 'EmailRequested',
           payload: {
@@ -224,7 +248,7 @@ export class ProjectsService {
       if (!m || m.status !== 'INVITED') throw new NotFoundException('Lời mời không hợp lệ hoặc đã được dùng');
       if (m.email !== user.email) throw new ForbiddenException(`Lời mời này dành cho ${m.email}. Hãy đăng nhập bằng email đó.`);
       const { p, seatsLeft } = await this.lockProject(tx, m.projectId);
-      if (seatsLeft <= 0) throw new ConflictException('Dự án đã hết suất. Hãy liên hệ đơn vị của bạn.');
+      if (!m.activatedAt && seatsLeft <= 0) throw new ConflictException('Dự án đã hết suất. Hãy liên hệ đơn vị của bạn.');
       await tx.projectMember.update({ where: { id: m.id }, data: { status: 'ACTIVE', userId: user.id, activatedAt: new Date(), inviteTokenHash: null, fullName: user.fullName } });
       await this.grantProject(tx, p, user.id, 'PROJECT');
       return { ok: true, project: p.name };
@@ -257,7 +281,7 @@ export class ProjectsService {
       const { p, seatsLeft } = await this.lockProject(tx, c.projectId);
       const ex = await tx.projectMember.findUnique({ where: { projectId_email: { projectId: p.id, email: user.email } } });
       if (ex?.status === 'ACTIVE') throw new ConflictException('Bạn đã là thành viên của dự án này');
-      if (seatsLeft <= 0) throw new ConflictException('Dự án đã hết suất');
+      if (!ex?.activatedAt && seatsLeft <= 0) throw new ConflictException('Dự án đã hết suất');
       // Đánh dấu đã dùng có điều kiện để hai người nhập cùng mã cùng lúc chỉ một người thành công
       const upd = await tx.activationCode.updateMany({ where: { id: c.id, usedAt: null }, data: { usedAt: new Date(), usedById: user.id } });
       if (upd.count !== 1) throw new ConflictException('Mã này đã được sử dụng');

@@ -10,5 +10,12 @@
     "smoke": "pnpm --filter @lms/api exec node scripts/smoke.mjs"
   },
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "overrides": {
+      "exceljs>unzipper": "^0.12.5"
+    }
+  }
 }

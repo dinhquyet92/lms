@@ -5,7 +5,7 @@ import { Upload, AutoRefresh } from './Upload';
 import { Captions } from './Captions';
 
 export const metadata = { title: 'Thư viện video' };
-const ST: Record<string, [string, string]> = { UPLOADED: ['Chờ xử lý', 'warn'], PROCESSING: ['Đang chuyển mã', 'brand'], READY: ['Sẵn sàng', 'ok'], FAILED: ['Lỗi', 'bad'] };
+const ST: Record<string, [string, string]> = { PENDING_UPLOAD: ['Đang tải lên', 'warn'], UPLOADED: ['Chờ xử lý', 'warn'], PROCESSING: ['Đang chuyển mã', 'brand'], READY: ['Sẵn sàng', 'ok'], FAILED: ['Lỗi', 'bad'] };
 const mb = (b: number) => `${(Number(b) / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
 
 export default async function Media() {

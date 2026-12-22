@@ -179,10 +179,13 @@ const COURSES: C[] = [
 ];
 
 async function main() {
-  await prisma.$executeRawUnsafe(`TRUNCATE "ProcessedEvent","OutboxEvent","AuditLog","OutgoingEmail","LessonProgress","Enrollment","LessonNote","Discussion",
+  // Nhật ký kiểm toán có trigger chặn xóa: dữ liệu mẫu tắt tạm (cần quyền chủ bảng)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "AuditLog" DISABLE TRIGGER USER`);
+  await prisma.$executeRawUnsafe(`TRUNCATE "Bundle","BundleCourse","CartItem","BankTransaction","ProcessedEvent","OutboxEvent","AuditLog","OutgoingEmail","LessonProgress","Enrollment","LessonNote","Discussion",
     "Attempt","Certificate","Question","Quiz","CourseVersion","MediaAsset","Invoice","MockGatewayTxn","ReconciliationRun","DataRequest",
     "ActivationCode","ProjectMember","ProjectCourse","Project","Payment","OrderItem","Order","Coupon","Lesson","Section","Course",
     "Session","User","Organization" CASCADE`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE "AuditLog" ENABLE TRIGGER USER`);
 
   const platform = await prisma.organization.create({ data: { id: newId(), name: 'Học Viện LMS', isPlatform: true } });
   const abc = await prisma.organization.create({ data: { id: newId(), name: 'Công ty Cổ phần ABC' } });
@@ -243,6 +246,7 @@ async function main() {
   await prisma.coupon.createMany({ data: [
     { id: newId(), code: 'GIAM20', percentOff: 20, maxRedemptions: 100 },
     { id: newId(), code: 'TANG100', percentOff: 100, maxRedemptions: 20 },
+    { id: newId(), code: 'BOT100K', percentOff: 0, amountOffVnd: 100000n, minOrderVnd: 500000n, maxRedemptions: 50, note: 'Giảm 100.000 đ cho đơn từ 500.000 đ' },
   ] });
 
   const versionLessons = async (slug: string) => {
@@ -317,6 +321,15 @@ async function main() {
     items: { create: [{ id: newId(), courseId: course['phan-tich-du-lieu-voi-sql'].id, titleSnapshot: 'Phân tích dữ liệu với SQL', priceVnd: 790000n }] },
   } });
   await prisma.mockGatewayTxn.create({ data: { txnRef: lost.code, transactionNo: '14998877', amountVnd: 790000n, status: '00', payDate: yesterday } });
+
+  // Đơn mẫu chỉ có một dòng: tiền thu của dòng bằng tổng đơn
+  await prisma.$executeRaw`UPDATE "OrderItem" i SET "listPriceVnd" = i."priceVnd", "discountVnd" = o."discountVnd", "netVnd" = o."totalVnd" FROM "Order" o WHERE o.id = i."orderId"`;
+  // Combo mẫu: hai khóa lập trình bán chung giá thấp hơn mua lẻ
+  await prisma.bundle.create({ data: {
+    id: newId(), orgId: platform.id, slug: 'combo-lap-trinh-backend', title: 'Combo lập trình backend', published: true, priceVnd: 1690000n,
+    summary: 'NestJS và Docker, Kubernetes: từ viết API tới đóng gói và chạy trên cụm máy.',
+    courses: { create: [{ courseId: course['lap-trinh-nestjs-thuc-chien'].id, position: 0 }, { courseId: course['docker-va-kubernetes-co-ban'].id, position: 1 }] },
+  } });
 
   // Hỏi đáp mẫu
   const q1 = await prisma.discussion.create({ data: { id: newId(), courseId: course['lap-trinh-nestjs-thuc-chien'].id, lessonId: nestLessons[0].id, userId: buyerUsers[1].id, authorName: buyers[1][1], body: 'Khi nào nên tách một module mới thay vì để chung? Em đang để hết vào AppModule.', createdAt: ago(2) } });

@@ -86,11 +86,17 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `RATE_LIMIT_PER_MIN` | 600 | Giới hạn chung mỗi phút: theo tài khoản khi đã đăng nhập, theo IP khi chưa. Bộ đếm nằm trong Valkey, dùng chung mọi tiến trình. Đoạn video có chữ ký không tính. Đăng nhập, đăng ký, nhập mã có giới hạn riêng chặt hơn |
 | `LOGIN_FAILS_PER_ACCOUNT`, `LOGIN_FAILS_PER_IP` | 10, 100 | Đăng nhập sai bấy nhiêu lần trong 15 phút thì khóa đăng nhập 15 phút (theo email, kể cả email không có tài khoản; theo IP) |
 | `MAX_SESSIONS` | 3 | Số thiết bị đăng nhập cùng lúc cho một tài khoản |
-| `OPENAPI` | `on` | Đặt `off` để tắt trang tài liệu API `/docs` khi chạy thật |
+| `OPENAPI` | `on` | Đặt `off` để tắt trang tài liệu API `/docs`. `DEPLOY_ENV=production` không nhận `on` |
 | `EMAIL_DRIVER` | `mailbox` | Đặt `smtp` và các biến `SMTP_*` để gửi email thật (mục 9) |
 | `STORAGE_DRIVER` | `local` | `local` (thư mục `STORAGE_DIR`) hoặc `s3` (mục 5) |
 | `BANK_NAME`, `BANK_BIN`, `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | Tài khoản mẫu | Tài khoản nhận chuyển khoản, in trên mã VietQR. `BANK_BIN` là mã BIN của ngân hàng theo NAPAS |
 | `BANK_IS_SAMPLE` | `true` | Đặt `false` khi dùng tài khoản thật để ẩn dòng cảnh báo "tài khoản mẫu" |
+| `BANK_WEBHOOK_KEY` | Trống | Khóa ngẫu nhiên từ 32 ký tự, đặt giống trong SePay để nhận báo có tiền về và tự ghi nhận đơn chuyển khoản (mục 10a). Trống thì tắt |
+| `S3_PUBLIC_ENDPOINT` | Trống | Địa chỉ kho S3 mà trình duyệt đi tới được, khi khác `S3_ENDPOINT` nội bộ (mục 5) |
+| `MEDIA_DIRECT_UPLOAD` | bật khi kho là S3 | `off` để video vẫn gửi qua API như kho trên đĩa |
+| `MEDIA_SEGMENTS`, `MEDIA_CDN_BASE` | Trống | Cách học viên tải đoạn video: qua API (mặc định), `signed` đọc thẳng từ kho S3 bằng URL có chữ ký, hoặc qua CDN khi đặt `MEDIA_CDN_BASE` (mục 5) |
+| `MAX_VIDEO_HOURS` | 6 | Video dài hơn bị từ chối chuyển mã |
+| `WEB_REVALIDATE_URL`, `REVALIDATE_SECRET` | `http://web:3000/revalidate` trong compose, trống | Trang khóa học và combo được dựng sẵn, tự làm mới sau 5 phút. Đặt `REVALIDATE_SECRET` (chuỗi ngẫu nhiên, dùng chung cho `api` và `web`) để trang đổi ngay khi sửa khóa học, combo |
 | `INVOICE_PROVIDER` | `mock` | `mock` (giả lập, chỉ demo và staging) hoặc `none` (hệ thống không tự xuất hóa đơn; kế toán xuất ngoài). Mục 11 |
 | `STAFF_MFA` | `required` khi chạy thật | Xác thực hai lớp cho nhân viên (mục 7a) |
 | `TRANSFER_APPROVAL` | `two-person` | Xác nhận chuyển khoản: `two-person` cần người ghi nhận và người duyệt khác nhau; `single` chỉ để chạy thử |
@@ -135,7 +141,26 @@ S3_ACCESS_KEY=...
 S3_SECRET_KEY=...
 ```
 
-Tạo bucket `lms` trước. Mã dùng kiểu đường dẫn (path-style), hợp với MinIO, SeaweedFS và Garage. Bucket không cần mở công khai: học viên chỉ xem video qua API, bằng URL có chữ ký hết hạn sau 5 phút.
+Tạo bucket `lms` trước. Mã dùng kiểu đường dẫn (path-style), hợp với MinIO, SeaweedFS và Garage. Bucket không cần mở công khai.
+
+**Tải video thẳng lên kho.** Với kho S3, trang Thư viện video lấy URL có chữ ký (hạn 2 giờ) rồi trình duyệt gửi file thẳng lên kho, không qua API: tải được video tới 5 GB mà API không phải chứa file tạm. Cần hai việc:
+
+- `S3_PUBLIC_ENDPOINT`: địa chỉ `https://` của kho mà máy giảng viên đi tới được (ví dụ `https://kho.example.vn` đặt sau Nginx), nếu `S3_ENDPOINT` là địa chỉ nội bộ.
+- Cho phép trang quản trị gọi kho (CORS) trên bucket, ví dụ với MinIO hoặc SeaweedFS dùng `aws s3api put-bucket-cors`:
+
+```json
+{"CORSRules":[{"AllowedOrigins":["https://quantri.example.vn"],"AllowedMethods":["PUT"],"AllowedHeaders":["content-type"],"MaxAgeSeconds":3600}]}
+```
+
+Lượt tải bỏ dở quá 24 giờ được worker tự dọn. Đặt `MEDIA_DIRECT_UPLOAD=off` để quay về cách gửi qua API.
+
+**Phát video.** Đoạn video đã mã hóa AES-128; khóa giải mã luôn đi qua API, có kiểm tra phiên và quyền học. Vì vậy đoạn video có thể đi đường khác API để đỡ tải:
+
+| Cách | Cấu hình | Khi nào dùng |
+|---|---|---|
+| Qua API (mặc định) | không đặt gì | Ít học viên, một máy chủ |
+| Thẳng từ kho | `STORAGE_DRIVER=s3`, `MEDIA_SEGMENTS=signed` | Kho S3 mở ra ngoài; URL có chữ ký hạn 6 giờ. Thêm `GET` và nguồn `https://hocvien.example.vn` vào CORS của bucket |
+| Qua CDN | `MEDIA_CDN_BASE=https://cdn.example.vn` | Nhiều học viên. CDN lấy từ kho (thư mục `hls/`), cho phép nguồn `https://hocvien.example.vn` (CORS) |
 
 ## 6. Dựng và chạy
 
@@ -231,6 +256,18 @@ VNPAY_API_URL=https://sandbox.vnpayment.vn/merchant_webapi/api/transaction
 
 Đơn VNPay giữ 15 phút, đơn chuyển khoản giữ 3 ngày. Mỗi lần worker chạy sau 6 giờ sáng (giờ Việt Nam), nó đối soát mọi đơn VNPay của ngày hôm trước bằng API querydr của VNPay, nếu ngày đó chưa đối soát. Kết quả xem ở mục Đối soát VNPay.
 
+## 10a. Chuyển khoản tự động (SePay)
+
+Không bật thì kế toán ghi nhận tay từng khoản chuyển khoản và người thứ hai duyệt, như mục 14 bước 7. Bật SePay thì tiền về tài khoản là đơn tự ghi nhận, khóa học mở ngay.
+
+1. Đăng ký SePay, liên kết tài khoản nhận tiền (đúng `BANK_ACCOUNT_NO`).
+2. Tạo khóa ngẫu nhiên: `openssl rand -hex 24`. Ghi vào `.env` là `BANK_WEBHOOK_KEY=<khóa>`, khởi động lại `api`.
+3. Trong SePay, tạo webhook: URL `https://hocvien.example.vn/api/payments/bank/sepay`, kiểu xác thực **API Key**, khóa ở bước 2, chỉ gửi tiền vào.
+4. Nếu SePay công bố dải IP gửi webhook, bỏ dấu `#` ở dòng `allow` trong khối `location = /api/payments/bank/sepay` của `deploy/nginx/lms.conf` và điền IP.
+5. Chuyển thử một đơn nhỏ đúng nội dung `LMS...` hiện trên mã VietQR. Trang quản trị, mục **Giao dịch ngân hàng** hiện dòng **Đã khớp**, đơn sang Đã thanh toán.
+
+Cách hệ thống xử lý: nội dung có mã đơn và số tiền đúng bằng tiền đơn thì ghi nhận ngay (nhật ký ghi `order.transfer_auto`). Sai số tiền, thiếu mã đơn, đơn đã hủy thì dòng ở trạng thái **Chưa khớp**, trang tổng quan báo; kế toán bấm **Gắn vào đơn**, người thứ hai duyệt như chuyển khoản tay. Tiền ra và tiền vào tài khoản khác bị bỏ qua. SePay gửi lại cùng giao dịch thì không ghi hai lần. Đối soát hằng ngày nêu thêm những khoản chưa khớp trong ngày.
+
 ## 11. Hóa đơn điện tử
 
 Hóa đơn ghi giá niêm yết của từng khóa, một dòng chiết khấu thương mại khi khách dùng mã giảm giá, thuế suất theo `INVOICE_VAT_RATE` và tiền thuế tách từ giá đã gồm thuế. Hoàn tiền thì hệ thống gửi yêu cầu hủy hóa đơn tới nhà cung cấp và ghi trạng thái **Đã hủy**; hủy hay lập hóa đơn điều chỉnh theo Nghị định 70/2025 do adapter của nhà cung cấp thật quyết định, kế toán cần thống nhất cách làm trước khi bán thật.
@@ -281,6 +318,15 @@ Khi nâng cấp từ bản trước commit đợt 3 (22/12/2026):
 - Nginx không cần đổi: `/metrics` và `/health` không mở ra ngoài (API trả 404 cho mọi yêu cầu đi qua Nginx).
 - Cài sao lưu tự động (mục 13) và giám sát (mục 13a).
 
+Khi nâng cấp từ bản trước commit đợt 4 (22/12/2026):
+
+- `docker compose run --rm migrate` thêm combo, giỏ hàng, giao dịch ngân hàng, chi tiết giá từng dòng đơn (điền lại cho đơn cũ), thu hồi chứng chỉ, khóa ký theo mục đích. Migration cũng khóa bảng nhật ký: từ nay không sửa, không xóa được dòng nhật ký bằng SQL (trừ bước ẩn danh hóa khi xóa dữ liệu cá nhân).
+- Khóa ký cũ dùng chung cho LTI và huy hiệu ngừng dùng để ký; hệ thống tự tạo khóa riêng cho từng việc và vẫn công bố khóa cũ để kiểm tra huy hiệu đã cấp. Nền tảng LTI đọc JWKS nên không cần làm gì. Quản trị đổi khóa ở **Hệ thống**, bảng **Khóa ký**.
+- Dự án đào tạo: suất đã dùng tính cả người đã gỡ khỏi dự án (gỡ người không trả lại suất). Thêm lại người đã gỡ thì không tốn suất mới. Kiểm tra lại số suất của các dự án đang chạy.
+- Tạo dự án chọn tổ chức có sẵn hoặc gõ tên tổ chức mới; tên trùng (không phân biệt hoa thường) bị từ chối.
+- Thêm `REVALIDATE_SECRET` vào `.env` (chuỗi ngẫu nhiên) và chép lại `deploy/nginx/lms.conf` (khối `/revalidate`, khối webhook SePay, khối nộp bài lớn).
+- Bật chuyển khoản tự động nếu muốn (mục 10a). Kho S3: cấu hình tải thẳng (mục 5).
+
 ## 13. Sao lưu
 
 Thư mục `deploy/backup` có kịch bản sao lưu và khôi phục thử, chạy bằng systemd timer. Cách cài, cấu hình nơi lưu ngoài máy và cách khôi phục thật: `deploy/backup/README.md`.
@@ -324,14 +370,16 @@ Trước khi mở bán, thử tải bằng k6 trên máy Dell với số ngườ
 13. `docker compose ps`: `api`, `worker`, `web`, `admin` đều `(healthy)`. `https://hocvien.example.vn/api/metrics` và `https://hocvien.example.vn/api/health` trả 404.
 14. Chạy `sudo systemctl start lms-backup.service` rồi `lms-restore-test.service`: `journalctl -u lms-restore-test` kết thúc bằng dòng **Khôi phục thử thành công**, và nơi lưu ngoài máy có thư mục bản sao lưu mới.
 15. Grafana, bảng **LMS: vận hành**: bốn ô **Chạy** xanh, ô **Sao lưu gần nhất** báo vài phút. Gửi thử một cảnh báo (`deploy/monitoring/README.md`) và thấy nó tới email hoặc Telegram.
+16. Tạo một mã giảm giá và một combo ở trang quản trị; trang khóa học hiện gợi ý combo; thêm hai khóa vào giỏ, thanh toán cả giỏ với mã giảm. **Báo cáo doanh thu** hiện đơn đó, tổng theo khóa bằng tổng theo ngày.
+17. Nếu dùng kho S3: tải một video từ Thư viện video, nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
 
 ## 15. Chưa có trong mã
 
 Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn bị riêng khi triển khai:
 
 - Row Level Security của PostgreSQL.
-- CDN phía trước video.
+- Nhà cung cấp CDN cụ thể (mã đã hỗ trợ `MEDIA_CDN_BASE`, mục 5).
 - Cấu hình VPN cho back-office (Nginx chỉ lọc theo dải IP).
 - Nhà cung cấp hóa đơn điện tử thật (mục 11).
-- Đối chiếu sao kê ngân hàng tự động (kế toán vẫn nhập tay số tiền và mã giao dịch).
-- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 4 tính năng bán hàng).
+- Hoàn một phần tiền đơn, và gọi API hoàn tiền của VNPay (kế toán hoàn ở cổng VNPay rồi bấm **Hoàn tiền** trong hệ thống).
+- Ngân hàng khác SePay (Casso, API ngân hàng trực tiếp) cho chuyển khoản tự động: viết thêm một bộ đọc webhook tương tự.

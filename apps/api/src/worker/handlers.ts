@@ -8,7 +8,7 @@ import { formatVnd } from '../common/money.js';
 import { emailSender } from '../adapters/email.js';
 import { buildInvoiceInput, invoiceIssueAt, invoiceProvider, invoicesDisabled } from '../adapters/invoice.js';
 import { storage } from '../adapters/storage.js';
-import { transcodeToHls } from '../modules/media/transcode.js';
+import { cleanMediaError, transcodeToHls } from '../modules/media/transcode.js';
 import { renderCertificate } from '../modules/certificates/pdf.js';
 import { allLessons, type VContent } from '../modules/catalog/version.js';
 import { HB_USERS, hbKey } from '../common/redis.service.js';
@@ -97,8 +97,17 @@ export async function handleEvent(prisma: PrismaService, enroll: EnrollmentServi
   }
   if (ev.type === 'OrderRefunded') {
     const o = await prisma.order.findUniqueOrThrow({ where: { id: ev.payload.orderId }, include: { user: true, items: true } });
+    // Thu hồi chứng chỉ của các khóa trong đơn khi người học không còn quyền học khóa đó từ nguồn khác
+    await once(prisma, ev.id, 'certificate.revoke', async (tx) => {
+      const now = new Date();
+      for (const it of o.items) {
+        const other = await tx.enrollment.count({ where: { userId: o.userId, courseId: it.courseId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } });
+        if (other) continue;
+        await tx.certificate.updateMany({ where: { userId: o.userId, courseId: it.courseId, revokedAt: null }, data: { revokedAt: now, revokeReason: `Hoàn tiền đơn ${o.code}` } });
+      }
+    });
     await once(prisma, ev.id, 'notification.refund', (tx) =>
-      send(tx, o.user.email, `Đơn ${o.code} đã được hoàn tiền`, `Đơn "${o.items[0]?.titleSnapshot}" đã được hoàn ${formatVnd(o.totalVnd)}. Quyền học từ đơn này đã kết thúc.\nLý do: ${o.refundReason ?? ''}`));
+      send(tx, o.user.email, `Đơn ${o.code} đã được hoàn tiền`, `Đơn "${o.items.map((i) => i.titleSnapshot).join(', ')}" đã được hoàn ${formatVnd(o.totalVnd)}. Quyền học từ đơn này đã kết thúc, chứng chỉ của khóa (nếu có) bị thu hồi.\nLý do: ${o.refundReason ?? ''}`));
     await once(prisma, ev.id, 'billing.invoice_cancel', () => cancelInvoice(prisma, o.id, `Hoàn tiền đơn ${o.code}: ${o.refundReason ?? ''}`), 30_000);
     return;
   }
@@ -136,7 +145,7 @@ export async function processMedia(prisma: PrismaService, assetId: string) {
     }
     log.log(`[Media] ${a.filename}: xong ${r.renditions.join(', ')}, ${r.durationSec} giây`);
   } catch (e: any) {
-    await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'FAILED', error: String(e.message).slice(0, 500) } });
+    await prisma.mediaAsset.update({ where: { id: assetId }, data: { status: 'FAILED', error: cleanMediaError(e) } });
     log.error(`[Media] ${a.filename} lỗi: ${e.message}`);
   }
 }
@@ -164,6 +173,10 @@ export async function issueCertificate(prisma: PrismaService, userId: string, co
     await send(prisma, user.email, `Chúc mừng! Bạn đã hoàn thành "${course.title}"`,
       `Bạn đã hoàn thành khóa học và nhận chứng chỉ mã ${cert.code}.\nXem và tải chứng chỉ: ${web()}/certificates/${cert.code}`);
     log.log(`[Certificate] Cấp ${cert.code} cho ${user.email}`);
+  } else if (cert.revokedAt) {
+    // Đã thu hồi (hoàn tiền) rồi học lại và hoàn thành: chứng chỉ có hiệu lực lại, giữ mã cũ
+    cert = await prisma.certificate.update({ where: { id: cert.id }, data: { revokedAt: null, revokeReason: null } });
+    log.log(`[Certificate] ${cert.code} có hiệu lực lại`);
   }
   if (!cert.pdfKey) {
     const s = cert.snapshot as any;
@@ -229,4 +242,15 @@ export async function migrateLegacyMediaKeys(prisma: PrismaService) {
       log.error(`[Media] ${a.filename}: chưa chuyển được khóa giải mã: ${e.message}`);
     }
   }
+}
+
+/** Lượt tải thẳng lên kho bỏ dở quá 24 giờ (trình duyệt đóng giữa chừng): xóa bản ghi và phần file đã lên kho. */
+export async function cleanStaleUploads(prisma: PrismaService) {
+  const stale = await prisma.mediaAsset.findMany({ where: { status: 'PENDING_UPLOAD', createdAt: { lt: new Date(Date.now() - 24 * 3600_000) } }, take: 200 });
+  for (const a of stale) {
+    if (await prisma.lesson.count({ where: { mediaAssetId: a.id } })) continue;
+    await storage().remove(a.originalKey).catch(() => {});
+    await prisma.mediaAsset.deleteMany({ where: { id: a.id, status: 'PENDING_UPLOAD' } });
+  }
+  if (stale.length) log.log(`[Media] Dọn ${stale.length} lượt tải lên bỏ dở`);
 }

@@ -19,7 +19,7 @@ export default async function Project({ params, searchParams }: { params: Promis
       <PageHead title={p.name} back={['/projects', 'Dự án đào tạo']} sub={`${p.org} · hợp đồng ${p.contractNo} · ${date(p.startsAt)} đến ${date(p.endsAt)}`}
         actions={<a className="btn btn-secondary" href={`/api/admin/projects/${id}/report.xlsx`}>Tải báo cáo Excel</a>} />
       <div className="kpis">
-        <div className="kpi"><span>Suất đã dùng</span><b>{p.used}<span className="muted" style={{ fontSize: 16 }}> / {p.seats}</span></b><div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, (p.used / p.seats) * 100)}%` }} /></div></div>
+        <div className="kpi"><span title="Tính cả người đã kích hoạt rồi bị gỡ: gỡ người không trả lại suất">Suất đã dùng (kể cả người đã gỡ)</span><b>{p.used}<span className="muted" style={{ fontSize: 16 }}> / {p.seats}</span></b><div className="bar" style={{ marginTop: 8 }}><i style={{ width: `${Math.min(100, (p.used / p.seats) * 100)}%` }} /></div></div>
         <div className="kpi"><span>Hoàn thành tất cả khóa</span><b>{r.summary.completedAll}</b><small>trên {r.summary.learners} người học</small></div>
         <div className="kpi"><span>Chưa bắt đầu</span><b>{r.summary.notStarted}</b><small>người học</small></div>
         <div className="kpi"><span>Hợp đồng</span><b style={{ fontSize: 18, marginTop: 10 }}>{p.contractPaid ? 'Đã thanh toán' : 'Chưa thanh toán'}</b>

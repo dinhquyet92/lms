@@ -3,8 +3,9 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand, S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /**
  * Kho file đứng sau một giao diện chung (thiết kế: "mọi nhà cung cấp bên ngoài đứng sau adapter").
@@ -19,6 +20,12 @@ export interface Storage {
   exists(key: string): Promise<boolean>;
   remove(key: string): Promise<void>;
   removePrefix(prefix: string): Promise<void>;
+  /** Kích thước file (byte), null nếu không có. */
+  size(key: string): Promise<number | null>;
+  /** URL có chữ ký để trình duyệt tải thẳng lên kho (chỉ kho S3). */
+  signedPutUrl?(key: string, contentType: string, expiresSec: number): Promise<string>;
+  /** URL có chữ ký để trình duyệt đọc thẳng từ kho (chỉ kho S3). */
+  signedGetUrl?(key: string, expiresSec: number): Promise<string>;
 }
 
 const safeKey = (key: string) => {
@@ -54,20 +61,39 @@ export class LocalStorage implements Storage {
   async removePrefix(prefix: string) {
     await rm(this.path(prefix), { recursive: true, force: true });
   }
+  async size(key: string) {
+    return stat(this.path(key)).then((s) => s.size, () => null);
+  }
 }
 
 export class S3Storage implements Storage {
   readonly driver = 's3';
   private s3: S3Client;
+  /** Ký URL bằng địa chỉ mà trình duyệt đi tới được (thường là tên miền công khai của kho, khác địa chỉ nội bộ). */
+  private signer: S3Client;
   private bucket: string;
   constructor() {
     this.bucket = process.env.S3_BUCKET ?? 'lms';
-    this.s3 = new S3Client({
-      endpoint: process.env.S3_ENDPOINT, // ví dụ http://unifminio.local:9000
+    const opts = (endpoint?: string) => ({
+      endpoint, // ví dụ http://unifminio.local:9000
       region: process.env.S3_REGION ?? 'us-east-1',
       forcePathStyle: true, // MinIO, SeaweedFS, Garage dùng kiểu đường dẫn
       credentials: { accessKeyId: process.env.S3_ACCESS_KEY ?? '', secretAccessKey: process.env.S3_SECRET_KEY ?? '' },
     });
+    this.s3 = new S3Client(opts(process.env.S3_ENDPOINT));
+    // URL ký sẵn không biết trước nội dung file: không gắn mã kiểm (checksum) của thân rỗng vào URL
+    this.signer = new S3Client({ ...opts(process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT), requestChecksumCalculation: 'WHEN_REQUIRED' });
+  }
+  async size(key: string) {
+    return this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: safeKey(key) })).then((r) => Number(r.ContentLength ?? 0), () => null);
+  }
+  signedPutUrl(key: string, contentType: string, expiresSec: number) {
+    return getSignedUrl(this.signer, new PutObjectCommand({ Bucket: this.bucket, Key: safeKey(key), ContentType: contentType }), {
+      expiresIn: expiresSec, signableHeaders: new Set(['content-type']),
+    });
+  }
+  signedGetUrl(key: string, expiresSec: number) {
+    return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: safeKey(key) }), { expiresIn: expiresSec });
   }
   async put(key: string, body: Buffer | Readable, contentType?: string) {
     // Upload của lib-storage tự chia nhiều phần (multipart) cho file lớn
@@ -89,8 +115,13 @@ export class S3Storage implements Storage {
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: safeKey(key) }));
   }
   async removePrefix(prefix: string) {
-    const list = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: safeKey(prefix) }));
-    for (const o of list.Contents ?? []) await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: o.Key! }));
+    // Một lần liệt kê trả tối đa 1.000 file: lặp tới hết (video dài có nhiều đoạn)
+    let token: string | undefined;
+    do {
+      const list = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: safeKey(prefix), ContinuationToken: token }));
+      for (const o of list.Contents ?? []) await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: o.Key! }));
+      token = list.IsTruncated ? list.NextContinuationToken : undefined;
+    } while (token);
   }
 }
 

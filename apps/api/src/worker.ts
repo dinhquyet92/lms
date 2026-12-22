@@ -11,7 +11,7 @@ import { CommerceService } from './modules/commerce/commerce.service.js';
 import { assertRuntimeConfig } from './common/config.js';
 import { forwardXapi } from './modules/xapi/forward.js';
 import { syncLtiGrades } from './modules/lti/services.js';
-import { expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
+import { cleanStaleUploads, expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
 import { WORKER_BEAT_KEY } from './common/redis.service.js';
 
 assertRuntimeConfig();
@@ -121,6 +121,7 @@ migrateLegacyMediaKeys(prisma).catch((e) => log.error(e?.message ?? e));
 every(Number(process.env.HEARTBEAT_FLUSH_MS ?? 30_000), () => flushHeartbeats(prisma, redis));
 every(60_000, () => commerce.expireOrders());
 every(60 * 60_000, () => expireProjects(prisma));
+every(60 * 60_000, () => cleanStaleUploads(prisma));
 every(10 * 60_000, dailyReconcile);
 every(5 * 60_000, republishStuck);
 every(30_000, beat);

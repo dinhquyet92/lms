@@ -1,7 +1,7 @@
 import { contentOrigin } from '../packages/token.js';
 import { launchUrl } from '../packages/packages.controller.js';
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Res, UploadedFiles, UseInterceptors,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, Res, UploadedFiles, UseInterceptors, GoneException,
 } from '@nestjs/common';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -159,7 +159,8 @@ export class LearningController {
     const ids = allLessons(content).map((l) => l.id);
     const prog = await this.prisma.lessonProgress.findMany({ where: { userId: user.id, lessonId: { in: ids } }, orderBy: { updatedAt: 'desc' } });
     const done = new Set(prog.filter((p) => p.completedAt).map((p) => p.lessonId));
-    const cert = await this.prisma.certificate.findUnique({ where: { userId_courseId: { userId: user.id, courseId: c.id } } });
+    const cert0 = await this.prisma.certificate.findUnique({ where: { userId_courseId: { userId: user.id, courseId: c.id } } });
+    const cert = cert0?.revokedAt ? null : cert0;
     const locks = await this.locks(user.id, c.id, content);
     return {
       id: c.id, slug: c.slug, title: c.title, instructor: c.instructor, coverColor: c.coverColor,
@@ -639,7 +640,7 @@ export class LearningController {
       if (!e.expiresAt) cur.expiresAt = null;
       byCourse.set(e.courseId, cur);
     }
-    const certs = await this.prisma.certificate.findMany({ where: { userId: user.id } });
+    const certs = await this.prisma.certificate.findMany({ where: { userId: user.id, revokedAt: null } });
     const out = [];
     for (const { course, sources, expiresAt } of byCourse.values()) {
       if (!course.publishedVersionId) continue;
@@ -659,7 +660,7 @@ export class LearningController {
 
   @Get('me/certificates')
   async myCerts(@CurrentUser() user: AuthUser) {
-    return (await this.prisma.certificate.findMany({ where: { userId: user.id }, orderBy: { issuedAt: 'desc' } })).map((c) => ({ code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey }));
+    return (await this.prisma.certificate.findMany({ where: { userId: user.id }, orderBy: { issuedAt: 'desc' } })).map((c) => ({ code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey, revokedAt: c.revokedAt }));
   }
 
   /** Trang xác minh công khai: ai có mã đều kiểm tra được chứng chỉ là thật. */
@@ -667,12 +668,13 @@ export class LearningController {
   async verify(@Param('code') code: string) {
     const c = await this.prisma.certificate.findUnique({ where: { code } });
     if (!c) throw new NotFoundException('Không tìm thấy chứng chỉ với mã này');
-    return { code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey, courseId: c.courseId };
+    return { code: c.code, issuedAt: c.issuedAt, ...(c.snapshot as object), hasPdf: !!c.pdfKey && !c.revokedAt, courseId: c.courseId, revokedAt: c.revokedAt, revokeReason: c.revokedAt ? 'Chứng chỉ đã bị thu hồi' : null };
   }
 
   @Public() @Get('certificates/:code/pdf')
   async pdf(@Param('code') code: string, @Res() res: Response) {
     const c = await this.prisma.certificate.findUnique({ where: { code } });
+    if (c?.revokedAt) throw new GoneException('Chứng chỉ đã bị thu hồi');
     if (!c?.pdfKey) throw new NotFoundException('Chứng chỉ đang được tạo, thử lại sau ít phút');
     res.type('application/pdf').setHeader('Content-Disposition', `inline; filename="chung-chi-${code}.pdf"`);
     (await storage().get(c.pdfKey)).pipe(res);
@@ -722,9 +724,9 @@ export class LearningController {
     if (!/^v\d+$/.test(variant)) throw new NotFoundException();
     const { mediaKey } = await this.mediaKeyFor(courseId, lessonId, t);
     const q = `?t=${encodeURIComponent(t)}`;
-    const m = (await storage().getBuffer(`${mediaKey}/${variant}/index.m3u8`)).toString('utf8')
-      .replace(/URI="[^"]*"/, `URI="/api/media/${courseId}/${lessonId}/key${q}"`)
-      .replace(/^(seg_\d+\.ts)$/gm, `/api/media/${courseId}/${lessonId}/${variant}/$1${q}`);
+    const raw = (await storage().getBuffer(`${mediaKey}/${variant}/index.m3u8`)).toString('utf8')
+      .replace(/URI="[^"]*"/, `URI="/api/media/${courseId}/${lessonId}/key${q}"`);
+    const m = await segmentUrls(raw, `${mediaKey}/${variant}`, `/api/media/${courseId}/${lessonId}/${variant}`, q);
     res.type('application/vnd.apple.mpegurl').setHeader('Cache-Control', 'private, no-store').send(m);
   }
 
@@ -735,6 +737,25 @@ export class LearningController {
     res.type('video/mp2t').setHeader('Cache-Control', 'private, max-age=600');
     (await storage().get(`${mediaKey}/${variant}/${seg}`)).pipe(res);
   }
+}
+
+/**
+ * Địa chỉ các đoạn video trong danh sách phát. Đoạn đã mã hóa AES-128, khóa vẫn chỉ lấy qua API có kiểm tra quyền, nên:
+ * - mặc định (MEDIA_SEGMENTS=api): đi qua API như cũ
+ * - MEDIA_CDN_BASE=https://cdn...: đọc từ CDN đặt trước kho (bộ nhớ đệm ở biên, API không phải chuyển dữ liệu video)
+ * - MEDIA_SEGMENTS=signed với kho S3: URL có chữ ký đọc thẳng từ kho, hạn 6 giờ
+ */
+async function segmentUrls(playlist: string, storePrefix: string, apiPrefix: string, q: string) {
+  const cdn = process.env.MEDIA_CDN_BASE?.replace(/\/+$/, '');
+  const signed = process.env.MEDIA_SEGMENTS === 'signed' && storage().signedGetUrl;
+  const lines = playlist.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^seg_\d+\.ts$/.test(lines[i])) continue;
+    lines[i] = cdn ? `${cdn}/${storePrefix}/${lines[i]}`
+      : signed ? await storage().signedGetUrl!(`${storePrefix}/${lines[i]}`, 6 * 3600)
+      : `${apiPrefix}/${lines[i]}${q}`;
+  }
+  return lines.join('\n');
 }
 
 /** Thời lượng dạng ISO 8601 (PT1M30S) cho trường result.duration của xAPI. */

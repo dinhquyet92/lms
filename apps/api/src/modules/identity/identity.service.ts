@@ -129,6 +129,7 @@ export class IdentityService {
     const ok = user?.passwordHash ? await verify(user.passwordHash, password) : (await this.hashPassword(password), false);
     if (!user || !ok) {
       await this.redis.multi().incr(ek).expire(ek, LOGIN_WINDOW_S).incr(ik).expire(ik, LOGIN_WINDOW_S).exec();
+      if (user) await this.audit.log(null, 'auth.login_failed', 'User', user.id, { ip });
       throw new UnauthorizedException(LOGIN_FAILED);
     }
     if (!user.emailVerifiedAt) {
@@ -137,6 +138,7 @@ export class IdentityService {
       throw new UnauthorizedException(LOGIN_FAILED);
     }
     await this.redis.del(ek);
+    await this.audit.log({ id: user.id, email: user.email, fullName: user.fullName, role: user.role, orgId: user.orgId }, 'auth.login', 'User', user.id, { ip });
     return user;
   }
 

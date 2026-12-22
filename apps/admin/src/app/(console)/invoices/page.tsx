@@ -1,14 +1,18 @@
 import { dateTime, vnd } from '@lms/ui/format';
-import { serverApi } from '@/lib/server';
+import { serverApiPaged } from '@/lib/server';
+import { ListFilter, Pager } from '@/components/Pager';
 import { PageHead } from '@/components/PageHead';
 
 export const metadata = { title: 'Hóa đơn điện tử' };
 
-export default async function Invoices() {
-  const xs: any[] = await serverApi('/admin/invoices');
+export default async function Invoices({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const qs = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]).toString();
+  const { rows: xs, total } = await serverApiPaged<any>(`/admin/invoices${qs ? `?${qs}` : ''}`);
   return (
     <div className="page">
       <PageHead title="Hóa đơn điện tử" sub={`Hóa đơn được xuất tự động sau khi đơn hàng thanh toán, qua hàng đợi nền.${(process.env.INVOICE_PROVIDER ?? 'mock') === 'mock' ? ' Đang dùng nhà cung cấp giả lập.' : ''}`} />
+      <ListFilter sp={sp} placeholder="Số hóa đơn, mã đơn hoặc tên người mua" keep={['status']} />
       <div className="card table-wrap">
         <table className="table">
           <thead><tr><th>Số hóa đơn</th><th>Đơn hàng</th><th>Người mua</th><th>Mã số thuế</th><th className="right">Tổng tiền</th><th>Trạng thái</th><th>Mã tra cứu</th><th>Xuất lúc</th></tr></thead>
@@ -32,6 +36,7 @@ export default async function Invoices() {
             {!xs.length && <tr><td colSpan={8} className="empty">Chưa có hóa đơn nào.</td></tr>}
           </tbody>
         </table>
+        <Pager base="/invoices" sp={sp} total={total} />
       </div>
     </div>
   );

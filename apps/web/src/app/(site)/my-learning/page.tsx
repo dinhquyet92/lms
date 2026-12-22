@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { Award, BookOpen, CirclePlay, Download } from 'lucide-react';
+import { Award, BookOpen, CirclePlay, Download, ReceiptText } from 'lucide-react';
 import { CourseArt } from '@lms/ui/art';
-import { date, relTime, SOURCE_LABEL } from '@lms/ui/format';
+import { date, dateTime, ORDER_STATUS, relTime, SOURCE_LABEL, vnd } from '@lms/ui/format';
 import { categoryIcon } from '@/components/categoryIcon';
 import { getMe, serverApi } from '@/lib/server';
 
@@ -15,7 +15,8 @@ export default async function MyLearning({ searchParams }: { searchParams: Promi
   const me = await getMe();
   if (!me) redirect('/login?next=/my-learning');
   const tab = (await searchParams).tab ?? 'progress';
-  const [courses, certs] = await Promise.all([serverApi<MyCourse[]>('/me/courses'), serverApi<any[]>('/me/certificates')]);
+  const [courses, certs0, orders] = await Promise.all([serverApi<MyCourse[]>('/me/courses'), serverApi<any[]>('/me/certificates'), tab === 'orders' ? serverApi<any[]>('/me/orders') : Promise.resolve([])]);
+  const certs = certs0.filter((c) => !c.revokedAt);
   const inProgress = courses.filter((c) => c.completed < c.total);
   const done = courses.filter((c) => c.total && c.completed >= c.total);
   const current = inProgress.find((c) => c.lastActivity) ?? inProgress[0];
@@ -43,8 +44,26 @@ export default async function MyLearning({ searchParams }: { searchParams: Promi
         <Link href="/my-learning" className={tab === 'progress' ? 'on' : ''}>Đang học ({inProgress.length})</Link>
         <Link href="/my-learning?tab=done" className={tab === 'done' ? 'on' : ''}>Đã hoàn thành ({done.length})</Link>
         <Link href="/my-learning?tab=certificates" className={tab === 'certificates' ? 'on' : ''}>Chứng chỉ ({certs.length})</Link>
+        <Link href="/my-learning?tab=orders" className={tab === 'orders' ? 'on' : ''}>Đơn hàng</Link>
       </div>
-      {tab === 'certificates' ? (
+      {tab === 'orders' ? (
+        orders.length ? (
+          <div className="card" style={{ marginTop: 8 }}>
+            <table className="table">
+              <thead><tr><th>Đơn</th><th>Khóa học</th><th className="right">Số tiền</th><th>Trạng thái</th><th>Ngày</th></tr></thead>
+              <tbody>{orders.map((o) => (
+                <tr key={o.code}>
+                  <td><Link href={`/orders/${o.code}`} className="mono">{o.code}</Link></td>
+                  <td className="small">{o.items.map((i: any) => i.titleSnapshot).join(', ')}</td>
+                  <td className="right num">{vnd(o.totalVnd)}</td>
+                  <td><span className={`tag tag-${ORDER_STATUS[o.status]?.[1] ?? ''}`}>{ORDER_STATUS[o.status]?.[0] ?? o.status}</span></td>
+                  <td className="small muted nowrap">{dateTime(o.createdAt)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <div className="empty"><ReceiptText size={40} /><h4>Chưa có đơn hàng</h4><p>Các đơn mua khóa học sẽ hiện ở đây.</p></div>
+      ) : tab === 'certificates' ? (
         certs.length ? (
           <div className="ml-list">
             {certs.map((c) => (

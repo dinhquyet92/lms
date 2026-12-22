@@ -1,10 +1,13 @@
-import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
+import { Body, Controller, Get, GoneException, NotFoundException, Param, Post, Res } from '@nestjs/common';
+import { IsString, MaxLength } from 'class-validator';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Response } from 'express';
 import { decodeProtectedHeader, importJWK, jwtVerify, SignJWT } from 'jose';
-import { Public } from '../../common/auth.js';
+import { NoCsrf, Public } from '../../common/auth.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import { jwks, toolKey } from '../../common/tool-key.js';
+
+class VerifyDto { @IsString() @MaxLength(20000) credential: string }
 import { webOrigin } from '../packages/token.js';
 
 /**
@@ -62,6 +65,7 @@ export class BadgesController {
   private async credential(code: string) {
     const cert = await this.prisma.certificate.findUnique({ where: { code } });
     if (!cert) throw new NotFoundException('Không tìm thấy chứng chỉ');
+    if (cert.revokedAt) throw new GoneException('Chứng chỉ đã bị thu hồi');
     const [course, user] = await Promise.all([
       this.prisma.course.findUnique({ where: { id: cert.courseId }, select: { id: true, slug: true, title: true, summary: true, instructor: true } }),
       this.prisma.user.findUnique({ where: { id: cert.userId }, select: { email: true, deletedAt: true } }),
@@ -93,7 +97,7 @@ export class BadgesController {
 
   @Public() @Get('jwks')
   keys() {
-    return jwks(this.prisma);
+    return jwks(this.prisma, 'badge');
   }
 
   @Public() @Get('achievements/:courseId')
@@ -128,7 +132,7 @@ export class BadgesController {
 
   async sign(code: string) {
     const { vc, cert } = await this.credential(code);
-    const k = await toolKey(this.prisma);
+    const k = await toolKey(this.prisma, 'badge');
     return new SignJWT({ vc, jti: vc.id, nonce: randomBytes(8).toString('hex') })
       .setProtectedHeader({ alg: 'RS256', kid: k.kid, typ: 'JWT' })
       .setIssuer(vc.issuer.id)
@@ -138,14 +142,39 @@ export class BadgesController {
       .sign(k.privateKey);
   }
 
-  /** Kiểm tra chứng nhận đã ký: chữ ký, người cấp, chứng chỉ còn tồn tại. */
+  /** Tình trạng một huy hiệu theo mã: còn hiệu lực hay đã thu hồi. Không tự ký rồi tự kiểm. */
   @Public() @Get(':code/verify')
-  async verify(@Param('code') code: string) {
-    const jwt = await this.sign(code);
-    const { kid } = decodeProtectedHeader(jwt);
-    const key = (await jwks(this.prisma)).keys.find((x: any) => x.kid === kid);
-    const { payload } = await jwtVerify(jwt, await importJWK(key, 'RS256'), { issuer: `${api()}/badges/issuer` });
-    const vc = (payload as any).vc;
-    return { valid: true, issuer: vc.issuer.name, achievement: vc.credentialSubject.achievement.name, validFrom: vc.validFrom, jwks: `${api()}/badges/jwks` };
+  async status(@Param('code') code: string) {
+    const cert = await this.prisma.certificate.findUnique({ where: { code } });
+    if (!cert) throw new NotFoundException('Không tìm thấy chứng chỉ');
+    const snap = cert.snapshot as any;
+    return {
+      valid: !cert.revokedAt, revoked: !!cert.revokedAt, revokedAt: cert.revokedAt, issuer: this.issuer().name,
+      achievement: snap.courseTitle, validFrom: cert.issuedAt.toISOString(), jwks: `${api()}/badges/jwks`,
+    };
+  }
+
+  /**
+   * Kiểm tra một huy hiệu đã ký (tệp .jwt người học gửi): chữ ký đúng khóa công bố của hệ thống, đúng người cấp,
+   * và chứng chỉ gốc chưa bị thu hồi.
+   */
+  @Public() @NoCsrf() @Post('verify')
+  async verifyCredential(@Body() dto: VerifyDto) {
+    const jwt = dto.credential.trim();
+    let payload: any;
+    try {
+      const { kid } = decodeProtectedHeader(jwt);
+      const key = (await jwks(this.prisma, 'badge')).keys.find((x: any) => x.kid === kid);
+      if (!key) return { valid: false, reason: 'Khóa ký không phải của hệ thống này' };
+      ({ payload } = await jwtVerify(jwt, await importJWK(key, 'RS256'), { issuer: `${api()}/badges/issuer` }));
+    } catch {
+      return { valid: false, reason: 'Chữ ký không hợp lệ hoặc tệp không phải huy hiệu của hệ thống' };
+    }
+    const code = String(payload?.sub ?? '').split('/').pop() ?? '';
+    const cert = code ? await this.prisma.certificate.findUnique({ where: { code } }) : null;
+    if (!cert) return { valid: false, reason: 'Không còn chứng chỉ gốc' };
+    if (cert.revokedAt) return { valid: false, revoked: true, reason: 'Chứng chỉ đã bị thu hồi' };
+    const vc = payload.vc;
+    return { valid: true, code, issuer: vc?.issuer?.name, achievement: vc?.credentialSubject?.achievement?.name, validFrom: vc?.validFrom };
   }
 }

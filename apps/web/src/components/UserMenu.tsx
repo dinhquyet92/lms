@@ -1,6 +1,5 @@
 'use client';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Award, BookOpen, KeyRound, LayoutDashboard, LogOut, UserRound } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
@@ -9,13 +8,12 @@ import { api } from '@/lib/api';
 export function UserMenu({ me, adminUrl }: { me: { fullName: string; email: string; role: string }; adminUrl: string | null }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const router = useRouter();
   useEffect(() => {
     const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
     document.addEventListener('click', off);
     return () => document.removeEventListener('click', off);
   }, []);
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }); router.push('/'); router.refresh(); };
+  const logout = async () => { await api('/auth/logout', { method: 'POST' }); window.location.href = '/'; };
   return (
     <div className="user-menu" ref={ref}>
       <button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} aria-label="Tài khoản">

@@ -12,7 +12,7 @@ const TYPE: Record<string, string> = {
 
 /** Worker còn chạy không, sự kiện nào lỗi hết số lần thử (hàng chờ lỗi) hay kẹt lâu chưa xử lý. */
 export default async function System() {
-  const q: any = await serverApi('/admin/system/queue');
+  const [q, keys]: [any, any[]] = await Promise.all([serverApi('/admin/system/queue'), serverApi('/admin/keys')]);
   return (
     <div className="page">
       <PageHead title="Hàng đợi xử lý" sub="Việc chạy nền sau mỗi thanh toán, hoàn tiền, email, video. Việc lỗi được thử lại 8 lần; vẫn lỗi thì nằm ở đây chờ chạy lại." />
@@ -38,6 +38,27 @@ export default async function System() {
             {!q.events.length && <tr><td colSpan={5} className="empty">Không có việc lỗi hay bị kẹt.</td></tr>}
           </tbody>
         </table>
+      </div>
+      <div className="card table-wrap" style={{ marginTop: 24 }}>
+        <div className="card-head"><span className="strong">Khóa ký số</span><span className="tiny muted">LMS ký huy hiệu Open Badges và JWT gửi nền tảng LTI bằng hai khóa riêng. Thay khóa khi nghi bị lộ; khóa cũ vẫn được công bố để kiểm tra chữ ký đã phát.</span></div>
+        <table className="table">
+          <thead><tr><th>Mục đích</th><th>Mã khóa</th><th>Tạo lúc</th><th>Trạng thái</th></tr></thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k.kid}>
+                <td>{({ badge: 'Huy hiệu', lti: 'LTI', shared: 'Dùng chung (bản cũ)' } as Record<string, string>)[k.purpose] ?? k.purpose}</td>
+                <td className="mono tiny">{k.kid}</td>
+                <td className="small">{dateTime(k.createdAt)}</td>
+                <td>{k.retiredAt ? <span className="tag">Đã thay {dateTime(k.retiredAt)}</span> : <span className="tag tag-ok">Đang ký</span>}</td>
+              </tr>
+            ))}
+            {!keys.length && <tr><td colSpan={4} className="empty">Chưa có khóa: khóa được tạo khi ký lần đầu.</td></tr>}
+          </tbody>
+        </table>
+        <div className="card-body row">
+          <ActionButton path="/admin/keys/badge/rotate" label="Thay khóa ký huy hiệu" confirmText="Tạo khóa mới để ký huy hiệu từ nay? Huy hiệu đã phát vẫn kiểm tra được." done="Đã thay khóa" />
+          <ActionButton path="/admin/keys/lti/rotate" label="Thay khóa LTI" confirmText="Tạo khóa mới cho LTI? Các nền tảng đọc JWKS sẽ nhận khóa mới, khóa cũ vẫn được công bố." done="Đã thay khóa" />
+        </div>
       </div>
     </div>
   );

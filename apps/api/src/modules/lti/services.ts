@@ -16,7 +16,7 @@ export async function platformToken(prisma: any, p: any, scopes: string[]) {
   const ck = `${p.id}|${scopes.sort().join(' ')}`;
   const hit = tokenCache.get(ck);
   if (hit && hit.exp > Date.now() + 30_000) return hit.token;
-  const k = await toolKey(prisma);
+  const k = await toolKey(prisma, 'lti');
   const assertion = await new SignJWT({}).setProtectedHeader({ alg: 'RS256', kid: k.kid })
     .setIssuer(p.clientId).setSubject(p.clientId).setAudience(p.authTokenUrl).setIssuedAt().setExpirationTime('5m').setJti(newId()).sign(k.privateKey);
   const r = await safeFetch(p.authTokenUrl, {

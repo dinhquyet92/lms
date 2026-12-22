@@ -16,6 +16,11 @@ export class CatalogController {
     return this.svc.facets();
   }
 
+  @Public() @Get('courses/:slug/viewer')
+  viewer(@Param('slug') slug: string, @CurrentUser() user?: AuthUser) {
+    return this.svc.viewer(slug, user);
+  }
+
   @Public() @Get('courses/:slug')
   detail(@Param('slug') slug: string, @CurrentUser() user?: AuthUser) {
     return this.svc.detail(slug, user);

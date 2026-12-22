@@ -6,7 +6,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module.js';
-import { assertRuntimeConfig } from './common/config.js';
+import { assertRuntimeConfig, openApiEnabled } from './common/config.js';
 import { edgeFilter } from './common/auth.js';
 import { metricsMiddleware } from './common/metrics.js';
 
@@ -26,7 +26,7 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.enableShutdownHooks();
   // Tài liệu OpenAPI: /docs (giao diện) và /docs-json (đặc tả). Khi chạy thật chỉ mở trong mạng nội bộ.
-  if (process.env.OPENAPI !== 'off') {
+  if (openApiEnabled()) {
     const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('LMS API').setVersion('0.2')
       .setDescription('API nền tảng LMS bán khóa học. Phiên đăng nhập bằng cookie lms_sid; mọi yêu cầu ghi cần header x-lms-csrf: 1.')
       .addCookieAuth('lms_sid (chạy thật: __Host-lms_sid)').build());

@@ -10,16 +10,33 @@ import type { Storage } from '../../adapters/storage.js';
 
 const run = promisify(execFile);
 
+/**
+ * ffmpeg chỉ đọc tệp trên đĩa (không mở mạng, không theo danh sách phát trỏ ra ngoài) và chỉ nhận các định dạng video thường gặp:
+ * tệp tải lên do người ngoài soạn, không được dùng ffmpeg làm cầu gọi vào mạng nội bộ.
+ */
+const INPUT_GUARD = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv'];
+/** Video dài nhất nhận chuyển mã */
+export const MAX_VIDEO_SEC = Number(process.env.MAX_VIDEO_HOURS ?? 6) * 3600;
+
+/** Lỗi trả cho giảng viên: bỏ đường dẫn tạm trên máy chủ, gọn lại. */
+export function cleanMediaError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  if ((e as any)?.killed || (e as any)?.signal === 'SIGTERM') return 'Chuyển mã quá thời gian cho phép';
+  if (/Invalid data found|could not find codec|moov atom not found|not in allowed formats|Protocol .* not on whitelist/i.test(raw)) return 'Tệp không phải video hợp lệ hoặc định dạng không được hỗ trợ (nhận MP4, MOV, MKV, WebM, AVI)';
+  return raw.replace(/(\/[\w.-]+)*\/(tmp|var|app|home|data)\/[^\s'":]*/g, '[tệp]').replace(/^Command failed: .*?\n/s, '').trim().slice(0, 300) || 'Không chuyển mã được video';
+}
+
 export interface ProbeResult { durationSec: number; width: number; height: number; hasAudio: boolean }
 
 /** Kiểm tra đúng là video bằng ffprobe; từ chối file lạ. */
 export async function probe(file: string): Promise<ProbeResult> {
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
+  const { stdout } = await run('ffprobe', ['-v', 'error', ...INPUT_GUARD, '-print_format', 'json', '-show_streams', '-show_format', file], { timeout: 60_000 });
   const j = JSON.parse(stdout);
   const v = j.streams?.find((s: any) => s.codec_type === 'video');
   if (!v) throw new Error('File không có luồng video');
   const durationSec = Math.round(Number(j.format?.duration ?? 0));
   if (!durationSec) throw new Error('Không đọc được thời lượng video');
+  if (durationSec > MAX_VIDEO_SEC) throw new Error(`Video dài hơn ${MAX_VIDEO_SEC / 3600} giờ`);
   return { durationSec, width: v.width, height: v.height, hasAudio: !!j.streams.find((s: any) => s.codec_type === 'audio') };
 }
 
@@ -47,14 +64,15 @@ export async function transcodeToHls(storage: Storage, originalKey: string, pref
 
     const split = `[0:v]split=${rends.length}${rends.map((_, i) => `[s${i}]`).join('')}`;
     const scales = rends.map((r, i) => `[s${i}]scale=-2:${r.height}[o${i}]`).join(';');
-    const args = ['-y', '-loglevel', 'error', '-i', src, '-filter_complex', `${split};${scales}`];
+    const args = ['-y', '-loglevel', 'error', ...INPUT_GUARD, '-i', src, '-filter_complex', `${split};${scales}`];
     rends.forEach((r, i) => args.push('-map', `[o${i}]`, `-c:v:${i}`, 'libx264', `-b:v:${i}`, r.vbit, '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '48', '-sc_threshold', '0'));
     if (info.hasAudio) rends.forEach(() => args.push('-map', '0:a:0'));
     if (info.hasAudio) args.push('-c:a', 'aac', '-b:a', '128k');
     const vsm = rends.map((_, i) => (info.hasAudio ? `v:${i},a:${i}` : `v:${i}`)).join(' ');
     args.push('-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'vod', '-hls_key_info_file', join(work, 'keyinfo'),
       '-hls_segment_filename', join(out, 'v%v', 'seg_%03d.ts'), '-master_pl_name', 'master.m3u8', '-var_stream_map', vsm, join(out, 'v%v', 'index.m3u8'));
-    await run('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024 });
+    // Hạn thời gian: gấp 3 thời lượng video, tối thiểu 10 phút (máy chậm, nhiều chất lượng)
+    await run('ffmpeg', args, { maxBuffer: 10 * 1024 * 1024, timeout: Math.max(600, info.durationSec * 3) * 1000, killSignal: 'SIGTERM' });
 
     // Tải toàn bộ kết quả lên kho file
     await storage.removePrefix(prefix);

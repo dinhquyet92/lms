@@ -14,5 +14,5 @@ export default async function Checkout({ params }: { params: Promise<{ slug: str
   const course = await trySafe(serverApi(`/courses/${encodeURIComponent(slug)}`));
   if (!course) redirect('/search');
   if (course.hasAccess) redirect(`/learn/${slug}`);
-  return <CheckoutForm course={course} email={me.email} demo={process.env.DEMO_MODE === 'on'} />;
+  return <CheckoutForm selection={{ courseSlug: slug }} course={course} email={me.email} demo={process.env.DEMO_MODE === 'on'} />;
 }

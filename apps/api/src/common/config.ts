@@ -106,6 +106,11 @@ export function runtimeConfigProblems(): string[] {
     if (process.env.TRANSFER_APPROVAL === 'single') problems.push('TRANSFER_APPROVAL=single không được dùng khi DEPLOY_ENV=production (xác nhận chuyển khoản cần hai người)');
     if (process.env.INVOICE_VAT_RATE && !(VAT_RATES as readonly string[]).includes(process.env.INVOICE_VAT_RATE)) problems.push('INVOICE_VAT_RATE phải là KCT, 0, 5, 8 hoặc 10');
   }
+  const wk = process.env.BANK_WEBHOOK_KEY;
+  if (wk !== undefined && wk !== '' && (wk.length < 32 || /change|example|mau/i.test(wk))) problems.push('BANK_WEBHOOK_KEY phải dài từ 32 ký tự (khóa ngẫu nhiên đặt giống trong SePay), hoặc để trống nếu chưa dùng');
+  if (process.env.MEDIA_SEGMENTS === 'signed' && process.env.STORAGE_DRIVER !== 's3') problems.push('MEDIA_SEGMENTS=signed chỉ dùng được với STORAGE_DRIVER=s3');
+  if (process.env.MEDIA_CDN_BASE && !process.env.MEDIA_CDN_BASE.startsWith('https://')) problems.push('MEDIA_CDN_BASE phải là địa chỉ https:// của CDN đứng trước kho video');
+  if (env === 'production' && process.env.OPENAPI === 'on') problems.push('OPENAPI=on không dùng khi DEPLOY_ENV=production (tài liệu API chỉ mở ở máy thử)');
   if (!process.env.WEB_ORIGIN?.startsWith('https://')) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
   // Gói SCORM, cmi5 chạy mã của bên thứ ba: luôn phải ở miền khác trang học (kể cả máy demo) để không đọc được phiên đăng nhập.
   const content = process.env.CONTENT_ORIGIN ?? '';
@@ -134,3 +139,10 @@ export const invoiceVatRate = (): (typeof VAT_RATES)[number] => {
   const v = process.env.INVOICE_VAT_RATE ?? 'KCT';
   return (VAT_RATES as readonly string[]).includes(v) ? (v as any) : 'KCT';
 };
+
+/** Tài liệu OpenAPI (/docs): mặc định mở khi chạy thử, tắt khi DEPLOY_ENV=production. OPENAPI=on/off để đặt rõ. */
+export function openApiEnabled() {
+  if (process.env.OPENAPI === 'off') return false;
+  if (process.env.OPENAPI === 'on') return true;
+  return deployEnv() !== 'production';
+}

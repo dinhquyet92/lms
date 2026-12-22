@@ -25,6 +25,10 @@ export default async function Dashboard() {
   const alerts = [
     finance && d.pendingTransfers > 0 && { href: '/orders?status=PENDING', icon: Clock, tone: 'warn', t: `${d.pendingTransfers} đơn chuyển khoản chờ xác nhận`, s: 'Đối chiếu sao kê ngân hàng rồi xác nhận để mở khóa học cho khách' },
     finance && d.lastReconciliation?.mismatched > 0 && { href: '/reconciliation', icon: AlertTriangle, tone: 'bad', t: `${d.lastReconciliation.mismatched} giao dịch lệch khi đối soát ngày ${d.lastReconciliation.forDate}`, s: 'Cần kiểm tra với VNPay' },
+    finance && d.awaitingApproval > 0 && { href: '/orders?awaiting=1', icon: Clock, tone: 'warn', t: `${d.awaitingApproval} khoản chuyển khoản đã ghi nhận, chờ người thứ hai duyệt`, s: 'Người ghi nhận không tự duyệt được' },
+    finance && d.unmatchedBank > 0 && { href: '/bank?status=UNMATCHED', icon: AlertTriangle, tone: 'bad', t: `${d.unmatchedBank} khoản tiền về chưa khớp đơn`, s: 'Nội dung chuyển khoản thiếu mã đơn hoặc sai số tiền: gắn tay vào đơn hoặc liên hệ khách' },
+    finance && d.duplicatePaid > 0 && { href: '/orders?duplicate=1', icon: AlertTriangle, tone: 'bad', t: `${d.duplicatePaid} đơn thu trùng cần hoàn tiền`, s: 'Khách đã có quyền học khóa này từ đơn khác' },
+    me.role === 'ADMIN' && d.unpaidProjects > 0 && { href: '/projects', icon: Clock, tone: 'warn', t: `${d.unpaidProjects} dự án doanh nghiệp chạy quá 30 ngày chưa ghi nhận thanh toán hợp đồng`, s: 'Đối chiếu với kế toán rồi đánh dấu trong trang dự án' },
     content && d.unansweredQuestions > 0 && { href: '/qa', icon: MessageSquare, tone: 'brand', t: `${d.unansweredQuestions} câu hỏi của học viên chưa được trả lời`, s: 'Trả lời trong 24 giờ giúp học viên không bỏ dở' },
     content && d.mediaProcessing > 0 && { href: '/media', icon: Film, tone: 'brand', t: `${d.mediaProcessing} video đang chuyển mã`, s: 'Video sẵn sàng sau vài phút' },
     me.role === 'ADMIN' && d.queue && !d.queue.workerOk && { href: '/system', icon: AlertTriangle, tone: 'bad', t: 'Worker không chạy', s: 'Khách trả tiền xong chưa được mở khóa học, email và hóa đơn chưa gửi' },

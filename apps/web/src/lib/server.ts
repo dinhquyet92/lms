@@ -22,6 +22,18 @@ export async function serverApi<T = any>(path: string): Promise<T> {
   return data as T;
 }
 
+/**
+ * Gọi API không kèm cookie, cho trang công khai dựng sẵn (ISR): kết quả được Next lưu và làm mới sau `revalidate` giây,
+ * hoặc ngay khi API báo đổi qua /revalidate với các `tags`.
+ */
+export async function publicApi<T = any>(path: string, opts: { revalidate?: number; tags?: string[] } = {}): Promise<T> {
+  const r = await fetch(`${API}${path}`, { next: { revalidate: opts.revalidate ?? 300, tags: opts.tags ?? [] } });
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!r.ok) throw new ServerApiError(r.status, data?.message ?? `Lỗi ${r.status}`);
+  return data as T;
+}
+
 /** Trả null khi chưa đăng nhập, không có quyền hoặc không tìm thấy. */
 export async function trySafe<T>(p: Promise<T>): Promise<T | null> {
   try { return await p; } catch (e) { if (e instanceof ServerApiError && [401, 403, 404].includes(e.status)) return null; throw e; }

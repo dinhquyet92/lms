@@ -1,25 +1,31 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { Award, Check, CircleCheck, ChevronDown, CirclePlay, ClipboardCheck, FileText, Infinity as Inf, Smartphone } from 'lucide-react';
+import { Award, Check, ChevronDown, CirclePlay, ClipboardCheck, FileText, Infinity as Inf, Smartphone } from 'lucide-react';
 import { CourseArt } from '@lms/ui/art';
 import { categoryIcon } from '@/components/categoryIcon';
-import { date, duration, initials, vnd } from '@lms/ui/format';
-import { EnrollActions } from '@/components/EnrollActions';
-import { getMe, serverApi, trySafe } from '@/lib/server';
+import { date, duration, initials } from '@lms/ui/format';
+import { CourseBuyBox, PrivateCourseGate } from '@/components/EnrollActions';
+import { publicApi, trySafe } from '@/lib/server';
 
 interface Detail {
   id: string; slug: string; title: string; summary: string; description: string; instructor: string; level: string; category: string;
   coverColor: string; accessMode: string; priceVnd: number; lessonCount: number; totalMinutes: number; learners: number; updatedAt: string;
   outcomes: string[]; requirements: string[]; version: number; hasAccess: boolean;
+  bundles: { slug: string; title: string; priceVnd: number; listTotalVnd: number; courses: string[] }[];
   sections: { id: string; title: string; lessons: { id: string; title: string; kind: string; durationSec: number; isPreview: boolean; questionCount: number }[] }[];
 }
 
-const load = (slug: string) => trySafe(serverApi<Detail>(`/courses/${encodeURIComponent(slug)}`));
+// Trang dựng sẵn cho mọi người (ISR): dữ liệu công khai, làm mới sau 5 phút hoặc ngay khi API báo khóa đổi.
+// Phần theo người xem (đã có quyền học, đã trong giỏ) do CourseBuyBox hỏi riêng trong trình duyệt.
+export const revalidate = 300;
+export const dynamicParams = true;
+export async function generateStaticParams() { return []; }
+
+const load = (slug: string) => trySafe(publicApi<Detail>(`/courses/${encodeURIComponent(slug)}`, { revalidate: 300, tags: [`course:${slug}`, 'catalog'] }));
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const c = await load((await params).slug);
-  return c ? { title: c.title, description: c.summary } : { title: 'Không tìm thấy khóa học' };
+  return c ? { title: c.title, description: c.summary } : { title: 'Không tìm thấy khóa học', robots: { index: false } };
 }
 
 const KIND = { VIDEO: CirclePlay, TEXT: FileText, QUIZ: ClipboardCheck } as const;
@@ -27,13 +33,14 @@ const mins = (s: number) => `${Math.max(1, Math.round(s / 60))} phút`;
 
 export default async function CoursePage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const [c, me] = await Promise.all([load(slug), getMe()]);
-  if (!c) notFound();
+  const c = await load(slug);
+  // Không thấy ở chế độ công khai: có thể là khóa riêng của đơn vị, người đã có quyền học thì được chuyển vào học
+  if (!c) return <PrivateCourseGate slug={slug} />;
   const lessons = c.sections.flatMap((s) => s.lessons);
   const quizzes = lessons.filter((l) => l.kind === 'QUIZ').length;
   const videos = lessons.filter((l) => l.kind === 'VIDEO').length;
   // Bài học thử mở được cho người chưa có quyền học (cần đăng nhập; khách được đưa tới trang đăng nhập rồi quay lại)
-  const canTry = !c.hasAccess && c.accessMode !== 'PRIVATE';
+  const canTry = c.accessMode !== 'PRIVATE';
   const firstTry = canTry ? lessons.find((l) => l.isPreview) : undefined;
   const tryHref = (id: string) => `/learn/${c.slug}?lesson=${id}`;
   // Dữ liệu cấu trúc schema.org Course cho Google
@@ -99,19 +106,8 @@ export default async function CoursePage({ params }: { params: Promise<{ slug: s
         <aside className="buy-box">
           <div className="art"><CourseArt slug={c.slug} color={c.coverColor} label={c.title} icon={categoryIcon(c.category)} /></div>
           <div className="in">
-            {c.hasAccess
-              ? <div className="row-sm strong" style={{ color: 'var(--ok)' }}><CircleCheck size={20} />Bạn đã có quyền học khóa này</div>
-              : <div className="price">{c.accessMode === 'FREE' ? 'Miễn phí' : c.accessMode === 'PRIVATE' ? 'Khóa của đơn vị' : vnd(c.priceVnd)}</div>}
-            <div style={{ marginTop: 16 }}><EnrollActions slug={c.slug} mode={c.accessMode} hasAccess={c.hasAccess} loggedIn={!!me} /></div>
-            {firstTry && (
-              <>
-                <Link href={tryHref(firstTry.id)} className="btn btn-ghost btn-lg btn-block" style={{ marginTop: 10 }}><CirclePlay size={18} />Học thử miễn phí</Link>
-                <p className="small muted" style={{ marginTop: 8, textAlign: 'center' }}>
-                  {lessons.filter((l) => l.isPreview).length} bài học thử{me ? '' : ', cần đăng nhập hoặc tạo tài khoản miễn phí'}
-                </p>
-              </>
-            )}
-            {c.accessMode === 'PAID' && !c.hasAccess && <p className="small muted" style={{ marginTop: 10, textAlign: 'center' }}>Thanh toán qua VNPay hoặc chuyển khoản ngân hàng</p>}
+            <CourseBuyBox slug={c.slug} mode={c.accessMode} priceVnd={c.priceVnd} previewCount={lessons.filter((l) => l.isPreview).length}
+              tryHref={firstTry ? tryHref(firstTry.id) : null} bundles={c.bundles ?? []} />
             <ul className="includes">
               <li><CirclePlay size={18} />{videos} video bài giảng, tổng {duration(c.totalMinutes)}</li>
               <li><FileText size={18} />{lessons.length - videos - quizzes} bài đọc</li>

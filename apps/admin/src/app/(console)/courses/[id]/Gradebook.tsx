@@ -23,7 +23,7 @@ export function Gradebook({ courseId }: { courseId: string }) {
       </p>
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>Học viên</th>{d.items.map((i: any) => <th key={i.lessonId} className="right">{i.title} <span className="muted">(x{i.weight})</span></th>)}<th className="right">Điểm tổng</th><th className="right">Bài đã xong</th><th>Chứng chỉ</th></tr></thead>
+          <thead><tr><th>Học viên</th>{d.items.map((i: any) => <th key={i.lessonId} className="right">{i.title} <span className="muted">(x{i.weight})</span>{i.selfReported && <div className="tiny" style={{ color: "var(--warn)" }} title="Điểm do chính gói SCORM, cmi5 gửi lên từ trình duyệt người học; không dùng cho thi quan trọng">gói tự báo điểm</div>}</th>)}<th className="right">Điểm tổng</th><th className="right">Bài đã xong</th><th>Chứng chỉ</th></tr></thead>
           <tbody>
             {d.rows.map((r: any) => (
               <tr key={r.userId}>

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  BarChart3, BookOpen, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, ListChecks, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
+  BarChart3, BookOpen, Landmark, PackageOpen, TicketPercent, TrendingUp, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, ListChecks, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
@@ -20,7 +20,11 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Bán hàng', items: [
     { href: '/orders', label: 'Đơn hàng', icon: Receipt, roles: ['ADMIN', 'ACCOUNTANT'], badge: 'orders' },
     { href: '/reconciliation', label: 'Đối soát VNPay', icon: ClipboardCheck, roles: ['ADMIN', 'ACCOUNTANT'], badge: 'reconciliation' },
+    { href: '/bank', label: 'Giao dịch ngân hàng', icon: Landmark, roles: ['ADMIN', 'ACCOUNTANT'], badge: 'bank' },
     { href: '/invoices', label: 'Hóa đơn điện tử', icon: FileText, roles: ['ADMIN', 'ACCOUNTANT'] },
+    { href: '/reports', label: 'Báo cáo doanh thu', icon: TrendingUp, roles: ['ADMIN', 'ACCOUNTANT'] },
+    { href: '/coupons', label: 'Mã giảm giá', icon: TicketPercent, roles: ['ADMIN', 'ACCOUNTANT'] },
+    { href: '/bundles', label: 'Combo khóa học', icon: PackageOpen, roles: ['ADMIN', 'ACCOUNTANT'] },
   ] },
   { title: 'Doanh nghiệp', items: [{ href: '/projects', label: 'Dự án đào tạo', icon: Building2, roles: ['ADMIN', 'ORG_MANAGER'] }] },
   { title: 'Hệ thống', items: [

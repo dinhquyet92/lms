@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CircleAlert, CircleCheck, Clock } from 'lucide-react';
 import { dateTime, METHOD_LABEL, ORDER_STATUS, vnd } from '@lms/ui/format';
@@ -7,6 +8,17 @@ import { api } from '@/lib/api';
 
 export function OrderStatus({ initial }: { initial: any }) {
   const [o, setO] = useState(initial);
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // Thanh toán lại: máy chủ tạo đơn mới cùng các khóa theo giá hiện tại (giữ mã giảm giá nếu còn dùng được)
+  const repay = async (method?: 'VNPAY' | 'BANK_TRANSFER') => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api<{ code: string; payUrl: string | null; couponDropped?: boolean }>(`/orders/${o.code}/repay`, { body: method ? { method } : {} });
+      if (r.payUrl) window.location.href = r.payUrl; else router.push(`/orders/${r.code}${r.couponDropped ? '?coupon=dropped' : ''}`);
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
   useEffect(() => {
     const waiting = (x: any) => (x.status === 'PENDING') || (x.status === 'PAID' && !x.accessGranted);
     if (!waiting(o)) return;
@@ -27,7 +39,7 @@ export function OrderStatus({ initial }: { initial: any }) {
         {paid ? (o.accessGranted ? 'Khóa học đã có trong Học của tôi. Biên nhận đã gửi qua email.' : 'Đang mở khóa học cho bạn, chỉ vài giây.')
           : o.status === 'PENDING' ? (o.method === 'BANK_TRANSFER' ? 'Kế toán xác nhận đã nhận tiền thì khóa học tự mở và bạn nhận email.' : 'Trang tự cập nhật khi VNPay báo kết quả.')
           : o.status === 'CANCELLED' ? 'Giao dịch đã hủy hoặc không thành công. Bạn chưa bị trừ tiền cho đơn này.'
-          : o.status === 'EXPIRED' ? 'Đơn đã quá thời hạn thanh toán. Bạn có thể tạo đơn mới.' : o.refundReason}
+          : o.status === 'EXPIRED' ? 'Đơn đã quá thời hạn thanh toán. Bấm Thanh toán lại để tạo đơn mới cùng các khóa.' : o.refundReason}
       </p>
       <div className="steps">
         <div className="s done"><i />Tạo đơn</div>
@@ -55,7 +67,8 @@ export function OrderStatus({ initial }: { initial: any }) {
         <div className="card-head"><span className="strong">Đơn {o.code}</span><span className={`tag tag-${st[1]}`}>{st[0]}</span></div>
         <div className="card-body">
           <dl className="kv">
-            <dt>Khóa học</dt><dd>{o.items.map((i: any) => i.title).join(', ')}</dd>
+            {o.bundle && <><dt>Combo</dt><dd>{o.bundle.title}</dd></>}
+            <dt>Khóa học</dt><dd>{o.items.length === 1 ? o.items[0].title : <ul className="bullets" style={{ margin: 0 }}>{o.items.map((i: any) => <li key={i.title}>{i.title} <span className="muted num">{vnd(i.netVnd ?? i.priceVnd)}</span></li>)}</ul>}</dd>
             <dt>Cách thanh toán</dt><dd>{METHOD_LABEL[o.method]}</dd>
             {o.discountVnd > 0 && <><dt>Ưu đãi</dt><dd>−{vnd(o.discountVnd)} ({o.couponCode})</dd></>}
             <dt>Số tiền</dt><dd className="num">{vnd(o.totalVnd)}</dd>
@@ -65,9 +78,12 @@ export function OrderStatus({ initial }: { initial: any }) {
           </dl>
         </div>
       </div>
+      {err && <div className="notice notice-bad" style={{ marginTop: 20 }}>{err}</div>}
+      {o.retryOfCode && <p className="small muted" style={{ marginTop: 16 }}>Đơn thanh toán lại của đơn {o.retryOfCode}.</p>}
       <div className="row" style={{ marginTop: 24 }}>
-        {o.accessGranted && <Link href={`/learn/${o.courseSlug}`} className="btn btn-lg">Vào học ngay</Link>}
-        {(o.status === 'CANCELLED' || o.status === 'EXPIRED') && <Link href={`/checkout/${o.courseSlug}`} className="btn btn-lg">Thanh toán lại</Link>}
+        {o.accessGranted && <Link href={o.items.length > 1 ? '/my-learning' : `/learn/${o.courseSlug}`} className="btn btn-lg">Vào học ngay</Link>}
+        {o.retriable && o.status !== 'PENDING' && <button className="btn btn-lg" disabled={busy} onClick={() => repay()}>{busy ? <span className="spinner" /> : 'Thanh toán lại'}</button>}
+        {o.retriable && o.status === 'PENDING' && <button className="btn btn-lg btn-ghost" disabled={busy} onClick={() => repay('VNPAY')}>Mở lại trang VNPay</button>}
         <Link href="/my-learning" className="btn btn-lg btn-ghost">Học của tôi</Link>
       </div>
     </div>

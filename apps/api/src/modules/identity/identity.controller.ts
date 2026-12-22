@@ -3,6 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { CurrentUser, Public, Roles, SESSION_COOKIE, isStaffRole, type AuthUser } from '../../common/auth.js';
+import { AuditService } from '../../common/audit.service.js';
 import { IdentityService } from './identity.service.js';
 
 class RegisterDto {
@@ -34,7 +35,7 @@ class TotpCodeDto {
 
 @Controller('auth')
 export class IdentityController {
-  constructor(private svc: IdentityService) {}
+  constructor(private svc: IdentityService, private audit: AuditService) {}
 
   private async startSession(u: { id: string; role: AuthUser['role'] }, req: Request, res: Response, mfa = false) {
     const { token, maxAgeMs } = await this.svc.createSession(u.id, req.headers['user-agent'], { staff: isStaffRole(u.role), mfa });
@@ -116,8 +117,9 @@ export class IdentityController {
 
   @Public()
   @Post('logout')
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentUser() user?: AuthUser) {
     const t = req.cookies?.[SESSION_COOKIE];
+    if (t && user) await this.audit.log(user, 'auth.logout', 'User', user.id);
     if (t) await this.svc.destroySession(t);
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };

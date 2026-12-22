@@ -87,6 +87,8 @@ export async function anonymizeUser(tx: Tx, userId: string): Promise<{ files: st
   await tx.discussion.updateMany({ where: { userId }, data: { authorName: DELETED_NAME } });
   await tx.projectMember.updateMany({ where: { userId }, data: { email: deletedEmail(userId), fullName: '', status: 'REMOVED' } });
   await tx.dataRequest.updateMany({ where: { userId }, data: { email: deletedEmail(userId) } });
+  // Nhật ký kiểm toán chỉ cho sửa trong giao dịch có cờ này (trigger trong CSDL chặn mọi sửa, xóa khác)
+  await tx.$executeRaw`SELECT set_config('lms.audit_redact', 'on', true)`;
   await tx.auditLog.updateMany({ where: { actorId: userId }, data: { actorEmail: deletedEmail(userId) } });
   // Nhật ký về người này có thể ghi email (thu hồi tài khoản, đặt lại 2FA...): bỏ trường email, giữ hành động
   await tx.$executeRaw`UPDATE "AuditLog" SET data = data - 'email' WHERE "entityId" = ${userId} AND data ? 'email'`;

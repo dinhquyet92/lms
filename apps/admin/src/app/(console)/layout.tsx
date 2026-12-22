@@ -9,7 +9,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   if (mfa && !mfa.verified && (mfa.required || mfa.enabled)) redirect('/security');
   // Số việc đang chờ, hiện cạnh mục menu
   const d = me.role === 'ORG_MANAGER' ? null : await trySafe(serverApi('/admin/dashboard'));
-  const badges: Record<string, number> = d ? { orders: d.pendingTransfers, qa: d.unansweredQuestions, reviews: d.toGrade ?? 0, privacy: d.openDataRequests, reconciliation: d.lastReconciliation?.mismatched ?? 0 } : {};
+  const badges: Record<string, number> = d ? { qa: d.unansweredQuestions, reviews: d.toGrade ?? 0, privacy: d.openDataRequests, reconciliation: d.lastReconciliation?.mismatched ?? 0, bank: d.unmatchedBank ?? 0, orders: (d.pendingTransfers ?? 0) } : {};
   return (
     <div className="shell">
       <a href="#main" className="skip-link">Bỏ qua tới nội dung chính</a>

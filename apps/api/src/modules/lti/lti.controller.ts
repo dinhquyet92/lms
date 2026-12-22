@@ -52,7 +52,7 @@ export class LtiController {
   constructor(private prisma: PrismaService, private redis: RedisService, private enroll: EnrollmentService, private identity: IdentityService, private audit: AuditService) {}
 
   @Public() @Get('lti/jwks')
-  async keys() { return jwks(this.prisma); }
+  async keys() { return jwks(this.prisma, 'lti'); }
 
   /** Bước 1: nền tảng gọi đăng nhập; công cụ tạo state, nonce rồi chuyển về trang xác thực của nền tảng. */
   @Public() @NoCsrf() @Throttle({ default: { limit: 60, ttl: 60_000 } }) @Get('lti/login')
@@ -183,7 +183,7 @@ ${courses.map((c) => `<li><div><b>${esc(c.title)}</b><small>${esc(c.summary)}</s
     if (!c?.publishedVersionId) throw new NotFoundException('Không có khóa học này');
     const pl = await this.prisma.ltiPlatform.findUnique({ where: { id: s.platformId } });
     if (!pl?.allowedCourseIds.includes(c.id)) throw new ForbiddenException('Khóa học này chưa được mở cho nền tảng của bạn');
-    const k = await toolKey(this.prisma);
+    const k = await toolKey(this.prisma, 'lti');
     const jwt = await new SignJWT({
       nonce: randomBytes(16).toString('base64url'), [C.messageType]: 'LtiDeepLinkingResponse', [C.version]: '1.3.0', [C.deployment]: s.dep,
       ...(s.dl.data ? { [C.dlData]: s.dl.data } : {}),

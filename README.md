@@ -9,7 +9,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 **Trang học viên** (cổng 3000, dựng ở máy chủ cho SEO)
 - Trang chủ, tìm kiếm có bộ lọc lĩnh vực, trình độ, giá; tìm được khi gõ không dấu hoặc sai chính tả nhẹ (unaccent và trigram của PostgreSQL).
 - Trang khóa học: mục tiêu, yêu cầu, nội dung theo chương, bài học thử, dữ liệu cấu trúc Course (JSON-LD), sitemap.
-- Thanh toán VNPay hoặc chuyển khoản có mã VietQR, mã giảm giá, xuất hóa đơn công ty.
+- Giỏ hàng nhiều khóa, combo giá ưu đãi, thanh toán VNPay hoặc chuyển khoản có mã VietQR, mã giảm giá, xuất hóa đơn công ty; đơn hết hạn có nút thanh toán lại.
 - Khóa của tôi: tiếp tục bài đang học, phần trăm hoàn thành, chứng chỉ.
 - Trang học kiểu Udemy: video HLS có hình mờ email người học, phụ đề và bản chép lời bấm để tua, xem tiếp từ chỗ dừng, mục lục có tiến độ, bài đọc có định dạng, tài liệu đính kèm tải về, ghi chú theo giây, hỏi đáp, bài kiểm tra tính giờ với 7 loại câu (một đáp án, nhiều đáp án, đúng sai, điền khuyết, ghép đôi, sắp xếp, tự luận ngắn), bài tập nộp tệp hoặc bài viết, xem điểm và nhận xét, xin phúc khảo, trang Điểm của tôi.
 - Điều kiện mở bài: học tuần tự, bài tiên quyết, chương mở theo ngày; bài chưa mở hiện lý do.
@@ -26,10 +26,12 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Học liệu theo chuẩn: tải gói SCORM 1.2, 2004, cmi5 vào bài; xuất, nhập khóa dạng Common Cartridge 1.3 (.imscc).
 - Kết nối LTI 1.3 Advantage: Moodle, Canvas, Blackboard nhúng khóa của LMS, giáo viên chọn khóa bằng Deep Linking, điểm tự gửi về sổ điểm của nền tảng, danh sách lớp đồng bộ.
 - Kho xAPI (LRS) 1.0.3 có khóa truy cập cho hệ thống bên ngoài; tùy chọn chuyển nhật ký học tập sang LRS khác.
-- Thư viện video: tải lên, worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
+- Thư viện video: tải lên (kho S3: trình duyệt gửi thẳng lên kho), worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
 - Chấm bài: chấm câu tự luận, chấm bài tập theo tiêu chí, giải quyết phúc khảo.
 - Hỏi đáp: trả lời câu hỏi của học viên.
-- Đơn hàng: lọc theo trạng thái, xác nhận chuyển khoản, hoàn tiền (thu hồi quyền học).
+- Đơn hàng, hóa đơn, nhật ký: phân trang, lọc theo trạng thái, cách trả, mã đơn hay email, khoảng ngày; xác nhận chuyển khoản, hoàn tiền (thu hồi quyền học, chứng chỉ, huy hiệu).
+- Mã giảm giá (phần trăm hoặc số tiền, đơn tối thiểu, theo khóa, theo thời gian, số lượt), combo khóa học, báo cáo doanh thu theo ngày, tháng và theo khóa, tải Excel.
+- Giao dịch ngân hàng: nhận báo có tiền về từ SePay, tự ghi nhận đơn chuyển khoản đúng mã và số tiền, khoản chưa khớp để kế toán gắn tay.
 - Đối soát VNPay: chạy theo ngày, xem giao dịch lệch, ghi nhận thanh toán theo kết quả tra cứu cổng.
 - Hóa đơn điện tử, dự án doanh nghiệp (báo cáo tiến độ, nhập Excel, lời mời, mã kích hoạt), người dùng và vai trò, yêu cầu dữ liệu cá nhân, hộp thư mô phỏng, nhật ký thao tác.
 - Mỗi vai trò chỉ thấy phần của mình: giảng viên (nội dung), kế toán (bán hàng), quản lý đơn vị (dự án của đơn vị), quản trị (tất cả).
@@ -42,7 +44,8 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 **Thanh toán**
 - VNPay: URL có chữ ký HMAC-SHA512; IPN kiểm tra chữ ký, số tiền, khóa dòng đơn hàng, trả `RspCode` đúng tài liệu; IPN lặp lại không xử lý lại; Return URL chỉ đọc trạng thái.
 - Đơn có hạn thanh toán (VNPay 15 phút, chuyển khoản 3 ngày), hết hạn thì nhả lượt mã giảm giá. Mã giảm giá trừ lượt bằng câu lệnh có điều kiện nên không vượt số lượt khi nhiều người dùng cùng lúc.
-- Chuyển khoản: mã VietQR (chuẩn EMVCo của NAPAS) sinh tại chỗ, có sẵn số tiền và nội dung là mã đơn; kế toán xác nhận.
+- Chuyển khoản: mã VietQR (chuẩn EMVCo của NAPAS) sinh tại chỗ, có sẵn số tiền và nội dung là mã đơn; tự ghi nhận qua webhook SePay khi bật, không thì kế toán xác nhận.
+- Giá combo và mã giảm chia về từng dòng đơn, nên báo cáo theo khóa cộng lại bằng tiền thu thật.
 - Đối soát: mỗi sáng worker tra từng đơn VNPay của ngày hôm trước ở phía cổng (querydr) và ghi lại chỗ lệch.
 - Hoàn tiền: ghi bút toán âm, thu hồi quyền học, phát sự kiện cho các bước sau.
 - Hợp đồng dự án: không qua cổng; LMS lưu trạng thái đã thanh toán để đối chiếu.
@@ -69,7 +72,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Luồng tiền: mỗi người một đơn chờ cho một khóa, đơn trả trùng được đánh dấu để hoàn; chuyển khoản cần số tiền, mã giao dịch ngân hàng và hai người (ghi nhận, duyệt), không tự xác nhận đơn của mình; mã giảm giá giới hạn lượt theo người; tra cứu VNPay kiểm chữ ký phản hồi; hóa đơn có dòng chiết khấu, thuế suất, hủy khi hoàn tiền.
 - Nhập tệp zip (gói SCORM, Common Cartridge, QTI, Excel) đếm dung lượng giải nén thật, không tin số liệu tệp tự khai; LTI chỉ mở khóa quản trị chọn cho từng nền tảng và không gọi ra địa chỉ nội bộ.
 - Dữ liệu cá nhân theo Luật 91/2025: người học tải toàn bộ dữ liệu của mình (mọi bảng, kể cả bài làm, nhật ký xAPI, tài khoản LTI, thư đã gửi); yêu cầu xóa được quản trị ẩn danh hóa trên mọi bảng, thu hồi chứng chỉ và huy hiệu, giữ chứng từ kế toán.
-- Nhật ký kiểm toán cho xác nhận tiền, hoàn tiền, đối soát, xuất bản khóa, dự án, đổi vai trò, xóa dữ liệu.
+- Nhật ký kiểm toán chỉ ghi thêm (trigger chặn sửa, xóa) cho đăng nhập, xác nhận tiền, hoàn tiền, đối soát, xuất bản khóa, dự án, đổi vai trò, xóa dữ liệu.
 - Tài liệu API OpenAPI ở `/docs`.
 
 ## Cấu trúc
@@ -165,6 +168,6 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 - **Email**: `EMAIL_DRIVER=mailbox` ghi vào bảng `OutgoingEmail`, xem ở back-office mục Hộp thư mô phỏng. Đặt `smtp` cùng các biến `SMTP_*` để gửi thật.
 - **Kho file**: `STORAGE_DRIVER=local` lưu ở `storage/`. Đặt `s3` cùng `S3_*` để dùng UniMinIO (demo trên máy Dell), SeaweedFS hoặc Garage (khi chạy thật).
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
-- **Tài khoản ngân hàng** trên mã VietQR là số mẫu.
+- **Tài khoản ngân hàng** trên mã VietQR là số mẫu. Webhook SePay đã thử theo định dạng SePay công bố, chưa thử với SePay thật.
 
-Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, ứng dụng di động (ngoài giai đoạn đầu). SCORM, cmi5, LTI, Common Cartridge, Open Badges đã làm nhưng mới thử với nền tảng giả lập, chưa thử với Moodle hay Canvas thật.
+Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), chọn nhà cung cấp CDN (mã đã hỗ trợ `MEDIA_CDN_BASE`), VPN, hoàn một phần tiền, ứng dụng di động (ngoài giai đoạn đầu). SCORM, cmi5, LTI, Common Cartridge, Open Badges đã làm nhưng mới thử với nền tảng giả lập, chưa thử với Moodle hay Canvas thật.

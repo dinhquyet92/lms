@@ -1384,5 +1384,214 @@ ok(!(await admin.get('/admin/audit')).body.some((a) => a.actorEmail === u.email)
 
 }
 
+console.log('29. Đợt 4: giỏ hàng, combo, mã giảm giá, thanh toán lại, đối chiếu ngân hàng, báo cáo, thu hồi chứng chỉ, khóa ký, nhật ký');
+{
+const dbUrl29 = process.env.DATABASE_URL.split('?')[0];
+const psql = (sql) => execFileSync('psql', [dbUrl29, '-qtA', '-c', sql]).toString().trim();
+const price = async (slug) => Number((await anon.get(`/courses/${slug}`)).body.priceVnd);
+const NEST = 'lap-trinh-nestjs-thuc-chien', DOCKER = 'docker-va-kubernetes-co-ban', SQL = 'phan-tich-du-lieu-voi-sql', AGILE = 'quan-tri-du-an-agile', FIGMA = 'thiet-ke-giao-dien-voi-figma';
+const mockPay = async (c, payUrl, result = 'success') => c.post('/payments/vnpay/mock', { query: payUrl.split('?')[1], result });
+
+// a) Combo công khai
+const bl = await anon.get('/bundles');
+const combo = bl.body.find((b) => b.slug === 'combo-lap-trinh-backend');
+ok(combo && combo.courses.length === 2 && Number(combo.listTotalVnd) === (await price(NEST)) + (await price(DOCKER)) && Number(combo.priceVnd) < Number(combo.listTotalVnd), 'danh sách combo: giá combo thấp hơn tổng mua lẻ', combo);
+ok((await anon.get(`/courses/${NEST}`)).body.bundles?.some((b) => b.slug === combo.slug), 'trang khóa học cho biết khóa nằm trong combo nào');
+ok((await anon.get(`/courses/${NEST}/viewer`)).body.loggedIn === false, 'phần theo người xem trả riêng (trang khóa học dựng sẵn)');
+
+// b) Giỏ hàng nhiều khóa, mã giảm số tiền cố định, một đơn
+const g = await newLearner('Người mua giỏ');
+ok((await g.post('/cart/items', { courseSlug: SQL })).status === 201 && (await g.post('/cart/items', { courseSlug: FIGMA })).body.count === 2, 'thêm 2 khóa vào giỏ');
+ok((await g.post('/cart/items', { courseSlug: 'nhap-mon-an-toan-thong-tin' })).status === 400, 'khóa miễn phí không vào giỏ');
+const cart = await g.get('/cart');
+const sum2 = (await price(SQL)) + (await price(FIGMA));
+ok(cart.body.items.length === 2 && Number(cart.body.totalVnd) === sum2, 'giỏ tính đúng tổng', cart.body);
+ok((await g.get(`/courses/${SQL}/viewer`)).body.inCart === true, 'trang khóa học biết khóa đã trong giỏ');
+const cq = await g.post('/cart/quote', { couponCode: 'BOT100K' });
+ok(Number(cq.body.discountVnd) === 100000 && Number(cq.body.totalVnd) === sum2 - 100000 && cq.body.items.reduce((a, i) => a + Number(i.discountVnd), 0) === 100000, 'mã giảm 100.000 đ chia cho các dòng, tổng khớp', cq.body);
+const go = await g.post('/orders', { courseSlugs: [SQL, FIGMA], method: 'VNPAY', couponCode: 'BOT100K' });
+ok(go.status === 201 && go.body.payUrl, 'tạo một đơn cho cả giỏ', go.body);
+ok((await g.get('/cart')).body.items.length === 0, 'khóa đã vào đơn thì ra khỏi giỏ');
+await mockPay(g, go.body.payUrl);
+const gOrder = await g.get(`/orders/${go.body.code}`);
+ok(gOrder.body.status === 'PAID' && gOrder.body.items.length === 2 && gOrder.body.items.reduce((a, i) => a + Number(i.netVnd), 0) === Number(gOrder.body.totalVnd), 'đơn nhiều khóa: tổng tiền từng dòng bằng tổng đơn', gOrder.body);
+ok(await waitFor(async () => (await g.get(`/orders/${go.body.code}`)).body.accessGranted), 'trả xong thì mở cả hai khóa');
+ok((await g.post('/cart/items', { courseSlug: SQL })).status === 409, 'khóa đã có quyền học không thêm vào giỏ được');
+ok((await anon.post('/orders/quote', { courseSlug: SQL, bundleSlug: combo.slug })).status === 400, 'mỗi đơn chỉ một kiểu: khóa lẻ hoặc combo');
+
+// c) Combo kèm mã phần trăm; đã có một khóa trong combo thì không mua combo được
+const k = await newLearner('Người mua combo');
+const kq = await k.post('/orders/quote', { bundleSlug: combo.slug, couponCode: 'GIAM20' });
+ok(Number(kq.body.subtotalVnd) === Number(combo.priceVnd) && Number(kq.body.totalVnd) === Number(combo.priceVnd) * 0.8 && kq.body.items.length === 2, 'báo giá combo, mã 20% tính trên giá combo', kq.body);
+const ko = await k.post('/orders', { bundleSlug: combo.slug, method: 'VNPAY', couponCode: 'GIAM20' });
+await mockPay(k, ko.body.payUrl);
+const kOrder = (await k.get(`/orders/${ko.body.code}`)).body;
+ok(kOrder.bundle?.slug === combo.slug && kOrder.items.every((i) => Number(i.priceVnd) < Number(i.listPriceVnd)), 'đơn combo: giá combo chia cho từng khóa theo giá niêm yết', kOrder.items);
+ok(await waitFor(async () => (await k.get(`/orders/${ko.body.code}`)).body.accessGranted), 'combo trả xong mở mọi khóa trong combo');
+const k2 = await newLearner('Đã có một khóa');
+const k2o = await k2.post('/orders', { courseSlug: NEST, method: 'VNPAY' });
+await mockPay(k2, k2o.body.payUrl);
+await waitFor(async () => (await k2.get(`/orders/${k2o.body.code}`)).body.accessGranted);
+const k2b = await k2.post('/orders', { bundleSlug: combo.slug, method: 'VNPAY' });
+ok(k2b.status === 409 && /đã có quyền học/.test(k2b.body.message), 'đã có một khóa trong combo thì không mua combo', k2b.body);
+
+// d) Quản lý mã giảm giá
+ok((await gv.get('/admin/coupons')).status === 403, 'giảng viên không xem mã giảm giá');
+ok((await acc.post('/admin/coupons', { code: 'HAIKIEU', percentOff: 10, amountOffVnd: 50000 })).status === 400, 'mã chỉ có một kiểu giảm');
+const cc = await acc.post('/admin/coupons', { code: 'SQL50', percentOff: 50, courseSlugs: [SQL], maxPerUser: 1, note: 'Thử mã theo khóa' });
+ok(cc.status === 201, 'kế toán tạo mã giảm 50% chỉ cho khóa SQL', cc.body);
+ok((await acc.post('/admin/coupons', { code: 'SQL50', percentOff: 5 })).status === 409, 'mã trùng bị từ chối');
+const cqa = await anon.post('/orders/quote', { courseSlug: AGILE, couponCode: 'SQL50' });
+ok(cqa.status === 400 && /không áp dụng/.test(cqa.body.message), 'mã theo khóa không dùng cho khóa khác', cqa.body);
+ok(Number((await anon.post('/orders/quote', { courseSlug: SQL, couponCode: 'sql50' })).body.discountVnd) === (await price(SQL)) / 2, 'mã đúng khóa giảm 50% (gõ chữ thường vẫn nhận)');
+ok((await anon.post('/orders/quote', { courseSlug: AGILE, couponCode: 'BOT100K' })).status === 201, 'mã có đơn tối thiểu dùng được khi đủ');
+const listC = (await acc.get('/admin/coupons')).body;
+const sql50 = listC.find((c) => c.code === 'SQL50');
+ok(sql50?.courses?.[0]?.slug === SQL && sql50.state === 'on' && listC.find((c) => c.code === 'GIAM20')?.paidOrders >= 1, 'danh sách mã: khóa áp dụng, trạng thái, số đơn đã dùng', sql50);
+await acc.patch(`/admin/coupons/${sql50.id}`, { active: false });
+ok((await anon.post('/orders/quote', { courseSlug: SQL, couponCode: 'SQL50' })).status === 400, 'tắt mã thì không dùng được nữa');
+await acc.patch(`/admin/coupons/${sql50.id}`, { active: true, startsAt: new Date(Date.now() + 86400_000).toISOString() });
+ok((await anon.post('/orders/quote', { courseSlug: SQL, couponCode: 'SQL50' })).status === 400 && (await acc.get('/admin/coupons')).body.find((c) => c.code === 'SQL50').state === 'scheduled', 'mã chưa tới ngày bắt đầu thì chưa dùng được');
+
+// e) Thanh toán lại
+const r29 = await newLearner('Thanh toán lại');
+const ro = await r29.post('/orders', { courseSlug: AGILE, method: 'VNPAY', couponCode: 'BOT100K' });
+await mockPay(r29, ro.body.payUrl, 'cancel');
+const rc = (await r29.get(`/orders/${ro.body.code}`)).body;
+ok(rc.status === 'CANCELLED' && rc.retriable, 'đơn VNPay bị hủy: có nút thanh toán lại', rc);
+const rr = await r29.post(`/orders/${ro.body.code}/repay`);
+ok(rr.status === 201 && rr.body.code !== ro.body.code && rr.body.payUrl && rr.body.couponDropped === false, 'thanh toán lại tạo đơn mới cùng khóa, giữ mã ưu đãi còn dùng được', rr.body);
+const rn = (await r29.get(`/orders/${rr.body.code}`)).body;
+ok(rn.retryOfCode === ro.body.code && Number(rn.discountVnd) === 100000, 'đơn mới ghi là thanh toán lại của đơn cũ', rn);
+await mockPay(r29, rr.body.payUrl);
+ok(await waitFor(async () => (await r29.get(`/orders/${rr.body.code}`)).body.accessGranted), 'trả đơn mới thì vào học được');
+ok((await r29.post(`/orders/${rr.body.code}/repay`)).status === 409, 'đơn đã trả không thanh toán lại');
+ok((await g.post(`/orders/${ro.body.code}/repay`)).status === 404, 'không thanh toán lại đơn của người khác');
+
+// f) Đối chiếu chuyển khoản tự động qua webhook SePay
+const KEY = process.env.BANK_WEBHOOK_KEY;
+const hook = (body, key = KEY) => fetch(API + '/payments/bank/sepay', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Apikey ${key}` }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+const acct = process.env.BANK_ACCOUNT_NO;
+const b29 = await newLearner('Chuyển khoản tự động');
+const bo = await b29.post('/orders', { courseSlug: FIGMA, method: 'BANK_TRANSFER' });
+const bAmt = Number((await b29.get(`/orders/${bo.body.code}`)).body.totalVnd);
+ok((await hook({ id: 1 }, 'sai-khoa')).status === 401, 'webhook sai khóa bị từ chối');
+const tx1 = { id: 900001 + Math.floor(Math.random() * 1e5), gateway: 'Vietcombank', transactionDate: new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 19).replace('T', ' '), accountNumber: acct, code: null, content: `IBFT ${bo.body.code.toLowerCase()} chuyen tien hoc`, transferType: 'in', transferAmount: bAmt, referenceCode: `FT${Date.now()}` };
+const h1 = await hook(tx1);
+ok(h1.status === 200 && h1.body.status === 'MATCHED', 'tiền về có mã đơn và đúng số tiền: tự ghi nhận', h1.body);
+ok(await waitFor(async () => (await b29.get(`/orders/${bo.body.code}`)).body.accessGranted), 'khách được mở khóa học không cần kế toán');
+ok((await hook(tx1)).body.duplicate === true, 'ngân hàng báo lại cùng giao dịch: không xử lý hai lần');
+const bo2 = await (await newLearner('Chuyển thiếu tiền')).post('/orders', { courseSlug: AGILE, method: 'BANK_TRANSFER' });
+const tx2 = { ...tx1, id: tx1.id + 1, content: `${bo2.body.code}`, transferAmount: 1000, referenceCode: `FT${Date.now()}2` };
+ok((await hook(tx2)).body.status === 'UNMATCHED', 'sai số tiền: chưa khớp, để kế toán xử lý');
+ok((await hook({ ...tx1, id: tx1.id + 2, transferType: 'out', referenceCode: 'OUT1' })).body.status === 'IGNORED', 'tiền ra: bỏ qua');
+ok((await hook({ ...tx1, id: tx1.id + 3, accountNumber: '999999', referenceCode: 'X3' })).body.status === 'IGNORED', 'tài khoản khác: bỏ qua');
+const bt = (await acc.get('/admin/bank-transactions?status=UNMATCHED')).body.find((t) => t.providerTxnId === String(tx2.id));
+ok(bt && /khác số tiền đơn/.test(bt.note), 'kế toán thấy khoản chưa khớp và lý do', bt);
+const bo3u = await newLearner('Gắn tay');
+const bo3 = await bo3u.post('/orders', { courseSlug: SQL, method: 'BANK_TRANSFER' });
+const bt3amt = Number((await bo3u.get(`/orders/${bo3.body.code}`)).body.totalVnd);
+await hook({ ...tx1, id: tx1.id + 4, content: 'chuyen tien hoc phi', transferAmount: bt3amt, referenceCode: `FT${Date.now()}4` });
+const bt3 = (await acc.get('/admin/bank-transactions?status=UNMATCHED')).body.find((t) => t.providerTxnId === String(tx1.id + 4));
+ok(bt3 && /không có mã đơn/.test(bt3.note), 'nội dung thiếu mã đơn: chưa khớp');
+ok((await acc.post(`/admin/bank-transactions/${bt3.id}/match`, { orderCode: bo3.body.code })).body.status === 'AWAITING_APPROVAL', 'kế toán gắn tay vào đơn: chờ người thứ hai duyệt');
+const o3 = (await acc.get(`/admin/orders?q=${bo3.body.code}`)).body[0];
+ok((await acc.post(`/admin/orders/${o3.id}/approve-transfer`)).status === 403 && (await admin.post(`/admin/orders/${o3.id}/approve-transfer`)).status === 201, 'người gắn không tự duyệt; quản trị duyệt');
+ok(await waitFor(async () => (await bo3u.get(`/orders/${bo3.body.code}`)).body.accessGranted), 'duyệt xong thì mở khóa học');
+const rec = (await acc.post('/admin/reconciliation', { date: vnToday() })).body;
+ok(rec.details.some((d) => /chưa khớp đơn/.test(d.issue)), 'đối soát trong ngày nêu khoản tiền về chưa khớp đơn', rec.details.map((d) => d.issue));
+
+// g) Báo cáo doanh thu
+const rv = (await acc.get(`/admin/reports/revenue?from=${vnToday()}&to=${vnToday()}`)).body;
+ok(rv.rows.length === 1 && Number(rv.total.grossVnd) > 0 && Number(rv.total.netVnd) === Number(rv.total.grossVnd) - Number(rv.total.refundsVnd), 'báo cáo theo ngày: tiền vào, hoàn, thực thu', rv.total);
+const rcs = (await acc.get(`/admin/reports/courses?from=${vnToday()}&to=${vnToday()}`)).body.rows;
+const rSql = rcs.find((r) => r.slug === SQL);
+ok(rSql && rSql.sold >= 2 && Number(rSql.netVnd) > 0 && rSql.learners >= rSql.completed, 'báo cáo theo khóa: lượt bán, thực thu, học viên, hoàn thành', rSql);
+ok(rcs.reduce((a, r) => a + Number(r.netVnd), 0) === Number(rv.total.netVnd), 'tổng theo khóa bằng tổng theo ngày (giá combo và mã giảm đã chia về từng khóa)', [rcs.reduce((a, r) => a + Number(r.netVnd), 0), rv.total.netVnd]);
+const xr = await acc.get(`/admin/reports/export.xlsx?from=${vnToday()}&to=${vnToday()}`, { raw: true });
+ok(xr.status === 200 && xr.headers.get('content-type').includes('spreadsheetml'), 'tải báo cáo Excel');
+ok((await gv.get('/admin/reports/revenue')).status === 403, 'giảng viên không xem báo cáo doanh thu');
+
+// h) Hoàn tiền thu hồi chứng chỉ và huy hiệu
+const certCode = `TEST${Date.now().toString(36).toUpperCase()}`;
+const gUser = psql(`SELECT "userId" FROM "Order" WHERE code = '${go.body.code}'`);
+const sqlId = psql(`SELECT id FROM "Course" WHERE slug = '${SQL}'`);
+psql(`INSERT INTO "Certificate" (id, code, "userId", "courseId", snapshot) VALUES ('${crypto.randomUUID()}', '${certCode}', '${gUser}', '${sqlId}', '{"learnerName":"Người mua giỏ","courseTitle":"SQL","courseSlug":"${SQL}","instructor":"X","hours":1}')`);
+const jwt29 = await (await anon.get(`/badges/${certCode}/jwt`, { raw: true })).text();
+ok((await anon.post('/badges/verify', { credential: jwt29 })).body.valid === true, 'kiểm tra huy hiệu đã ký: hợp lệ');
+const gOid = (await acc.get(`/admin/orders?q=${go.body.code}`)).body[0].id;
+ok((await acc.post(`/admin/orders/${gOid}/refund`, { reason: 'Khách đổi ý' })).status === 201, 'hoàn tiền đơn nhiều khóa');
+ok(await waitFor(async () => !!(await anon.get(`/certificates/${certCode}`)).body.revokedAt), 'chứng chỉ của khóa trong đơn bị thu hồi');
+ok((await anon.get(`/badges/${certCode}`)).status === 410 && (await anon.get(`/badges/${certCode}/verify`)).body.revoked === true, 'huy hiệu báo đã thu hồi');
+ok((await anon.post('/badges/verify', { credential: jwt29 })).body.valid === false, 'tệp huy hiệu đã tải trước đó không còn hợp lệ');
+ok((await anon.post('/badges/verify', { credential: jwt29.slice(0, -4) + 'abcd' })).body.valid === false, 'huy hiệu bị sửa chữ ký: không hợp lệ');
+const rvAfter = (await acc.get(`/admin/reports/revenue?from=${vnToday()}&to=${vnToday()}`)).body.total;
+ok(Number(rvAfter.refundsVnd) >= Number(gOrder.body.totalVnd) && Number(rvAfter.grossVnd) === Number(rv.total.grossVnd), 'hoàn tiền ghi vào ngày hoàn, tiền vào của ngày trả không đổi', [rv.total, rvAfter]);
+
+// i) Phân trang danh sách quản trị
+const pg = await acc.get('/admin/orders?pageSize=2', { raw: true });
+const pgRows = await pg.json();
+ok(pgRows.length === 2 && Number(pg.headers.get('x-total-count')) > 2, 'danh sách đơn có phân trang và tổng số dòng', pg.headers.get('x-total-count'));
+const p2 = await (await acc.get('/admin/orders?pageSize=2&page=2', { raw: true })).json();
+ok(p2.length === 2 && p2[0].id !== pgRows[0].id, 'trang 2 khác trang 1');
+ok((await acc.get(`/admin/orders?q=${g.email}`)).body.every((o) => o.user.email === g.email), 'tìm đơn theo email khách');
+
+// j) Khóa ký riêng cho LTI và huy hiệu; thay khóa
+const kL = (await anon.get('/lti/jwks')).body.keys.map((x) => x.kid), kB = (await anon.get('/badges/jwks')).body.keys.map((x) => x.kid);
+const activeB = psql(`SELECT kid FROM "ToolKey" WHERE purpose = 'badge' AND "retiredAt" IS NULL`);
+ok(activeB && kB.includes(activeB) && !kL.includes(activeB), 'LTI và huy hiệu dùng hai khóa riêng', [kL, kB]);
+const cert2 = (await anon.get('/me/certificates')).status; // không đăng nhập: 401
+const hCode = psql(`SELECT code FROM "Certificate" WHERE "revokedAt" IS NULL LIMIT 1`);
+const oldJwt = await (await anon.get(`/badges/${hCode}/jwt`, { raw: true })).text();
+ok((await gv.post('/admin/keys/badge/rotate')).status === 403, 'chỉ quản trị thay khóa');
+const rot = await admin.post('/admin/keys/badge/rotate');
+ok(rot.status === 201 && rot.body.kid !== activeB, 'quản trị thay khóa ký huy hiệu', rot.body);
+const kB2 = (await anon.get('/badges/jwks')).body.keys.map((x) => x.kid);
+ok(kB2.includes(rot.body.kid) && kB2.includes(activeB), 'JWKS công bố khóa mới và khóa cũ', kB2);
+ok(cert2 === 401 && (await anon.post('/badges/verify', { credential: oldJwt })).body.valid === true, 'huy hiệu ký bằng khóa cũ vẫn kiểm tra được sau khi thay khóa');
+
+// k) Nhật ký kiểm toán chỉ ghi thêm; có đăng nhập, xuất báo cáo
+let blocked = 0;
+for (const sql of ['UPDATE "AuditLog" SET action = \'x\'', 'DELETE FROM "AuditLog"']) { try { psql(sql); } catch { blocked++; } }
+ok(blocked === 2, 'cơ sở dữ liệu chặn sửa và xóa nhật ký thao tác');
+const au = (await admin.get('/admin/audit?pageSize=200')).body;
+ok(au.some((a) => a.action === 'auth.login' && a.actorEmail === 'ketoan@demo.vn') && au.some((a) => a.action === 'report.export') && au.some((a) => a.action === 'order.transfer_auto'), 'nhật ký có đăng nhập, xuất báo cáo, ghi nhận chuyển khoản tự động');
+
+// l) Dự án: không gộp đơn vị theo tên; suất tính cả người đã gỡ; Excel không ghi danh nhân viên
+const today29 = new Date().toISOString(), later = new Date(Date.now() + 30 * 86400_000).toISOString();
+const nestId = psql(`SELECT id FROM "Course" WHERE slug = '${NEST}'`);
+const dupOrg = await admin.post('/admin/projects', { orgName: 'công ty cổ phần abc', name: 'Trùng tên', contractNo: 'HD-29', seats: 1, startsAt: today29, endsAt: later, courseIds: [nestId] });
+ok(dupOrg.status === 409, 'tên đơn vị trùng đơn vị có sẵn: phải chọn đơn vị có sẵn', dupOrg.body);
+const abcOrg = (await admin.get('/admin/organizations')).body.find((o) => o.name === 'Công ty Cổ phần ABC');
+const p29 = await admin.post('/admin/projects', { orgId: abcOrg.id, name: 'Một suất', contractNo: 'HD-29', seats: 1, startsAt: today29, endsAt: later, courseIds: [nestId] });
+ok(p29.status === 201, 'tạo dự án cho đơn vị có sẵn');
+const codes29 = (await admin.post(`/admin/projects/${p29.body.id}/codes`, { count: 2 })).body.codes;
+const s1 = await newLearner('Suất một'), s2 = await newLearner('Suất hai');
+ok((await s1.post('/activate', { code: codes29[0] })).status === 201, 'người thứ nhất dùng suất');
+const mem = (await admin.get(`/admin/projects/${p29.body.id}`)).body.members.find((m) => m.email === s1.email);
+await admin.post(`/admin/projects/${p29.body.id}/members/${mem.id}/remove`);
+const s2r = await s2.post('/activate', { code: codes29[1] });
+ok(s2r.status === 409 && /hết suất/i.test(s2r.body.message), 'gỡ người không trả lại suất: người thứ hai không vào được', s2r.body);
+ok((await admin.get(`/admin/projects/${p29.body.id}`)).body.used === 1, 'số suất đã dùng tính cả người đã gỡ');
+
+// m) Hủy statement của người khác bị chặn
+const lc1 = (await admin.post('/admin/lrs/clients', { name: 'Công cụ một', canRead: true, canWrite: true })).body;
+const lc2 = (await admin.post('/admin/lrs/clients', { name: 'Công cụ hai', canRead: true, canWrite: true })).body;
+const bA = (c) => 'Basic ' + Buffer.from(`${c.key}:${c.secret}`).toString('base64');
+const xr2 = async (c, body) => { const r = await fetch(API + '/xapi/statements', { method: 'POST', headers: { authorization: bA(c), 'x-experience-api-version': '1.0.3', 'content-type': 'application/json' }, body: JSON.stringify(body) }); return r.status; };
+const sid29 = crypto.randomUUID();
+await xr2(lc1, { id: sid29, actor: { mbox: 'mailto:a@doitac.vn' }, verb: { id: 'http://adlnet.gov/expapi/verbs/experienced' }, object: { id: 'https://doitac.vn/x' } });
+const voidS = { actor: { mbox: 'mailto:a@doitac.vn' }, verb: { id: 'http://adlnet.gov/expapi/verbs/voided' }, object: { objectType: 'StatementRef', id: sid29 } };
+ok((await xr2(lc2, voidS)) === 403 && (await xr2(lc1, voidS)) === 200, 'khóa LRS chỉ hủy được statement chính nó ghi');
+
+// n) ffmpeg chỉ đọc tệp video, lỗi không lộ đường dẫn máy chủ
+const evil = new FormData(); evil.append('file', new Blob([Buffer.from('#EXTM3U\n#EXTINF:1,\nhttp://127.0.0.1:9/x.ts\n')]), 'danh-sach.mp4');
+const ev = await gv.post('/admin/media', undefined, { form: evil });
+ok(ev.status === 400 && !/\/tmp|\/var|\/app/.test(JSON.stringify(ev.body)), 'danh sách phát trỏ ra mạng bị từ chối, lỗi không lộ đường dẫn', ev.body);
+
+const d29 = (await admin.get('/admin/dashboard')).body;
+ok(typeof d29.unmatchedBank === 'number' && d29.unmatchedBank >= 1 && typeof d29.duplicatePaid === 'number', 'trang tổng quan báo khoản tiền về chưa khớp', d29);
+}
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

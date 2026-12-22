@@ -9,11 +9,13 @@ import {
 } from 'class-validator';
 import type { Response } from 'express';
 import { CurrentUser, Public, Roles, type AuthUser } from '../../common/auth.js';
+import { AuditService } from '../../common/audit.service.js';
 import { ProjectsService } from './projects.service.js';
 import { withImportSlot } from '../../common/zip-limits.js';
 
 class CreateProjectDto {
-  @IsString() @MinLength(2) @MaxLength(120) orgName: string;
+  @IsOptional() @IsUUID() orgId?: string;
+  @IsOptional() @IsString() @MaxLength(120) orgName?: string;
   @IsString() @MinLength(2) @MaxLength(160) name: string;
   @IsString() @MaxLength(60) contractNo: string;
   @Type(() => Number) @IsInt() @Min(1) @Max(100_000) seats: number;
@@ -37,11 +39,17 @@ class RedeemDto {
 
 @Controller()
 export class ProjectsController {
-  constructor(private svc: ProjectsService) {}
+  constructor(private svc: ProjectsService, private audit: AuditService) {}
 
   @Roles('ORG_MANAGER') @Get('admin/projects')
   list(@CurrentUser() u: AuthUser) {
     return this.svc.list(u);
+  }
+
+  /** Đơn vị khách hàng có sẵn, để chọn khi tạo dự án */
+  @Roles() @Get('admin/organizations')
+  orgs() {
+    return this.svc.organizations();
   }
 
   @Roles() @Post('admin/projects')
@@ -89,6 +97,7 @@ export class ProjectsController {
   @Roles('ORG_MANAGER') @Get('admin/projects/:id/report.xlsx')
   async reportXlsx(@Param('id') id: string, @CurrentUser() u: AuthUser, @Res() res: Response) {
     const { name, buf } = await this.svc.reportXlsx(u, id);
+    await this.audit.log(u, 'report.export', 'Project', id, { file: name });
     res.attachment(name).type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(buf);
   }
 

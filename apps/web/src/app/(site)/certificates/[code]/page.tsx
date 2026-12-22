@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Award, BadgeCheck, Download, FileJson } from 'lucide-react';
+import { Award, BadgeCheck, Download, FileJson, CircleX } from 'lucide-react';
 import { date } from '@lms/ui/format';
 import { serverApi, trySafe } from '@/lib/server';
 
-interface Cert { code: string; issuedAt: string; learnerName: string; courseTitle: string; courseSlug: string; instructor: string; hours: number; hasPdf: boolean; courseId: string }
+interface Cert { code: string; issuedAt: string; learnerName: string; courseTitle: string; courseSlug: string; instructor: string; hours: number; hasPdf: boolean; courseId: string; revokedAt: string | null }
 const load = (code: string) => trySafe(serverApi<Cert>(`/certificates/${encodeURIComponent(code)}`));
 
 export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
@@ -28,6 +28,12 @@ export default async function CertificatePage({ params }: { params: Promise<{ co
         <div className="small muted" style={{ marginTop: '3%' }}>Giảng viên {c.instructor}<span className="dot" />{c.hours} giờ<span className="dot" />Cấp ngày {date(c.issuedAt)}</div>
         <div className="small strong" style={{ position: 'absolute', bottom: '8%' }}>Mã chứng chỉ: {c.code}</div>
       </div>
+      {c.revokedAt ? (
+        <aside className="card card-pad stack">
+          <div className="row" style={{ color: 'var(--bad)' }}><CircleX size={24} /><span className="strong">Chứng chỉ đã bị thu hồi</span></div>
+          <p className="small sub">Chứng chỉ mã {c.code} cấp ngày {date(c.issuedAt)} đã bị thu hồi ngày {date(c.revokedAt)} và không còn giá trị xác nhận.</p>
+        </aside>
+      ) : (
       <aside className="card card-pad stack">
         <div className="row" style={{ color: 'var(--ok)' }}><BadgeCheck size={24} /><span className="strong">Chứng chỉ hợp lệ</span></div>
         <p className="small sub">Học Viện LMS xác nhận {c.learnerName} đã hoàn thành khóa học <Link href={`/courses/${c.courseSlug}`}>{c.courseTitle}</Link> ngày {date(c.issuedAt)}.</p>
@@ -42,6 +48,7 @@ export default async function CertificatePage({ params }: { params: Promise<{ co
         <a className="btn btn-secondary btn-block" href={`/api/badges/${c.code}/jwt`}><Award size={18} />Tải huy hiệu đã ký</a>
         <a className="btn btn-ghost btn-block" href={`/api/badges/${c.code}`} target="_blank" rel="noreferrer"><FileJson size={18} />Xem dữ liệu huy hiệu</a>
       </aside>
+      )}
     </div>
   );
 }

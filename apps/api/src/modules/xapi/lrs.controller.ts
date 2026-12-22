@@ -141,6 +141,14 @@ export class LrsController {
       ...s, id, timestamp: s.timestamp ?? now.toISOString(), stored: now.toISOString(), version: s.version ?? XAPI_VERSION,
       authority: { objectType: 'Agent', name: who.kind === 'client' ? who.client.name : 'cmi5', account: { homePage: webOrigin(), name: who.kind === 'client' ? `lrs-client:${who.client.key}` : 'cmi5' } },
     };
+    if (s.verb.id === V.voided) {
+      // Chỉ hủy được statement của chính mình: phiên cmi5 hủy statement của đúng người học đó, khóa LRS hủy statement nó đã ghi
+      const target = await this.prisma.xapiStatement.findUnique({ where: { id: s.object.id }, select: { agentKey: true, clientId: true, userId: true } });
+      if (target) {
+        const mine = who.kind === 'cmi5' ? target.agentKey === who.s.actorKey && target.userId === who.s.u : target.clientId === who.client.id;
+        if (!mine) throw new ForbiddenException('Không được hủy statement của người khác');
+      }
+    }
     const old = await this.prisma.xapiStatement.findUnique({ where: { id } });
     if (old) {
       // jsonb đổi thứ tự khóa: so sánh theo dạng chuẩn (khóa sắp xếp), bỏ các trường do LRS gán

@@ -87,6 +87,7 @@ jobs:
           LTI_GRADE_SYNC_MS=3000
           LTI_ALLOW_INSECURE=on
           JOB_ATTEMPTS=2
+          BANK_WEBHOOK_KEY=ci-webhook-key-0123456789abcdef0123456789
           ENV
       - name: Dựng (Prisma client, API, web, admin)
         run: |

@@ -396,9 +396,10 @@ export class AssessmentController {
     const { items, rows, c } = await this.gradebookData(id, u);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Sổ điểm');
-    ws.addRow(['Học viên', 'Email', ...items.map((i) => `${i.title} (x${i.weight})`), 'Điểm tổng', 'Bài đã xong', 'Chứng chỉ']).font = { bold: true };
+    ws.addRow(['Học viên', 'Email', ...items.map((i) => `${i.title} (x${i.weight})${i.selfReported ? ' [gói tự báo]' : ''}`), 'Điểm tổng', 'Bài đã xong', 'Chứng chỉ']).font = { bold: true };
     for (const r of rows) ws.addRow([r.fullName, r.email, ...items.map((i) => r.scores[i.lessonId] ?? ''), r.grade ?? '', `${r.completed}/${r.total}`, r.certified ? 'Có' : '']);
     ws.columns.forEach((col, i) => { col.width = i < 2 ? 28 : 16; });
+    await this.audit.log(u, 'report.export', 'Course', c.id, { file: `so-diem-${c.slug}.xlsx` });
     sendDownload(res, `so-diem-${c.slug}.xlsx`);
     res.send(Buffer.from(await wb.xlsx.writeBuffer()));
   }
@@ -416,7 +417,8 @@ export class AssessmentController {
       this.prisma.lessonProgress.groupBy({ by: ['userId'], where: { userId: { in: ids }, lessonId: { in: lessons.map((l) => l.id) }, completedAt: { not: null } }, _count: { _all: true } }),
       this.prisma.certificate.findMany({ where: { courseId: id, userId: { in: ids } }, select: { userId: true } }),
     ]);
-    const items = lessons.filter(isGraded).map((l) => ({ lessonId: l.id, title: l.title, kind: l.kind, weight: l.gradeWeight ?? 1 }));
+    // Điểm của gói SCORM, cmi5 do chính nội dung gói gửi lên từ trình duyệt người học: ghi rõ là tự báo, không dùng cho thi quan trọng
+    const items = lessons.filter(isGraded).map((l) => ({ lessonId: l.id, title: l.title, kind: l.kind, weight: l.gradeWeight ?? 1, selfReported: l.kind === 'PACKAGE' }));
     const rows = users.map((x) => {
       const g = weightedGrade(content, scores.get(x.id));
       return {

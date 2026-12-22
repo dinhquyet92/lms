@@ -1,18 +1,30 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Landmark, Lock, ReceiptText, TicketPercent } from 'lucide-react';
 import { CourseArt } from '@lms/ui/art';
 import { vnd } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { categoryIcon } from './categoryIcon';
 
-export function CheckoutForm({ course, email, demo = false }: { course: any; email: string; demo?: boolean }) {
+export type Selection = { courseSlug: string } | { courseSlugs: string[] } | { bundleSlug: string };
+interface Quote {
+  title: string; subtotalVnd: number; discountVnd: number; totalVnd: number; listTotalVnd?: number;
+  items?: { title: string; listPriceVnd: number; priceVnd: number; discountVnd: number; netVnd: number }[];
+  coupon: null | { code: string; percentOff: number; amountOffVnd?: number | null }; bundle?: { slug: string; title: string } | null;
+}
+
+/**
+ * Trang thanh toán dùng chung cho một khóa, giỏ hàng nhiều khóa và combo. Số tiền luôn lấy từ máy chủ (/orders/quote),
+ * nên giỏ, trang này và đơn hàng tính giống nhau.
+ */
+export function CheckoutForm({ selection, course, email, demo = false, back }: { selection: Selection; course?: any; email: string; demo?: boolean; back?: { href: string; label: string } }) {
   const router = useRouter();
   const [method, setMethod] = useState<'VNPAY' | 'BANK_TRANSFER'>('VNPAY');
   const [code, setCode] = useState('');
-  const [q, setQ] = useState<{ subtotalVnd: number; discountVnd: number; totalVnd: number; coupon: null | { code: string; percentOff: number } }>({ subtotalVnd: course.priceVnd, discountVnd: 0, totalVnd: course.priceVnd, coupon: null });
+  const [q, setQ] = useState<Quote | null>(course ? { title: course.title, subtotalVnd: course.priceVnd, discountVnd: 0, totalVnd: course.priceVnd, coupon: null } : null);
+  useEffect(() => { api<Quote>('/orders/quote', { body: selection }).then(setQ).catch((e) => setErr(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [invoice, setInvoice] = useState(false);
   const [buyer, setBuyer] = useState({ buyerCompany: '', buyerTaxCode: '' });
   const [err, setErr] = useState<string | null>(null);
@@ -21,19 +33,22 @@ export function CheckoutForm({ course, email, demo = false }: { course: any; ema
 
   const apply = async () => {
     setCouponErr(null);
-    try { setQ(await api('/orders/quote', { body: { courseSlug: course.slug, couponCode: code } })); }
+    try { setQ(await api('/orders/quote', { body: { ...selection, couponCode: code } })); }
     catch (e: any) { setCouponErr(e.message); }
   };
   const pay = async () => {
     setBusy(true); setErr(null);
     try {
       const r = await api<{ code: string; payUrl: string | null }>('/orders', {
-        body: { courseSlug: course.slug, method, couponCode: q.coupon?.code, ...(invoice ? buyer : {}) },
+        body: { ...selection, method, couponCode: q?.coupon?.code, ...(invoice ? buyer : {}) },
       });
       if (r.payUrl) window.location.href = r.payUrl; else router.push(`/orders/${r.code}`);
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
+  if (!q) return <div className="container-sm" style={{ padding: 48 }}>{err ? <div className="notice notice-bad">{err}</div> : <span className="spinner" />}</div>;
   const free = q.totalVnd === 0;
+  const lines = q.items ?? [];
+  const off = q.coupon ? (q.coupon.amountOffVnd ? `−${vnd(q.coupon.amountOffVnd)}` : `−${q.coupon.percentOff}%`) : '';
   return (
     <div className="container-sm">
       <div className="checkout">
@@ -68,12 +83,22 @@ export function CheckoutForm({ course, email, demo = false }: { course: any; ema
         </div>
         <aside className="card card-pad" style={{ position: 'sticky', top: 88 }}>
           <h3>Tóm tắt đơn hàng</h3>
-          <div className="row" style={{ margin: '16px 0', flexWrap: 'nowrap' }}>
-            <div style={{ width: 96, borderRadius: 6, overflow: 'hidden', flex: 'none' }}><CourseArt slug={course.slug} color={course.coverColor} icon={categoryIcon(course.category)} /></div>
-            <div className="grow"><div className="strong small clamp2">{course.title}</div><div className="tiny muted">{course.instructor}</div></div>
-          </div>
-          <div className="summary-row"><span className="sub">Học phí</span><span className="num">{vnd(q.subtotalVnd)}</span></div>
-          {q.discountVnd > 0 && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Ưu đãi {q.coupon?.code} (−{q.coupon?.percentOff}%)</span><span className="num">−{vnd(q.discountVnd)}</span></div>}
+          {course && 'courseSlug' in selection ? (
+            <div className="row" style={{ margin: '16px 0', flexWrap: 'nowrap' }}>
+              <div style={{ width: 96, borderRadius: 6, overflow: 'hidden', flex: 'none' }}><CourseArt slug={course.slug} color={course.coverColor} icon={categoryIcon(course.category)} /></div>
+              <div className="grow"><div className="strong small clamp2">{course.title}</div><div className="tiny muted">{course.instructor}</div></div>
+            </div>
+          ) : (
+            <div style={{ margin: '16px 0' }}>
+              {q.bundle && <div className="strong small" style={{ marginBottom: 6 }}>{q.bundle.title}</div>}
+              {lines.map((l) => (
+                <div className="summary-row" key={l.title}><span className="small clamp2">{l.title}</span><span className="num small">{q.bundle ? <s className="muted">{vnd(l.listPriceVnd)}</s> : vnd(l.priceVnd)}</span></div>
+              ))}
+            </div>
+          )}
+          {q.bundle && q.listTotalVnd != null && q.listTotalVnd > q.subtotalVnd && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Giá combo (tiết kiệm {vnd(q.listTotalVnd - q.subtotalVnd)})</span><span className="num">{vnd(q.subtotalVnd)}</span></div>}
+          {!q.bundle && <div className="summary-row"><span className="sub">Học phí</span><span className="num">{vnd(q.subtotalVnd)}</span></div>}
+          {q.discountVnd > 0 && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Ưu đãi {q.coupon?.code} ({off})</span><span className="num">−{vnd(q.discountVnd)}</span></div>}
           <div className="summary-total"><span>Tổng cộng</span><span className="num">{vnd(q.totalVnd)}</span></div>
           <div style={{ margin: '20px 0 6px' }}>
             <label className="label small" htmlFor="cp"><TicketPercent size={14} style={{ display: 'inline', verticalAlign: -2 }} /> Mã ưu đãi</label>
@@ -83,14 +108,14 @@ export function CheckoutForm({ course, email, demo = false }: { course: any; ema
             </div>
             {couponErr && <div className="hint" style={{ color: 'var(--bad)' }}>{couponErr}</div>}
             {/* Mã thử chỉ có trong dữ liệu mẫu, chỉ hiện khi DEMO_MODE=on */}
-            {demo && <div className="hint">Mã thử: GIAM20 giảm 20%, TANG100 tặng 100%</div>}
+            {demo && <div className="hint">Mã thử: GIAM20 giảm 20%, TANG100 tặng 100%, BOT100K giảm 100.000 đ cho đơn từ 500.000 đ</div>}
           </div>
           <button className="btn btn-lg btn-block" style={{ marginTop: 16 }} disabled={busy} onClick={pay}>
             {busy ? <span className="spinner" /> : free ? 'Nhận khóa học' : method === 'VNPAY' ? `Thanh toán ${vnd(q.totalVnd)}` : 'Tạo đơn chuyển khoản'}
           </button>
           <p className="tiny muted" style={{ marginTop: 12, display: 'flex', gap: 6 }}><Lock size={14} style={{ flex: 'none' }} />Bạn được chuyển sang cổng VNPay để nhập thông tin thẻ. Học Viện LMS không lưu số thẻ.</p>
           <p className="tiny muted" style={{ marginTop: 8, display: 'flex', gap: 6 }}><ReceiptText size={14} style={{ flex: 'none' }} />Hóa đơn điện tử gửi qua email sau khi thanh toán.</p>
-          <p className="tiny" style={{ marginTop: 8 }}><Link href={`/courses/${course.slug}`}>Quay lại khóa học</Link></p>
+          <p className="tiny" style={{ marginTop: 8 }}><Link href={back?.href ?? (course ? `/courses/${course.slug}` : '/cart')}>{back?.label ?? (course ? 'Quay lại khóa học' : 'Quay lại giỏ hàng')}</Link></p>
         </aside>
       </div>
     </div>

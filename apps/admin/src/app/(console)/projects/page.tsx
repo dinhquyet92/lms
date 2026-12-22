@@ -8,11 +8,11 @@ export const metadata = { title: 'Dự án đào tạo' };
 
 export default async function Projects() {
   const me = (await getMe())!;
-  const [ps, courses] = await Promise.all([serverApi<any[]>('/admin/projects'), me.role === 'ADMIN' ? serverApi<any[]>('/admin/courses') : Promise.resolve([])]);
+  const [ps, courses, orgs] = await Promise.all([serverApi<any[]>('/admin/projects'), me.role === 'ADMIN' ? serverApi<any[]>('/admin/courses') : Promise.resolve([]), me.role === 'ADMIN' ? serverApi<any[]>('/admin/organizations') : Promise.resolve([])]);
   return (
     <div className="page">
       <PageHead title="Dự án đào tạo doanh nghiệp" sub={me.role === 'ADMIN' ? 'Hợp đồng đào tạo theo số suất. Doanh nghiệp thanh toán theo hợp đồng, không cần từng người học trả tiền.' : 'Các dự án đào tạo của đơn vị bạn.'}
-        actions={me.role === 'ADMIN' ? <NewProject courses={courses.map((c) => ({ id: c.id, title: c.title, accessMode: c.accessMode }))} /> : null} />
+        actions={me.role === 'ADMIN' ? <NewProject orgs={orgs.map((o) => ({ id: o.id, name: o.name }))} courses={courses.map((c) => ({ id: c.id, title: c.title, accessMode: c.accessMode }))} /> : null} />
       <div className="card table-wrap">
         <table className="table">
           <thead><tr><th>Dự án</th><th>Đơn vị</th><th>Số suất</th><th>Thời hạn</th><th>Khóa học</th><th>Hợp đồng</th></tr></thead>

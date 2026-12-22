@@ -69,7 +69,30 @@ export class CatalogService {
     return {
       ...this.summary(c, { learners: c._count.enrollments }), description: c.description, outcomes: c.outcomes, requirements: c.requirements,
       version: v.number, sections: publicOutline(v.content as unknown as VContent), hasAccess,
+      bundles: await this.bundlesFor(c.id),
     };
+  }
+
+  /** Combo đang bán có chứa khóa này (hiện trên trang khóa học) */
+  private async bundlesFor(courseId: string) {
+    const bs = await this.prisma.bundle.findMany({ where: { published: true, courses: { some: { courseId } } }, include: { courses: true } });
+    const out = [];
+    for (const b of bs) {
+      const cs = await this.prisma.course.findMany({ where: { id: { in: b.courses.map((x) => x.courseId) } }, select: { title: true, priceVnd: true, status: true, accessMode: true } });
+      if (cs.length < 2 || cs.some((c) => c.status !== 'PUBLISHED' || c.accessMode !== 'PAID')) continue;
+      out.push({ slug: b.slug, title: b.title, priceVnd: b.priceVnd, listTotalVnd: cs.reduce((a, c) => a + c.priceVnd, 0n), courses: cs.map((c) => c.title) });
+    }
+    return out;
+  }
+
+  /** Phần của trang khóa học theo người xem (trang dựng sẵn không có phần này): đã có quyền học chưa, đã trong giỏ chưa. */
+  async viewer(slug: string, user?: AuthUser) {
+    const c = await this.prisma.course.findUnique({ where: { slug }, select: { id: true, status: true, accessMode: true } });
+    if (!c || c.status !== 'PUBLISHED') throw new NotFoundException('Không tìm thấy khóa học');
+    if (!user) return { loggedIn: false, hasAccess: false, inCart: false };
+    const hasAccess = await this.enroll.hasAccess(user.id, c.id);
+    const inCart = !!(await this.prisma.cartItem.findUnique({ where: { userId_courseId: { userId: user.id, courseId: c.id } } }));
+    return { loggedIn: true, hasAccess, inCart };
   }
 
   async enrollFree(slug: string, user: AuthUser) {

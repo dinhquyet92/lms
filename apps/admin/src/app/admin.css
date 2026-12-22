@@ -104,3 +104,10 @@ details > summary::-webkit-details-marker { display: none; }
 .cap-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .text-danger { color: var(--bad); }
 .text-ok { color: var(--ok); }
+.pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.list-filter { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.list-filter .input { width: auto; }
+.list-filter input[name="q"] { min-width: 240px; }
+
+/* Số tiền không xuống dòng giữa số và ký hiệu đồng */
+td.num { white-space: nowrap; }

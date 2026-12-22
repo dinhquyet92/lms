@@ -1,5 +1,8 @@
 import { courseForEdit, ownedCourses } from '../../common/ownership.js';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { rotateKey } from '../../common/tool-key.js';
+import { paging } from '../commerce/commerce.controller.js';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthUser } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -42,8 +45,9 @@ export class AdminController {
       this.prisma.order.count({ where: { status: 'PENDING', method: 'BANK_TRANSFER' } }),
       this.prisma.project.count({ where: { status: 'ACTIVE' } }),
       this.prisma.enrollment.groupBy({ by: ['source'], _count: true, where: { revokedAt: null } }),
-      this.prisma.order.aggregate({ _sum: { totalVnd: true }, where: { status: 'PAID' } }),
-      this.prisma.order.findMany({ where: { status: 'PAID', paidAt: { gte: since } }, select: { paidAt: true, totalVnd: true } }),
+      // Doanh thu theo dòng tiền (giống mục Báo cáo): tiền vào theo ngày trả, tiền hoàn trừ vào ngày hoàn
+      this.prisma.payment.aggregate({ _sum: { amountVnd: true } }),
+      this.prisma.payment.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true, amountVnd: true } }),
       this.prisma.discussion.findMany({ where: { parentId: null }, select: { id: true } }),
       this.prisma.mediaAsset.count({ where: { status: { in: ['UPLOADED', 'PROCESSING'] } } }),
       this.prisma.dataRequest.count({ where: { status: 'OPEN' } }),
@@ -53,9 +57,9 @@ export class AdminController {
     const replied = new Set((await this.prisma.discussion.findMany({ where: { parentId: { in: unanswered.map((d) => d.id) }, isStaff: true }, select: { parentId: true } })).map((r) => r.parentId));
     const days: { day: string; revenueVnd: number; orders: number }[] = [];
     for (let i = 29; i >= 0; i--) days.push({ day: vnDay(new Date(Date.now() - i * 86400_000)), revenueVnd: 0, orders: 0 });
-    for (const o of recentPaid) {
-      const d = days.find((x) => x.day === vnDay(o.paidAt!));
-      if (d) { d.revenueVnd += Number(o.totalVnd); d.orders++; }
+    for (const p of recentPaid) {
+      const d = days.find((x) => x.day === vnDay(p.createdAt));
+      if (d) { d.revenueVnd += Number(p.amountVnd); if (p.amountVnd > 0n) d.orders++; }
     }
     const titles = await this.prisma.course.findMany({ where: { id: { in: topCourses.map((t) => t.courseId) } }, select: { id: true, title: true } });
     if (u.role === 'INSTRUCTOR') {
@@ -77,10 +81,17 @@ export class AdminController {
       };
     }
     const queue = u.role === 'ADMIN' ? await this.queueHealth() : null;
+    const [unmatchedBank, awaitingApproval, duplicatePaid, unpaidProjects] = await Promise.all([
+      this.prisma.bankTransaction.count({ where: { status: 'UNMATCHED' } }),
+      this.prisma.order.count({ where: { transferClaimedById: { not: null }, status: { in: ['PENDING', 'EXPIRED', 'CANCELLED'] } } }),
+      this.prisma.order.count({ where: { status: 'PAID', duplicateOfCode: { not: null } } }),
+      // Dự án đang chạy quá 30 ngày mà chưa ghi nhận thanh toán hợp đồng
+      this.prisma.project.count({ where: { status: 'ACTIVE', contractPaid: false, startsAt: { lt: new Date(Date.now() - 30 * 86400_000) } } }),
+    ]);
     return {
-      queue,
+      queue, unmatchedBank, awaitingApproval, duplicatePaid, unpaidProjects,
       learners, paidOrders: paid, pendingTransfers, activeProjects: projects,
-      revenueVnd: revenue._sum.totalVnd ?? 0n, revenue30d: days,
+      revenueVnd: revenue._sum.amountVnd ?? 0n, revenue30d: days,
       enrollmentsBySource: Object.fromEntries(enrollments.map((e) => [e.source, e._count])),
       unansweredQuestions: unanswered.filter((d) => !replied.has(d.id)).length, toGrade, mediaProcessing, openDataRequests: openRequests,
       lastReconciliation: lastRecon ? { forDate: lastRecon.forDate, checked: lastRecon.checked, mismatched: lastRecon.mismatched } : null,
@@ -115,6 +126,20 @@ export class AdminController {
     if (!r.count) throw new NotFoundException('Không tìm thấy sự kiện chưa xử lý');
     await this.audit.log(actor, 'system.replay_event', 'OutboxEvent', id);
     return { ok: true };
+  }
+
+  /** Thay khóa ký huy hiệu hoặc LTI (khi nghi lộ khóa, hoặc định kỳ). Khóa cũ vẫn công bố trong JWKS để kiểm tra chữ ký đã phát. */
+  @Roles() @Post('keys/:purpose/rotate')
+  async rotate(@Param('purpose') purpose: string, @CurrentUser() actor: AuthUser) {
+    if (purpose !== 'badge' && purpose !== 'lti') throw new BadRequestException('Chọn badge hoặc lti');
+    const r = await rotateKey(this.prisma, purpose);
+    await this.audit.log(actor, 'system.rotate_key', 'ToolKey', r.kid, { purpose });
+    return r;
+  }
+
+  @Roles() @Get('keys')
+  async keys() {
+    return this.prisma.toolKey.findMany({ orderBy: { createdAt: 'desc' }, select: { kid: true, purpose: true, createdAt: true, retiredAt: true } });
   }
 
   @Roles() @Get('users')
@@ -203,8 +228,16 @@ export class AdminController {
   }
 
   @Roles() @Get('audit')
-  audit_() {
-    return this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+  async audit_(@Query() q: Record<string, string>, @Res({ passthrough: true }) res: Response) {
+    const pg = paging(q);
+    const term = (q.q ?? '').trim().slice(0, 100);
+    const where: any = {
+      ...(pg.createdAt ? { createdAt: pg.createdAt } : {}),
+      ...(q.action ? { action: { startsWith: q.action.slice(0, 60) } } : {}),
+      ...(term ? { OR: [{ actorEmail: { contains: term.toLowerCase() } }, { entityId: term }, { action: { contains: term } }] } : {}),
+    };
+    res.setHeader('X-Total-Count', String(await this.prisma.auditLog.count({ where })));
+    return this.prisma.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, skip: pg.skip, take: pg.take });
   }
 
   /** Hộp thư mô phỏng: demo không gửi email thật, worker ghi email vào đây. */

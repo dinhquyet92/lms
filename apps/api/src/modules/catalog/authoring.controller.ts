@@ -1,3 +1,4 @@
+import { revalidateWeb } from '../../common/revalidate.js';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createReadStream } from 'node:fs';
@@ -219,8 +220,9 @@ export class AuthoringController {
     const data: any = { ...dto, hasDraftChanges: true };
     if (dto.priceVnd !== undefined) data.priceVnd = BigInt(dto.priceVnd);
     // Chế độ truy cập và giá có hiệu lực ngay (không cần xuất bản lại nội dung)
-    await this.prisma.course.update({ where: { id }, data });
+    const c = await this.prisma.course.update({ where: { id }, data });
     await this.audit.log(u, 'course.update', 'Course', id, dto);
+    revalidateWeb([`course:${c.slug}`, 'catalog']);
     return { ok: true };
   }
 
@@ -229,14 +231,17 @@ export class AuthoringController {
     await courseForEdit(this.prisma, u, id);
     const v = await this.prisma.$transaction((tx) => publishCourse(tx, id, u.id));
     await this.audit.log(u, 'course.publish', 'Course', id, { version: v.number });
+    const pc = await this.prisma.course.findUnique({ where: { id }, select: { slug: true } });
+    if (pc) revalidateWeb([`course:${pc.slug}`, 'catalog']);
     return { ok: true, version: v.number, warnings: v.warnings };
   }
 
   @Post('courses/:id/unpublish')
   async unpublish(@Param('id') id: string, @CurrentUser() u: AuthUser) {
     await courseForEdit(this.prisma, u, id);
-    await this.prisma.course.update({ where: { id }, data: { status: 'DRAFT' } });
+    const c = await this.prisma.course.update({ where: { id }, data: { status: 'DRAFT' } });
     await this.audit.log(u, 'course.unpublish', 'Course', id);
+    revalidateWeb([`course:${c.slug}`, 'catalog']);
     return { ok: true };
   }
 
