@@ -80,7 +80,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 
 ```
 apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
-  src/modules/identity     đăng ký, đăng nhập, phiên, thiết bị, dữ liệu cá nhân
+  src/modules/identity     đăng ký, đăng nhập, đăng nhập một lần (OIDC, WSO2), phiên, thiết bị, dữ liệu cá nhân
   src/modules/catalog      danh mục, tìm kiếm, soạn khóa học, phiên bản
   src/modules/enrollment   dịch vụ cấp quyền học
   src/modules/learning     trang học, tiến độ, video HLS, ghi chú, hỏi đáp, bài kiểm tra, chứng chỉ
@@ -99,6 +99,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
   scripts/smoke.mjs        kiểm thử đầu-cuối 474 bước qua HTTP
+  scripts/sso-smoke.mjs    kiểm thử đăng nhập một lần (OIDC) với IdP giả lập thay WSO2
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học

@@ -279,3 +279,18 @@ Anh Quyết chốt SeaweedFS làm kho file khi chạy thật (giấy phép Apach
 Kiểm thử trên máy thử: 589/589 bước đầu-cuối với SeaweedFS trên bản đã gộp SSO và DSpace (tệp nằm trong bucket, không ghi ra đĩa), 14/14 tải thẳng lên kho, 6/6 đoạn video có chữ ký, 80/80 kiểm thử đơn vị; tải 30 MB qua Nginx với chữ ký theo tên miền kho; sao lưu, xóa một tệp, sao lưu lại (tệp vào `da-doi/`), khôi phục thử đạt.
 
 Chưa thử: SeaweedFS trên máy Dell thật, dung lượng lớn (hàng trăm GB), nâng phiên bản SeaweedFS.
+
+## 18. Đăng nhập một lần qua WSO2 (22/12/2026)
+
+| Mục | Đã làm |
+|---|---|
+| Giao thức | OpenID Connect, luồng Authorization Code có PKCE S256, client bí mật (`client_secret_basic`). Kiểm tra id_token: chữ ký theo JWKS (đọc lại JWKS một lần khi IdP đổi khóa cùng `kid`), `iss`, `aud`, hạn, `nonce`, `azp`. Đọc thêm userinfo khi id_token thiếu email hay họ tên. State một lần dùng trong Valkey, gắn với trình duyệt bằng cookie (chống ép đăng nhập) |
+| Tài khoản | Bảng `ExternalIdentity` (issuer + sub). Lần đầu gắn theo email IdP đã xác minh, chưa có thì tự tạo học viên (`OIDC_JIT`). Tài khoản tự đăng ký chưa xác minh bị lấy lại cho chủ thật (bỏ mật khẩu, đăng xuất mọi nơi). Email đã gắn sub khác thì từ chối, quản trị gỡ ở mục **Người dùng**. Họ tên ghép kiểu Việt (họ trước) |
+| Hai trang | Nút SSO ở trang đăng nhập học viên và quản trị. SSO quản trị chỉ qua tên miền quản trị, học viên bị chặn, không tạo phiên |
+| Xác thực hai lớp | Đã bật TOTP trên LMS thì vẫn nhập mã sau SSO (vé bước 2 sau dấu `#`); `OIDC_MFA_AMR` liệt kê cách xác thực bên IdP được tính là hai lớp |
+| Đăng xuất | RP-Initiated Logout (`id_token_hint`, quay về đúng trang học viên hay quản trị); Back-Channel Logout: kiểm chữ ký, sự kiện, không có nonce, chống dùng lại `jti`, xóa phiên theo `sid` hoặc mọi phiên SSO theo `sub`, phiên mật khẩu giữ nguyên |
+| Dữ liệu cá nhân | Dữ liệu xuất có tài khoản SSO đã gắn; xóa tài khoản thì xóa liên kết |
+
+Kiểm thử: `scripts/sso-smoke.mjs` 56 bước với IdP giả lập (CI), 6 kiểm thử đơn vị (`oidc.spec.ts`), bộ đầu-cuối cũ 552/552 khi bật SSO. Đã chạy với WSO2 Identity Server 7.1.0 thật (Docker) qua Chromium: 21/21 bước (tự tạo tài khoản, gắn tài khoản có sẵn, một lần đăng nhập vào cả hai trang, chặn học viên ở trang quản trị, đăng xuất chung hai chiều, nhập mã TOTP sau SSO). Ghi nhận khi thử: WSO2 chỉ gửi `email_verified` và họ tên khi bỏ hỏi đồng ý (Skip login consent) hoặc người dùng đã đồng ý các thuộc tính đó; chứng chỉ mặc định của WSO2 7.1.0 hết hạn 08/01/2026.
+
+Chưa làm: SAML (WSO2 có OIDC nên không cần), đồng bộ vai trò nhân viên từ nhóm WSO2 (vai trò vẫn cấp trong LMS), đăng xuất qua kênh trước (front-channel). Chưa thử: WSO2 sau proxy của đơn vị, nhiều tổ chức (tenant) WSO2, WSO2 bản 5.x, 6.x.

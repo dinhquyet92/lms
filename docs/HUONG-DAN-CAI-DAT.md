@@ -249,6 +249,104 @@ SMTP_FROM="Học Viện LMS <no-reply@donvi.vn>"
 
 Hệ thống gửi: xác minh email khi đăng ký, liên kết đặt lại mật khẩu (quên mật khẩu), liên kết đặt mật khẩu cho tài khoản nhập từ Excel, lời mời dự án, biên nhận thanh toán, chứng chỉ. `DEPLOY_ENV=production` bắt buộc `EMAIL_DRIVER=smtp`. Với `EMAIL_DRIVER=mailbox`, email chỉ nằm trong mục Hộp thư mô phỏng của back-office.
 
+## 9a. Đăng nhập một lần qua WSO2 Identity Server
+
+LMS đăng nhập bằng tài khoản WSO2 qua OpenID Connect (luồng Authorization Code có PKCE). Trang đăng nhập học viên và trang đăng nhập quản trị có thêm nút **Đăng nhập bằng tài khoản WSO2**; đăng nhập email và mật khẩu vẫn dùng được. Đã thử với WSO2 Identity Server 7.1.0 ngày 22/12/2026 (đăng nhập, tự tạo tài khoản, gắn tài khoản có sẵn, đăng xuất chung hai chiều, nhập mã TOTP sau SSO).
+
+Cách LMS xử lý tài khoản:
+
+- **Lần đầu đăng nhập**: nếu email WSO2 trùng một tài khoản LMS thì gắn vào tài khoản đó (giữ nguyên vai trò, khóa học, đơn hàng). Chưa có thì tự tạo tài khoản **học viên** (tắt bằng `OIDC_JIT=off`). Vai trò nhân viên vẫn do quản trị LMS cấp ở mục **Người dùng**.
+- **Các lần sau**: nhận ra theo mã người dùng WSO2 (claim `sub`), không theo email, nên đổi email bên WSO2 không mất tài khoản.
+- LMS chỉ gắn theo email khi WSO2 xác nhận email (`email_verified`). Tài khoản tự đăng ký trên LMS mà chưa xác minh email sẽ được trả cho chủ thật của email: mật khẩu cũ bị xóa, mọi thiết bị bị đăng xuất.
+- **Xác thực hai lớp**: nhân viên đã bật mã TOTP trên LMS vẫn phải nhập mã sau khi đăng nhập WSO2. Nếu WSO2 đã bắt nhập mã hai lớp (TOTP, Email OTP...), đặt `OIDC_MFA_AMR` bằng tên cách xác thực đó (giá trị trong claim `amr`) để LMS không hỏi lại.
+- **Đăng xuất chung**: đăng xuất LMS thì phiên WSO2 cũng kết thúc. Khi phiên WSO2 kết thúc ở nơi khác (ứng dụng khác dùng chung WSO2, quản trị WSO2 thu hồi phiên), WSO2 báo cho LMS qua kênh sau và LMS đăng xuất phiên tương ứng.
+
+### Tạo ứng dụng trong WSO2 Console
+
+Đăng nhập WSO2 Console (`https://<máy WSO2>/console`) bằng tài khoản quản trị WSO2.
+
+1. Vào **Applications**, bấm **New Application**.
+
+   ![Bước 1: Applications, New Application](anh-wso2/w01-ung-dung.png)
+
+2. Chọn **Traditional Web Application**.
+
+   ![Bước 2: chọn Traditional Web Application](anh-wso2/w02-chon-loai.png)
+
+3. Điền **Name** (chỉ chữ không dấu, số, dấu cách, `-`, `_`, `.`; ví dụ `Hoc Vien LMS`), giữ **OpenID Connect**, nhập địa chỉ quay về của trang học viên `https://hocvien.example.vn/api/auth/sso/callback` rồi bấm dấu **+**, bấm **Create**.
+
+   ![Bước 3: tên, giao thức, địa chỉ quay về, Create](anh-wso2/w03-tao-ung-dung.png)
+
+4. Sang thẻ **Protocol**. Chép **Client ID** (1) và **Client secret** (2) để điền vào `.env` ở bước 8. Giữ ô **Code** (3) được chọn.
+
+   ![Bước 4: Client ID, Client secret, Code](anh-wso2/w04-client-id.png)
+
+5. Trong **Authorized redirect URLs** (1), thêm đủ bốn địa chỉ, mỗi địa chỉ bấm **+** một lần (WSO2 tự gộp thành một biểu thức `regexp=(...)`):
+   - `https://hocvien.example.vn/api/auth/sso/callback`: quay về trang học viên sau khi đăng nhập
+   - `https://hocvien.example.vn/`: quay về trang học viên sau khi đăng xuất
+   - `https://quantri.example.vn/api/auth/sso/callback`: quay về trang quản trị sau khi đăng nhập
+   - `https://quantri.example.vn/login`: quay về trang quản trị sau khi đăng xuất
+
+   Ở mục **PKCE**, tích **Mandatory** (2).
+
+   ![Bước 5: bốn địa chỉ quay về, PKCE bắt buộc](anh-wso2/w05-dia-chi-quay-ve.png)
+
+6. Kéo xuống **Logout URLs**, điền **Back channel logout URL** (1) là `https://hocvien.example.vn/api/auth/sso/backchannel-logout`, bấm **Update** (2). Máy WSO2 phải gọi được địa chỉ này (nếu WSO2 nằm trong mạng nội bộ và không ra được Internet, có thể dùng địa chỉ nội bộ tới Nginx hoặc API, ví dụ `http://<máy LMS>:4000/auth/sso/backchannel-logout` khi cổng 4000 chỉ mở cho máy WSO2).
+
+   ![Bước 6: Back channel logout URL, Update](anh-wso2/w06-dang-xuat-kenh-sau.png)
+
+7. Thẻ **User Attributes**: tích **Email** (1) và **Profile** (2), kiểm tra ô phạm vi hiện `openid email profile` (3), bấm **Update** ở cuối trang. LMS cần email, trạng thái xác minh email, họ và tên.
+
+   ![Bước 7: thuộc tính Email, Profile](anh-wso2/w07-thuoc-tinh.png)
+
+8. Thẻ **Advanced**: tích **Skip login consent** (1) và **Skip logout consent** (2), bấm **Update** (3). LMS là ứng dụng của chính đơn vị nên không cần hỏi người dùng đồng ý chia sẻ thông tin. Nếu để hỏi, WSO2 chỉ gửi những thuộc tính người dùng đã đồng ý ở lần đầu: khi thử, thiếu bước này thì WSO2 không gửi `email_verified` và họ tên.
+
+   ![Bước 8: bỏ hỏi đồng ý khi đăng nhập, đăng xuất](anh-wso2/w08-nang-cao.png)
+
+9. Thẻ **Info**: chép **Issuer** (1), dạng `https://<máy WSO2>/oauth2/token`. **Discovery** (2) là địa chỉ LMS đọc cấu hình, bằng Issuer thêm `/.well-known/openid-configuration`.
+
+   ![Bước 9: Issuer, Discovery](anh-wso2/w09-thong-tin.png)
+
+Người dùng trong WSO2 cần có email; tài khoản quản trị WSO2 tạo nên đánh dấu email đã xác minh (SCIM: `urn:scim:wso2:schema` → `emailVerified: true`), hoặc đặt `OIDC_TRUST_EMAIL=on` ở dưới.
+
+### Cấu hình LMS
+
+Thêm vào `.env`:
+
+```env
+OIDC_ISSUER=https://sso.donvi.vn/oauth2/token     # Issuer ở bước 9
+OIDC_CLIENT_ID=...                                # bước 4
+OIDC_CLIENT_SECRET=...                            # bước 4
+OIDC_LABEL=Đăng nhập bằng tài khoản WSO2          # chữ trên nút
+ADMIN_ORIGIN=https://quantri.example.vn           # địa chỉ trang quản trị, khớp địa chỉ ở bước 5
+# Tùy chọn:
+# OIDC_JIT=off               chỉ cho tài khoản đã có trên LMS đăng nhập SSO, không tự tạo
+# OIDC_TRUST_EMAIL=on        tin email WSO2 gửi dù không có email_verified (người dùng do quản trị WSO2 tạo)
+# OIDC_MFA_AMR=TOTP,EmailOTP coi các cách đăng nhập này bên WSO2 là đã qua xác thực hai lớp
+# OIDC_SINGLE_LOGOUT=off     đăng xuất LMS không đăng xuất WSO2
+# OIDC_DEBUG=on              ghi tên các claim WSO2 gửi vào log API (không ghi giá trị), để dò cấu hình
+```
+
+Rồi `docker compose up -d api` (API đọc cấu hình lúc khởi động). Khi `NODE_ENV=production`, API dừng lúc khởi động nếu `OIDC_ISSUER` không phải https, thiếu Client ID, Client secret quá ngắn hoặc `ADMIN_ORIGIN` không phải https.
+
+WSO2 dùng chứng chỉ tự ký hoặc CA nội bộ: chép chứng chỉ CA vào máy LMS (ví dụ `deploy/tls/ca-noi-bo.pem`), gắn vào container `api` và đặt `NODE_EXTRA_CA_CERTS=/certs/ca-noi-bo.pem`. Không tắt kiểm tra chứng chỉ. Chứng chỉ mặc định đi kèm WSO2 7.1.0 đã hết hạn từ 08/01/2026, cần thay bằng chứng chỉ của đơn vị trước khi dùng.
+
+### Kiểm tra
+
+1. Trang `https://hocvien.example.vn/login` có nút **Đăng nhập bằng tài khoản WSO2**. Bấm, đăng nhập WSO2, quay về **Học của tôi**.
+2. Trang **Tài khoản và bảo mật** có ô **Đăng nhập một lần**.
+3. Bấm **Đăng xuất**: trình duyệt sang WSO2 rồi về trang chủ; bấm lại nút SSO thì WSO2 hỏi mật khẩu.
+4. Trang quản trị: nhân viên đã có vai trò bấm nút SSO và vào được; tài khoản học viên bị báo không vào được trang quản trị.
+5. Đăng nhập LMS bằng SSO, rồi kết thúc phiên WSO2 của người đó ở nơi khác: đăng xuất ở một ứng dụng khác dùng chung WSO2, hoặc quản trị WSO2 thu hồi phiên (API `DELETE https://<máy WSO2>/api/users/v1/<mã người dùng>/sessions`, cách đã dùng khi thử). Tải lại trang LMS thì đã bị đăng xuất.
+
+Lỗi thường gặp (trang đăng nhập hiện câu báo, log API ghi lý do):
+
+- *Máy chủ đăng nhập một lần đang không trả lời đúng*: sai `OIDC_ISSUER`, Client secret, địa chỉ quay về chưa khai ở bước 5, hoặc API không tin chứng chỉ của WSO2.
+- *Tài khoản đăng nhập một lần chưa có email đã xác minh*: WSO2 không gửi email hoặc `email_verified`. Kiểm tra bước 7, 8, hoặc đặt `OIDC_TRUST_EMAIL=on`.
+- *Email này đã gắn với một tài khoản đăng nhập một lần khác*: email bên WSO2 đã chuyển cho người khác. Quản trị LMS vào **Người dùng**, bấm **Gỡ** cạnh chữ **đăng nhập SSO** của tài khoản đó.
+
+Thử tự động: `apps/api/scripts/sso-smoke.mjs` chạy cả luồng với một máy đăng nhập giả lập (chạy trong CI, 56 bước).
+
 ## 10. VNPay thật
 
 1. Ký hợp đồng với VNPay để nhận mã TMN (`vnp_TmnCode`) và khóa bí mật (`vnp_HashSecret`) cho môi trường sandbox, rồi cho môi trường thật.
@@ -437,6 +535,7 @@ Trước khi mở bán, thử tải bằng k6 trên máy Dell với số ngườ
 16. Tạo một mã giảm giá và một combo ở trang quản trị; trang khóa học hiện gợi ý combo; thêm hai khóa vào giỏ, thanh toán cả giỏ với mã giảm. **Báo cáo doanh thu** hiện đơn đó, tổng theo khóa bằng tổng theo ngày.
 17. Từ một máy ngoài mạng nội bộ, `https://kho.example.vn/lms/` không có chữ ký trả 403 (nếu đã bật tên miền kho). Trong mạng nội bộ, tải một video từ Thư viện video: nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
 18. Nếu nối thư viện số: mục **Thư viện số** báo **Đang hoạt động**; giảng viên gắn một tài liệu vào bài, xuất bản; học viên bấm **Mở** thì tài liệu mở trên thư viện (mục 11a).
+19. Nếu bật đăng nhập một lần: làm các bước Kiểm tra ở mục 9a.
 
 ## 15. Chưa có trong mã
 
