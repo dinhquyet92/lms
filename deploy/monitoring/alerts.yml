@@ -30,7 +30,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: Kho file không đọc được
-          description: Video, gói SCORM, tài liệu không mở được. Kiểm tra UniMinIO hoặc ổ đĩa chứa kho file.
+          description: Video, gói SCORM, tài liệu không mở được. Kiểm tra dịch vụ seaweedfs (docker compose ps, docker compose logs seaweedfs), ổ đĩa chứa kho, hoặc kho S3 đang dùng.
       - alert: LmsWorkerKhongChay
         expr: lms_up{component="worker"} == 0
         for: 5m

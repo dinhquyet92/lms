@@ -61,3 +61,4 @@ let f; for (let i = 0; i < 30; i++) { f = (await gv.get(`/admin/media/${st3.body
 ok(f.status === 'FAILED' && !/\/tmp|\/var/.test(f.error), 'tệp giả video: lỗi gọn, không lộ đường dẫn', f);
 
 console.log(`Kết quả: ${pass} đạt, ${fail} lỗi`);
+process.exit(fail ? 1 : 0);

@@ -10,7 +10,7 @@ const PROD: Record<string, string> = {
   ...BASE, DEPLOY_ENV: 'production', VNPAY_MODE: 'production', VNPAY_PAY_URL: 'https://pay.vnpay.vn/vpcpay.html', VNPAY_API_URL: 'https://merchant.vnpay.vn/merchant_webapi/api/transaction',
   INVOICE_PROVIDER: 'none', EMAIL_DRIVER: 'smtp',
 };
-const KEYS = ['NODE_ENV', 'DEPLOY_ENV', 'DEMO_MODE', 'VNPAY_MODE', 'VNPAY_PAY_URL', 'VNPAY_API_URL', 'INVOICE_PROVIDER', 'EMAIL_DRIVER', 'STAFF_MFA', 'VNPAY_HASH_SECRET', 'MEDIA_SIGNING_SECRET', 'MEDIA_MASTER_KEY', 'WEB_ORIGIN', 'CONTENT_ORIGIN'];
+const KEYS = ['NODE_ENV', 'DEPLOY_ENV', 'DEMO_MODE', 'VNPAY_MODE', 'VNPAY_PAY_URL', 'VNPAY_API_URL', 'INVOICE_PROVIDER', 'EMAIL_DRIVER', 'STAFF_MFA', 'VNPAY_HASH_SECRET', 'MEDIA_SIGNING_SECRET', 'MEDIA_MASTER_KEY', 'WEB_ORIGIN', 'CONTENT_ORIGIN', 'STORAGE_DRIVER', 'S3_ACCESS_KEY', 'S3_SECRET_KEY', 'S3_PUBLIC_ENDPOINT', 'S3_ENDPOINT', 'MEDIA_SEGMENTS'];
 let saved: Record<string, string | undefined>;
 const withEnv = (env: Record<string, string>) => { for (const k of KEYS) delete process.env[k]; Object.assign(process.env, env); return runtimeConfigProblems(); };
 
@@ -33,6 +33,15 @@ describe('cấu hình chạy thật', () => {
     expect(withEnv({ ...BASE, DEPLOY_ENV: 'demo', VNPAY_MODE: 'mock', DEMO_MODE: 'on', CONTENT_ORIGIN: 'https://hocvien.example.vn' }).join()).toMatch(/CONTENT_ORIGIN phải là tên miền khác/);
   });
   it('máy lập trình không kiểm tra', () => expect(withEnv({ NODE_ENV: 'development' })).toEqual([]));
+  it('kho S3 (SeaweedFS) cần khóa, địa chỉ công khai của kho phải là https', () => {
+    const S3 = { ...PROD, STORAGE_DRIVER: 's3', S3_ACCESS_KEY: 'k'.repeat(24), S3_SECRET_KEY: 's'.repeat(64) };
+    expect(withEnv(S3)).toEqual([]);
+    expect(withEnv({ ...S3, S3_PUBLIC_ENDPOINT: 'https://kho.example.vn' })).toEqual([]);
+    expect(withEnv({ ...S3, S3_SECRET_KEY: '' }).join()).toMatch(/S3_ACCESS_KEY và S3_SECRET_KEY/);
+    expect(withEnv({ ...S3, S3_PUBLIC_ENDPOINT: 'http://kho.example.vn' }).join()).toMatch(/S3_PUBLIC_ENDPOINT phải là/);
+    expect(withEnv({ ...S3, S3_ENDPOINT: 'http://seaweedfs:8333', MEDIA_SEGMENTS: 'signed' }).join()).toMatch(/MEDIA_SEGMENTS=signed cần S3_PUBLIC_ENDPOINT/);
+    expect(withEnv({ ...S3, S3_ENDPOINT: 'http://seaweedfs:8333', MEDIA_SEGMENTS: 'signed', S3_PUBLIC_ENDPOINT: 'https://kho.example.vn' })).toEqual([]);
+  });
 });
 
 describe('tên miền vào (X-LMS-Edge) và bước xác thực hai lớp', () => {

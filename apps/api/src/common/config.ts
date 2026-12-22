@@ -110,6 +110,13 @@ export function runtimeConfigProblems(): string[] {
   const wk = process.env.BANK_WEBHOOK_KEY;
   if (wk !== undefined && wk !== '' && (wk.length < 32 || /change|example|mau/i.test(wk))) problems.push('BANK_WEBHOOK_KEY phải dài từ 32 ký tự (khóa ngẫu nhiên đặt giống trong SePay), hoặc để trống nếu chưa dùng');
   if (process.env.MEDIA_SEGMENTS === 'signed' && process.env.STORAGE_DRIVER !== 's3') problems.push('MEDIA_SEGMENTS=signed chỉ dùng được với STORAGE_DRIVER=s3');
+  if (process.env.STORAGE_DRIVER === 's3') {
+    if (!process.env.S3_ACCESS_KEY || !process.env.S3_SECRET_KEY) problems.push('STORAGE_DRIVER=s3 cần S3_ACCESS_KEY và S3_SECRET_KEY (khóa của kho SeaweedFS hoặc kho S3 đang dùng)');
+    const pub = process.env.S3_PUBLIC_ENDPOINT;
+    if (pub && !pub.startsWith('https://')) problems.push('S3_PUBLIC_ENDPOINT phải là địa chỉ https:// của kho (ví dụ https://kho.tenmien.vn, deploy/nginx/kho.conf)');
+    const reachable = !!pub || (process.env.S3_ENDPOINT ?? '') === '' || (process.env.S3_ENDPOINT ?? '').startsWith('https://');
+    if (process.env.MEDIA_SEGMENTS === 'signed' && !reachable) problems.push('MEDIA_SEGMENTS=signed cần S3_PUBLIC_ENDPOINT: trình duyệt học viên không đi tới được kho nội bộ ' + process.env.S3_ENDPOINT);
+  }
   if (process.env.MEDIA_CDN_BASE && !process.env.MEDIA_CDN_BASE.startsWith('https://')) problems.push('MEDIA_CDN_BASE phải là địa chỉ https:// của CDN đứng trước kho video');
   if (env === 'production' && process.env.OPENAPI === 'on') problems.push('OPENAPI=on không dùng khi DEPLOY_ENV=production (tài liệu API chỉ mở ở máy thử)');
   problems.push(...oidcConfigProblems(true));

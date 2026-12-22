@@ -67,7 +67,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 **Kỹ thuật**
 - Một dịch vụ cấp quyền học (`EnrollmentService`) cho mọi nguồn, cấp lũy đẳng.
 - Transactional outbox: sự kiện ghi cùng giao dịch, worker đẩy sang BullMQ (`FOR UPDATE SKIP LOCKED`), mỗi bộ xử lý chạy đúng một lần (`ProcessedEvent`). Việc lỗi hết số lần thử vào hàng chờ lỗi, quản trị chạy lại được; việc kẹt tự phát lại; trang quản trị báo khi worker không chạy.
-- Adapter cho dịch vụ bên ngoài: cổng thanh toán, email (hộp thư mô phỏng hoặc SMTP), kho file (thư mục hoặc S3: UniMinIO, SeaweedFS, Garage), hóa đơn điện tử.
+- Adapter cho dịch vụ bên ngoài: cổng thanh toán, email (hộp thư mô phỏng hoặc SMTP), kho file (thư mục, hoặc S3: SeaweedFS khi chạy thật, UniMinIO, AWS S3), hóa đơn điện tử.
 - Phiên lưu ở máy chủ (cookie httpOnly `__Host-` chỉ chứa token ngẫu nhiên, DB lưu băm), tối đa 3 thiết bị, mật khẩu Argon2id (chặn mật khẩu phổ biến), phân quyền theo vai trò, chống CSRF bằng header tùy biến cộng SameSite, giới hạn tần suất theo tài khoản (bộ đếm trong Valkey), khóa đăng nhập 15 phút sau 10 lần sai, helmet, kiểm tra dữ liệu đầu vào.
 - Xác thực hai lớp TOTP cho nhân viên (bắt buộc khi chạy thật, phiên 12 giờ), xác minh email trước khi đăng nhập (trang đăng ký không lộ email nào đã có tài khoản), quên và đổi mật khẩu (đăng xuất các thiết bị khác).
 - Luồng tiền: mỗi người một đơn chờ cho một khóa, đơn trả trùng được đánh dấu để hoàn; chuyển khoản cần số tiền, mã giao dịch ngân hàng và hai người (ghi nhận, duyệt), không tự xác nhận đơn của mình; mã giảm giá giới hạn lượt theo người; tra cứu VNPay kiểm chữ ký phản hồi; hóa đơn có dòng chiết khấu, thuế suất, hủy khi hoàn tiền.
@@ -169,7 +169,7 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 
 - **VNPay**: mặc định `VNPAY_MODE=mock`, trang `/mock-vnpay` đóng vai cổng: nhận URL có chữ ký, gọi IPN về API bằng HTTP với tham số ký thật, rồi chuyển về Return URL. Đối soát dùng sổ giao dịch giả lập. Có mã TMN và Hash Secret sandbox thì đặt `VNPAY_MODE=sandbox` (đối soát gọi API querydr thật) cùng `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, và đăng ký IPN URL `https://<tên miền>/api/payments/vnpay/ipn` với VNPay.
 - **Email**: `EMAIL_DRIVER=mailbox` ghi vào bảng `OutgoingEmail`, xem ở back-office mục Hộp thư mô phỏng. Đặt `smtp` cùng các biến `SMTP_*` để gửi thật.
-- **Kho file**: `STORAGE_DRIVER=local` lưu ở `storage/`. Đặt `s3` cùng `S3_*` để dùng UniMinIO (demo trên máy Dell), SeaweedFS hoặc Garage (khi chạy thật).
+- **Kho file**: chạy bằng pnpm thì lưu ở thư mục `storage/`. Docker compose dùng SeaweedFS (dịch vụ `seaweedfs`) làm kho mặc định khi chạy thật. Đặt `STORAGE_DRIVER=s3` cùng `S3_*` để dùng kho S3 khác (UniMinIO cho demo trên máy Dell, AWS S3). Hướng dẫn cài đặt, mục 5.
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
 - **Tài khoản ngân hàng** trên mã VietQR là số mẫu. Webhook SePay đã thử theo định dạng SePay công bố, chưa thử với SePay thật.
 

@@ -19,8 +19,19 @@ const ALLOWED = ['.mp4', '.mov', '.mkv', '.webm', '.m4v'];
 const MIME: Record<string, string> = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.webm': 'video/webm' };
 /** Một lần PUT lên kho S3 tối đa 5 GB. */
 export const DIRECT_MAX_BYTES = 5 * 1024 * 1024 * 1024;
-/** Tải thẳng lên kho: bật mặc định khi dùng kho S3 (tắt bằng MEDIA_DIRECT_UPLOAD=off). */
-export const directUpload = () => !!storage().signedPutUrl && process.env.MEDIA_DIRECT_UPLOAD !== 'off';
+/**
+ * Tải thẳng lên kho S3. MEDIA_DIRECT_UPLOAD=on: luôn bật; off: luôn gửi qua API. Trống: bật khi trình duyệt
+ * đi tới được kho (có S3_PUBLIC_ENDPOINT, hoặc S3_ENDPOINT là https://, hoặc trống là AWS S3). SeaweedFS trong
+ * docker compose ở http://seaweedfs:8333 chỉ trong mạng Docker, nên chưa có tên miền kho thì gửi qua API.
+ */
+export const directUpload = () => {
+  if (!storage().signedPutUrl) return false;
+  const v = process.env.MEDIA_DIRECT_UPLOAD;
+  if (v === 'off') return false;
+  if (v === 'on') return true;
+  const endpoint = process.env.S3_ENDPOINT ?? '';
+  return !!process.env.S3_PUBLIC_ENDPOINT || endpoint === '' || endpoint.startsWith('https://');
+};
 
 class DirectUploadDto {
   @IsString() @MinLength(1) @MaxLength(200) filename: string;

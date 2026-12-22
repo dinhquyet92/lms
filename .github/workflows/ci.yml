@@ -1,5 +1,6 @@
 # Kiểm thử tự động cho mỗi lần đẩy lên main và mỗi pull request:
-#  - test: dựng ba ứng dụng, kiểm thử đơn vị, chạy API và worker thật trên PostgreSQL 17 và 18, chạy bộ kiểm thử đầu-cuối
+#  - test: dựng ba ứng dụng, kiểm thử đơn vị, chạy API và worker thật trên PostgreSQL 17 và 18, chạy bộ kiểm thử đầu-cuối;
+#    thêm một lượt với kho file SeaweedFS (kho mặc định khi chạy thật) thay cho thư mục
 #  - images: dựng bốn image Docker (api, worker, web, admin) trên Node 24, mở thử từng image xem có báo khỏe
 name: CI
 
@@ -18,13 +19,16 @@ permissions:
 
 jobs:
   test:
-    name: Kiểm thử (PostgreSQL ${{ matrix.postgres }})
+    name: Kiểm thử (PostgreSQL ${{ matrix.postgres }}, kho ${{ matrix.storage }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         postgres: ['17', '18']
+        storage: [local]
+        include:
+          - { postgres: '17', storage: seaweedfs }
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -47,6 +51,14 @@ jobs:
       - name: Cài ffmpeg (chuyển mã video), phông chứng chỉ, psql
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core postgresql-client
       - run: pnpm install --frozen-lockfile
+      - name: Chạy SeaweedFS (bản dùng trong docker-compose.yml)
+        if: matrix.storage == 'seaweedfs'
+        run: |
+          docker run -d --name seaweedfs -p 127.0.0.1:8333:8333 \
+            -e AWS_ACCESS_KEY_ID=ci-kho-0123456789ab -e AWS_SECRET_ACCESS_KEY=ci-kho-bi-mat-0123456789abcdef0123456789 \
+            chrislusf/seaweedfs:4.59 server -ip=127.0.0.1 -s3 -s3.port=8333 -s3.ip.bind=0.0.0.0 -s3.port.iceberg=0 -master.telemetry=false
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8333/healthz && break; sleep 2; done
+          curl -sf http://127.0.0.1:8333/healthz || { docker logs seaweedfs; exit 1; }
       - name: Tạo .env cho API (khóa sinh ngẫu nhiên mỗi lần chạy)
         working-directory: apps/api
         run: |
@@ -95,12 +107,27 @@ jobs:
           ADMIN_ORIGIN=http://localhost:3001
           LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server
           ENV
+          if [ "${{ matrix.storage }}" = seaweedfs ]; then
+            sed -i 's/^STORAGE_DRIVER=local$/STORAGE_DRIVER=s3/' .env
+            cat >> .env <<ENV
+          S3_ENDPOINT=http://127.0.0.1:8333
+          S3_ACCESS_KEY=ci-kho-0123456789ab
+          S3_SECRET_KEY=ci-kho-bi-mat-0123456789abcdef0123456789
+          MEDIA_DIRECT_UPLOAD=on
+          ENV
+          fi
       - name: Dựng (Prisma client, API, web, admin)
         run: |
           pnpm --filter @lms/api exec prisma generate
           pnpm -r build
       - name: Kiểm thử đơn vị
         run: pnpm test
+      - name: Tạo bucket và CORS trên SeaweedFS
+        if: matrix.storage == 'seaweedfs'
+        working-directory: apps/api
+        run: |
+          set -a; . ./.env; set +a
+          node scripts/s3-init.mjs http://localhost:3001
       - name: Tạo bảng và nạp dữ liệu mẫu
         working-directory: apps/api
         run: pnpm exec prisma migrate deploy && pnpm exec prisma db seed
@@ -121,6 +148,12 @@ jobs:
         run: |
           set -a; . ./.env; set +a
           node scripts/sso-smoke.mjs
+      - name: Tải video thẳng lên kho SeaweedFS
+        if: matrix.storage == 'seaweedfs'
+        working-directory: apps/api
+        run: |
+          set -a; . ./.env; set +a
+          node scripts/s3-direct-upload.mjs
       - name: Số đo Prometheus trả được
         run: curl -sf http://127.0.0.1:4000/metrics | grep -E '^lms_up\{component="database"\} 1$'
       - name: Lỗ hổng thư viện (chỉ báo, không chặn)
@@ -130,7 +163,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-postgres-${{ matrix.postgres }}
+          name: logs-postgres-${{ matrix.postgres }}-${{ matrix.storage }}
           path: |
             apps/api/api.log
             apps/api/worker.log

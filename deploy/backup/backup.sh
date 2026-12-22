@@ -16,7 +16,12 @@ cd "${LMS_DIR:-$(dirname "$0")/../..}"   # thư mục có docker-compose.yml
 : "${BACKUP_PASSPHRASE:?Cần BACKUP_PASSPHRASE: mật khẩu mã hóa bản sao lưu, cất ở nơi khác ngoài máy chủ}"
 BACKUP_DIR=${BACKUP_DIR:-/var/backups/lms}
 RETENTION_DAYS=${RETENTION_DAYS:-14}
-BACKUP_STORAGE=${BACKUP_STORAGE:-volume}   # volume | dir | none
+# Đọc một biến trong .env của LMS (không chạy cả tệp)
+envv() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -n1 | sed 's/^"\(.*\)"$/\1/'; }
+# s3 (SeaweedFS, mặc định của docker compose) | volume (kho thư mục, STORAGE_DRIVER=local) | dir | none
+if [ -z "${BACKUP_STORAGE:-}" ]; then
+  if [ "$(envv STORAGE_DRIVER)" = local ]; then BACKUP_STORAGE=volume; else BACKUP_STORAGE=s3; fi
+fi
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT="$BACKUP_DIR/$STAMP"
 
@@ -41,12 +46,32 @@ log "2/5 Kho file ($BACKUP_STORAGE)"
 case "$BACKUP_STORAGE" in
   volume) docker compose exec -T api tar -C /data/storage -cf - . > "$OUT/storage.tar" ;;
   dir) tar -C "${BACKUP_STORAGE_DIR:?Cần BACKUP_STORAGE_DIR}" -cf "$OUT/storage.tar" . ;;
-  none) log "   Bỏ qua: kho file là S3 (UniMinIO), sao lưu bằng nhân bản bucket, xem README" ;;
-  *) fail "BACKUP_STORAGE phải là volume, dir hoặc none" ;;
+  s3)
+    # Chép bucket ra ngoài máy bằng rclone: hien-tai/ giống bucket, tệp bị xóa hay ghi đè chuyển vào da-doi/<giờ>/
+    T=${BACKUP_S3_TARGET:?Cần BACKUP_S3_TARGET: nơi rclone chép bucket kho file ra ngoài máy, xem README}
+    export RCLONE_CONFIG_LMSKHO_TYPE=s3 RCLONE_CONFIG_LMSKHO_PROVIDER=${BACKUP_S3_PROVIDER:-SeaweedFS}
+    export RCLONE_CONFIG_LMSKHO_ENDPOINT=${BACKUP_S3_ENDPOINT:-http://127.0.0.1:8333}
+    RCLONE_CONFIG_LMSKHO_ACCESS_KEY_ID=${BACKUP_S3_ACCESS_KEY:-$(envv S3_ACCESS_KEY)}
+    RCLONE_CONFIG_LMSKHO_SECRET_ACCESS_KEY=${BACKUP_S3_SECRET_KEY:-$(envv S3_SECRET_KEY)}
+    export RCLONE_CONFIG_LMSKHO_ACCESS_KEY_ID RCLONE_CONFIG_LMSKHO_SECRET_ACCESS_KEY
+    [ -n "$RCLONE_CONFIG_LMSKHO_ACCESS_KEY_ID" ] || fail "không đọc được S3_ACCESS_KEY trong .env (đặt BACKUP_S3_ACCESS_KEY)"
+    BUCKET=${BACKUP_S3_BUCKET:-$(envv S3_BUCKET)}; BUCKET=${BUCKET:-lms}
+    rclone sync "lmskho:$BUCKET" "$T/hien-tai" --backup-dir "$T/da-doi/$STAMP" --fast-list
+    # Danh sách tệp đọc từ bản ngoài máy: restore-test.sh đối chiếu với video trong CSDL
+    rclone lsf -R --files-only "$T/hien-tai" > "$OUT/storage-index.txt"
+    log "   Bản ngoài máy có $(wc -l < "$OUT/storage-index.txt") tệp"
+    CUTOFF=$(date -u -d "-${BACKUP_S3_KEEP_DAYS:-30} days" +%Y%m%dT%H%M%SZ)
+    { rclone lsf --dirs-only "$T/da-doi" 2>/dev/null || true; } | while read -r d; do
+      d=${d%/}
+      case "$d" in 20*Z) if [[ "$d" < "$CUTOFF" ]]; then rclone purge "$T/da-doi/$d"; fi ;; esac
+    done
+    ;;
+  none) log "   Bỏ qua: kho file sao lưu bằng cách khác (nhân bản bucket), xem README" ;;
+  *) fail "BACKUP_STORAGE phải là s3, volume, dir hoặc none" ;;
 esac
 
 log "3/5 Mã hóa (AES-256, khóa dẫn từ BACKUP_PASSPHRASE)"
-for f in "$OUT"/db.dump "$OUT"/storage.tar; do
+for f in "$OUT"/db.dump "$OUT"/storage.tar "$OUT"/storage-index.txt; do
   [ -f "$f" ] || continue
   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE -in "$f" -out "$f.enc"
   rm -f "$f"

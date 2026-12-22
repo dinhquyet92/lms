@@ -10,7 +10,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 /**
  * Kho file đứng sau một giao diện chung (thiết kế: "mọi nhà cung cấp bên ngoài đứng sau adapter").
  * - local: thư mục trên máy (demo trên môi trường cloud)
- * - s3: mọi kho chuẩn S3: UniMinIO cho demo trên máy Dell, SeaweedFS hoặc Garage khi chạy thật
+ * - s3: mọi kho chuẩn S3. Chạy thật: SeaweedFS (dịch vụ seaweedfs trong docker-compose.yml);
+ *   kho S3 khác vẫn dùng được: UniMinIO cho demo trên máy Dell, AWS S3
  */
 export interface Storage {
   readonly driver: string;
@@ -75,9 +76,9 @@ export class S3Storage implements Storage {
   constructor() {
     this.bucket = process.env.S3_BUCKET ?? 'lms';
     const opts = (endpoint?: string) => ({
-      endpoint, // ví dụ http://unifminio.local:9000
+      endpoint, // ví dụ http://seaweedfs:8333 trong docker compose
       region: process.env.S3_REGION ?? 'us-east-1',
-      forcePathStyle: true, // MinIO, SeaweedFS, Garage dùng kiểu đường dẫn
+      forcePathStyle: true, // SeaweedFS, MinIO dùng kiểu đường dẫn: http://kho/lms/<khóa>
       credentials: { accessKeyId: process.env.S3_ACCESS_KEY ?? '', secretAccessKey: process.env.S3_SECRET_KEY ?? '' },
     });
     this.s3 = new S3Client(opts(process.env.S3_ENDPOINT));

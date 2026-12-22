@@ -2,7 +2,7 @@
 
 Cập nhật 22/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
 
-> Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) được dựng và chạy thử trên Node 24 (22/12/2026), và CI trên GitHub Actions dựng lại chúng ở mỗi lần đẩy mã. Image `api` có ffmpeg chỉ dựng được ở nơi tải được gói Debian (CI có, máy thử của Claude không). Sao lưu, giám sát và cảnh báo mới chạy thử trên máy thử, chưa chạy trên máy Dell. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
+> Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) được dựng và chạy thử trên Node 24 (22/12/2026), và CI trên GitHub Actions dựng lại chúng ở mỗi lần đẩy mã. Image `api` có ffmpeg chỉ dựng được ở nơi tải được gói Debian (CI có, máy thử của Claude không). Kho file SeaweedFS 4.59 (mặc định từ 22/12/2026) đã chạy thử với toàn bộ kiểm thử đầu-cuối, tải thẳng qua Nginx và sao lưu trên máy thử. Sao lưu, giám sát và cảnh báo mới chạy thử trên máy thử, chưa chạy trên máy Dell. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
 
 ## 1. Thành phần
 
@@ -14,7 +14,7 @@ Cập nhật 22/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô 
 | `admin` | Back-office (Next.js) | 3001 |
 | PostgreSQL 17 hoặc 18 (16 vẫn chạy) | Dữ liệu chính | 5432 |
 | Valkey 8 hoặc Redis 7 | Hàng đợi BullMQ, nhịp tiến độ xem video | 6379 |
-| Kho file | Video gốc, HLS đã mã hóa, chứng chỉ PDF: thư mục trên đĩa hoặc S3 (UniMinIO, SeaweedFS, Garage, AWS S3) | |
+| `seaweedfs` | Kho file mặc định: video gốc, HLS đã mã hóa, gói SCORM, bài nộp, chứng chỉ PDF. Thay được bằng thư mục trên đĩa hoặc kho S3 khác (mục 5) | 8333 (trên máy chủ chỉ 127.0.0.1) |
 | Nginx | HTTPS, hai tên miền, chặn back-office với Internet | 80, 443 |
 | Prometheus, Alertmanager, Grafana (tùy chọn) | Số đo, cảnh báo, bảng theo dõi (mục 13a) | 9090, 9093, 3002 trên 127.0.0.1 |
 
@@ -35,7 +35,7 @@ cd /opt/lms
 cp apps/api/.env.example .env
 ```
 
-Cấu hình tối thiểu cho một máy chạy cả bộ: 4 vCPU, 8 GB RAM. Chuyển mã video dùng nhiều CPU nhất, worker chạy mỗi lần một video.
+Cấu hình tối thiểu cho một máy chạy cả bộ: 4 vCPU, 8 GB RAM. Chuyển mã video dùng nhiều CPU nhất, worker chạy mỗi lần một video. Kho file SeaweedFS ghi vào thư mục của Docker (volume `seaweeddata`), nên đặt thư mục Docker (`/var/lib/docker`) trên ổ đủ chứa video gốc và bản HLS.
 
 Nếu không dùng Docker, máy cần: Node 24, pnpm 10, ffmpeg, phông DejaVu (`fonts-dejavu-core`). Cách chạy giống mục "Chạy trên máy" trong README, với `NODE_ENV=production` cho API và worker.
 
@@ -60,6 +60,7 @@ openssl rand -hex 32
 | `VNPAY_MODE` | `sandbox` khi thử với VNPay, `production` khi bán thật |
 | `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` | Do VNPay cấp |
 | `ADMIN_URL` | `https://quantri.example.vn` (nút "Trang quản trị" trên trang học viên) |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Khóa của kho file SeaweedFS: `openssl rand -hex 12` và `openssl rand -hex 32` (mục 5). Dịch vụ `seaweedfs` dùng chung khóa này |
 | `CONTENT_ORIGIN` | `https://noidung.example.vn`. Miền phục vụ gói SCORM, cmi5 và kho xAPI. Phải là `https://` và khác tên miền của `WEB_ORIGIN`, vì mã trong gói do bên ngoài soạn. Áp dụng cả với máy demo. Nên dùng một tên miền gốc khác hẳn (ví dụ `noidung-lms.vn`) để mã trong gói không đặt được cookie cho trang học |
 
 Kiểm tra theo `DEPLOY_ENV` lúc khởi động:
@@ -73,7 +74,7 @@ Kiểm tra theo `DEPLOY_ENV` lúc khởi động:
 | `STAFF_MFA` | mặc định `optional` khi bật `DEMO_MODE`, ngược lại `required` | `required` | `required` (không nhận `optional`) |
 | `TRANSFER_APPROVAL` | `two-person` (mặc định) hoặc `single` | như demo | chỉ `two-person`: một người ghi nhận tiền chuyển khoản, một người khác duyệt |
 
-Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, `WEB_ORIGIN` không phải `https://`, hoặc `CONTENT_ORIGIN` không phải `https://` hay trùng tên miền với `WEB_ORIGIN`. Log ghi rõ khóa nào sai.
+Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng ngay lúc khởi động nếu: thiếu một khóa ở trên, khóa còn là giá trị mẫu hoặc quá ngắn, chưa đặt `VNPAY_MODE`, dùng `VNPAY_MODE=mock` mà không bật `DEMO_MODE`, `WEB_ORIGIN` không phải `https://`, `CONTENT_ORIGIN` không phải `https://` hay trùng tên miền với `WEB_ORIGIN`, hoặc kho S3 thiếu `S3_ACCESS_KEY`, `S3_SECRET_KEY`. Log ghi rõ khóa nào sai.
 
 **Cất `MEDIA_MASTER_KEY` ở nơi an toàn, ngoài máy chủ.** Mất khóa này thì mọi video đã chuyển mã không phát được nữa, phải tải lên và chuyển mã lại. Khóa này cũng mã hóa khóa ký của hệ thống (dùng cho LTI và huy hiệu Open Badges); mất nó thì các nền tảng LTI và huy hiệu đã cấp không kiểm tra được chữ ký mới.
 
@@ -88,12 +89,13 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `MAX_SESSIONS` | 3 | Số thiết bị đăng nhập cùng lúc cho một tài khoản |
 | `OPENAPI` | `on` | Đặt `off` để tắt trang tài liệu API `/docs`. `DEPLOY_ENV=production` không nhận `on` |
 | `EMAIL_DRIVER` | `mailbox` | Đặt `smtp` và các biến `SMTP_*` để gửi email thật (mục 9) |
-| `STORAGE_DRIVER` | `local` | `local` (thư mục `STORAGE_DIR`) hoặc `s3` (mục 5) |
+| `STORAGE_DRIVER` | `s3` trong compose, `local` khi chạy bằng pnpm | `s3`: kho chuẩn S3, mặc định SeaweedFS trong compose; `local`: thư mục `STORAGE_DIR` (mục 5) |
+| `S3_ENDPOINT` | `http://seaweedfs:8333` trong compose | Địa chỉ kho S3 mà API, worker gọi. Đổi khi dùng kho khác; trống là AWS S3 |
 | `BANK_NAME`, `BANK_BIN`, `BANK_ACCOUNT_NO`, `BANK_ACCOUNT_NAME` | Tài khoản mẫu | Tài khoản nhận chuyển khoản, in trên mã VietQR. `BANK_BIN` là mã BIN của ngân hàng theo NAPAS |
 | `BANK_IS_SAMPLE` | `true` | Đặt `false` khi dùng tài khoản thật để ẩn dòng cảnh báo "tài khoản mẫu" |
 | `BANK_WEBHOOK_KEY` | Trống | Khóa ngẫu nhiên từ 32 ký tự, đặt giống trong SePay để nhận báo có tiền về và tự ghi nhận đơn chuyển khoản (mục 10a). Trống thì tắt |
-| `S3_PUBLIC_ENDPOINT` | Trống | Địa chỉ kho S3 mà trình duyệt đi tới được, khi khác `S3_ENDPOINT` nội bộ (mục 5) |
-| `MEDIA_DIRECT_UPLOAD` | bật khi kho là S3 | `off` để video vẫn gửi qua API như kho trên đĩa |
+| `S3_PUBLIC_ENDPOINT` | Trống | Địa chỉ `https://` của kho mà trình duyệt đi tới được (tên miền kho, mục 5), khi `S3_ENDPOINT` là địa chỉ nội bộ |
+| `MEDIA_DIRECT_UPLOAD` | bật khi trình duyệt đi tới được kho | Trống: tải video thẳng lên kho khi đã đặt `S3_PUBLIC_ENDPOINT` (hoặc `S3_ENDPOINT` là `https://`), còn không thì gửi qua API. `on` luôn bật, `off` luôn gửi qua API |
 | `MEDIA_SEGMENTS`, `MEDIA_CDN_BASE` | Trống | Cách học viên tải đoạn video: qua API (mặc định), `signed` đọc thẳng từ kho S3 bằng URL có chữ ký, hoặc qua CDN khi đặt `MEDIA_CDN_BASE` (mục 5) |
 | `MAX_VIDEO_HOURS` | 6 | Video dài hơn bị từ chối chuyển mã |
 | `WEB_REVALIDATE_URL`, `REVALIDATE_SECRET` | `http://web:3000/revalidate` trong compose, trống | Trang khóa học và combo được dựng sẵn, tự làm mới sau 5 phút. Đặt `REVALIDATE_SECRET` (chuỗi ngẫu nhiên, dùng chung cho `api` và `web`) để trang đổi ngay khi sửa khóa học, combo |
@@ -129,38 +131,46 @@ Migration đầu tiên chạy `CREATE EXTENSION unaccent` và `CREATE EXTENSION 
 
 ## 5. Kho file
 
-**Thư mục trên đĩa** (`STORAGE_DRIVER=local`): compose gắn volume `storage` vào `/data/storage` cho `api`, `worker`, `migrate`. API và worker phải dùng chung một thư mục, nên nếu chạy trên nhiều máy thì dùng S3.
+Kho file mặc định là **SeaweedFS** (giấy phép Apache 2.0): dịch vụ `seaweedfs` trong `docker-compose.yml`, chạy trên cùng máy, dữ liệu ở volume `seaweeddata`. API và worker gọi kho ở `http://seaweedfs:8333` trong mạng Docker, kiểu đường dẫn (path-style, `http://kho/lms/<tệp>`). Bucket không mở công khai: mọi lần đọc, ghi đều cần khóa, trình duyệt chỉ dùng URL có chữ ký hạn ngắn do API cấp.
 
-**S3** (`STORAGE_DRIVER=s3`):
+**Bước 1. Tạo khóa của kho.** Điền vào hai dòng có sẵn trong `.env`:
 
-```env
-STORAGE_DRIVER=s3
-S3_ENDPOINT=http://<máy UniMinIO hoặc Garage>:9000
-S3_REGION=us-east-1
-S3_BUCKET=lms
-S3_ACCESS_KEY=...
-S3_SECRET_KEY=...
+```bash
+sed -i "s/^S3_ACCESS_KEY=.*/S3_ACCESS_KEY=$(openssl rand -hex 12)/" .env
+sed -i "s/^S3_SECRET_KEY=.*/S3_SECRET_KEY=$(openssl rand -hex 32)/" .env
 ```
 
-Tạo bucket `lms` trước. Mã dùng kiểu đường dẫn (path-style), hợp với MinIO, SeaweedFS và Garage. Bucket không cần mở công khai.
+Dịch vụ `seaweedfs` dùng chung hai khóa này, không cần cấu hình riêng. Thiếu khóa hoặc khóa quá ngắn thì `seaweedfs` dừng ngay (xem `docker compose logs seaweedfs`), vì kho không có khóa thì ai cũng đọc, ghi được. Để trống `STORAGE_DRIVER` và `S3_ENDPOINT` trong `.env`: compose tự đặt `s3` và `http://seaweedfs:8333`. Cất hai khóa cùng chỗ với các khóa bí mật khác.
 
-**Tải video thẳng lên kho.** Với kho S3, trang Thư viện video lấy URL có chữ ký (hạn 2 giờ) rồi trình duyệt gửi file thẳng lên kho, không qua API: tải được video tới 5 GB mà API không phải chứa file tạm. Cần hai việc:
+**Bước 2. Tạo bucket và CORS**, sau `docker compose build` (mục 6):
 
-- `S3_PUBLIC_ENDPOINT`: địa chỉ `https://` của kho mà máy giảng viên đi tới được (ví dụ `https://kho.example.vn` đặt sau Nginx), nếu `S3_ENDPOINT` là địa chỉ nội bộ.
-- Cho phép trang quản trị gọi kho (CORS) trên bucket, ví dụ với MinIO hoặc SeaweedFS dùng `aws s3api put-bucket-cors`:
-
-```json
-{"CORSRules":[{"AllowedOrigins":["https://quantri.example.vn"],"AllowedMethods":["PUT"],"AllowedHeaders":["content-type"],"MaxAgeSeconds":3600}]}
+```bash
+docker compose run --rm migrate node scripts/s3-init.mjs https://quantri.example.vn
 ```
 
-Lượt tải bỏ dở quá 24 giờ được worker tự dọn. Đặt `MEDIA_DIRECT_UPLOAD=off` để quay về cách gửi qua API.
+Kịch bản tạo bucket `lms` (đổi bằng `S3_BUCKET`) nếu chưa có, rồi đặt CORS: tên miền quản trị được `PUT` (giảng viên tải video thẳng lên kho), tên miền học viên (`WEB_ORIGIN`, hoặc đối số thứ hai) được `GET` (đoạn video có chữ ký). Kết quả in từng quy tắc đã lưu. Chạy lại khi đổi tên miền.
+
+**Bước 3 (tùy chọn). Tên miền kho.** Mặc định trình duyệt không đi tới được kho: video gốc gửi qua API (tới 4 GB qua back-office) và đoạn video đọc qua API, mọi thứ khác chạy như nhau. Khi muốn giảng viên tải video thẳng lên kho (tới 5 GB một tệp, API không phải chứa tệp tạm), hoặc học viên đọc đoạn video thẳng từ kho:
+
+1. Trỏ tên miền `kho.example.vn` về máy chủ, đặt chứng chỉ `deploy/tls/kho.crt`, `deploy/tls/kho.key`.
+2. Đổi `kho.example.vn` trong `deploy/nginx/kho.conf`, bỏ dấu `#` ở dòng `kho.conf` của dịch vụ `nginx` trong `docker-compose.yml`. Thêm `kho.example.vn` vào khối `listen 80` của `lms.conf` nếu dùng Let's Encrypt.
+3. Đặt `S3_PUBLIC_ENDPOINT=https://kho.example.vn` trong `.env`, rồi `docker compose up -d`.
+
+Từ đó trang Thư viện video tự tải thẳng lên kho (đặt `MEDIA_DIRECT_UPLOAD=off` nếu muốn quay về gửi qua API). Nginx chỉ cho đọc (`GET`, `HEAD`) từ ngoài, chỉ cho tải lên (`PUT`) từ mạng nội bộ và VPN như back-office, và giữ nguyên tên miền để chữ ký S3 khớp; sửa dải IP trong `kho.conf` cho khớp mạng của bạn. Lượt tải bỏ dở quá 24 giờ được worker tự dọn.
+
+**Cổng.** Chỉ cổng S3 (8333) của SeaweedFS mở ra mạng Docker; trên máy chủ nó chỉ nghe `127.0.0.1:8333`, dành cho kịch bản sao lưu. Các cổng quản trị của SeaweedFS chỉ nghe bên trong container. Đừng mở cổng 8333 ra Internet; trình duyệt đi qua Nginx (bước 3). `docker compose ps` phải thấy `seaweedfs` ở trạng thái `(healthy)`.
+
+**Dùng kho khác.** Vẫn chạy được, không phải sửa mã:
+
+- Thư mục trên đĩa: đặt `STORAGE_DRIVER=local` trong `.env`. Compose gắn volume `storage` vào `/data/storage` cho `api`, `worker`, `migrate`. API và worker phải dùng chung một thư mục, nên nếu chạy trên nhiều máy thì dùng S3.
+- Kho S3 khác: UniMinIO cho bản demo trên máy Dell, hoặc AWS S3. Đặt `S3_ENDPOINT` (ví dụ `http://<máy UniMinIO>:9000`; trống là AWS S3), `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`; bỏ khối `seaweedfs:` và các mục `seaweedfs: { condition: service_healthy }` ở `migrate`, `api` trong `docker-compose.yml`; chạy kịch bản ở bước 2 (hoặc tạo bucket, CORS bằng công cụ của kho đó). Sao lưu: mục 13.
 
 **Phát video.** Đoạn video đã mã hóa AES-128; khóa giải mã luôn đi qua API, có kiểm tra phiên và quyền học. Vì vậy đoạn video có thể đi đường khác API để đỡ tải:
 
 | Cách | Cấu hình | Khi nào dùng |
 |---|---|---|
 | Qua API (mặc định) | không đặt gì | Ít học viên, một máy chủ |
-| Thẳng từ kho | `STORAGE_DRIVER=s3`, `MEDIA_SEGMENTS=signed` | Kho S3 mở ra ngoài; URL có chữ ký hạn 6 giờ. Thêm `GET` và nguồn `https://hocvien.example.vn` vào CORS của bucket |
+| Thẳng từ kho | `MEDIA_SEGMENTS=signed`, cần tên miền kho (bước 3) | Đỡ tải cho API; URL có chữ ký hạn 6 giờ. CORS `GET` cho tên miền học viên đã đặt ở bước 2 |
 | Qua CDN | `MEDIA_CDN_BASE=https://cdn.example.vn` | Nhiều học viên. CDN lấy từ kho (thư mục `hls/`), cho phép nguồn `https://hocvien.example.vn` (CORS) |
 
 ## 6. Dựng và chạy
@@ -168,10 +178,11 @@ Lượt tải bỏ dở quá 24 giờ được worker tự dọn. Đặt `MEDIA_
 ```bash
 cd /opt/lms
 docker compose build
-docker compose run --rm migrate          # tạo bảng
+docker compose run --rm migrate          # tạo bảng (khởi động luôn postgres, seaweedfs)
+docker compose run --rm migrate node scripts/s3-init.mjs https://quantri.example.vn   # bucket, CORS (mục 5)
 docker compose up -d
 docker compose logs -f api worker        # xem log khởi động
-docker compose ps                        # cột STATUS: cả bốn dịch vụ LMS phải là (healthy)
+docker compose ps                        # cột STATUS: bốn dịch vụ LMS và seaweedfs phải là (healthy)
 ```
 
 Mỗi image có healthcheck: `api` gọi `/health`, `worker` kiểm tra tệp nhịp (`WORKER_ALIVE_FILE`) được ghi trong 2 phút gần nhất, `web` và `admin` gọi `/healthz`. Compose chỉ chạy `worker`, `web`, `admin` khi `api` đã healthy, và Nginx khi cả ba đã healthy. Để kiểm tra kỹ hơn: `docker compose exec api node -e "fetch('http://127.0.0.1:4000/health/ready').then(r=>r.text()).then(console.log)"` trả trạng thái cơ sở dữ liệu, Valkey, kho file và worker.
@@ -214,7 +225,7 @@ Các bước này đã chạy thử trên cơ sở dữ liệu trống ngày 20/
 
 ## 8. Nginx và HTTPS
 
-Cấu hình mẫu ở `deploy/nginx/lms.conf`, đã gắn vào dịch vụ `nginx` trong compose.
+Cấu hình mẫu ở `deploy/nginx/lms.conf`, đã gắn vào dịch vụ `nginx` trong compose. Tên miền kho (tùy chọn) ở `deploy/nginx/kho.conf`, gắn thêm theo mục 5, bước 3.
 
 1. Đổi `hocvien.example.vn`, `quantri.example.vn` và `noidung.example.vn` thành tên miền thật ở cả bốn khối `server`. Tên miền nội dung phải trùng `CONTENT_ORIGIN`.
 2. Đặt chứng chỉ vào `deploy/tls/`: `hocvien.crt`, `hocvien.key`, `quantri.crt`, `quantri.key`, `noidung.crt`, `noidung.key`. Dùng chứng chỉ của đơn vị, hoặc Let's Encrypt: khối cổng 80 đã có sẵn đường dẫn `/.well-known/acme-challenge/` trỏ tới `/var/www/acme` (cần gắn thêm thư mục đó vào container nginx nếu dùng cách này).
@@ -356,6 +367,21 @@ Khi nâng cấp từ bản trước commit đợt 3 (22/12/2026):
 - Nginx không cần đổi: `/metrics` và `/health` không mở ra ngoài (API trả 404 cho mọi yêu cầu đi qua Nginx).
 - Cài sao lưu tự động (mục 13) và giám sát (mục 13a).
 
+Khi nâng cấp từ bản trước ngày đặt SeaweedFS làm kho mặc định (22/12/2026): compose giờ dùng kho S3 SeaweedFS thay cho thư mục trên đĩa.
+
+- Điền `S3_ACCESS_KEY`, `S3_SECRET_KEY` (mục 5, bước 1), rồi chạy kịch bản ở bước 2.
+- Máy đã có tệp trong volume `storage`: muốn giữ như cũ thì đặt `STORAGE_DRIVER=local` trong `.env`. Muốn chuyển sang SeaweedFS thì chép tệp sang kho trước khi khởi động lại `api`, `worker` (tên volume theo thư mục cài, ở đây `lms_storage`):
+
+```bash
+docker compose up -d seaweedfs
+export RCLONE_CONFIG_LMSKHO_TYPE=s3 RCLONE_CONFIG_LMSKHO_PROVIDER=SeaweedFS RCLONE_CONFIG_LMSKHO_ENDPOINT=http://127.0.0.1:8333
+export RCLONE_CONFIG_LMSKHO_ACCESS_KEY_ID=$(sed -n 's/^S3_ACCESS_KEY=//p' .env) RCLONE_CONFIG_LMSKHO_SECRET_ACCESS_KEY=$(sed -n 's/^S3_SECRET_KEY=//p' .env)
+sudo -E rclone copy "$(docker volume inspect -f '{{.Mountpoint}}' lms_storage)" lmskho:lms
+docker compose up -d
+```
+
+- Sao lưu tự chuyển sang chép bucket (mục 13): đặt `BACKUP_S3_TARGET` trong `/etc/lms-backup.env`, nếu không kịch bản sao lưu báo lỗi.
+
 Khi nâng cấp từ bản trước commit đợt 4 (22/12/2026):
 
 - `docker compose run --rm migrate` thêm combo, giỏ hàng, giao dịch ngân hàng, chi tiết giá từng dòng đơn (điền lại cho đơn cũ), thu hồi chứng chỉ, khóa ký theo mục đích. Migration cũng khóa bảng nhật ký: từ nay không sửa, không xóa được dòng nhật ký bằng SQL (trừ bước ẩn danh hóa khi xóa dữ liệu cá nhân).
@@ -371,9 +397,9 @@ Thư mục `deploy/backup` có kịch bản sao lưu và khôi phục thử, ch�
 
 | Phần | Cách làm |
 |---|---|
-| PostgreSQL và kho file | `backup.sh` mỗi đêm lúc 2 giờ 15: `pg_dump`, đóng gói kho file (khi kho là thư mục), mã hóa AES-256 bằng `BACKUP_PASSPHRASE`, tổng kiểm SHA256, chép ra ngoài máy Dell bằng rclone (S3, UniMinIO, Google Drive...) hoặc rsync. Không có nơi lưu ngoài máy thì kịch bản báo lỗi. Giữ bản trên máy `RETENTION_DAYS` ngày (mặc định 14) |
-| Kho file trên S3 | Bật versioning cho bucket, hoặc sao chép bucket sang nơi khác bằng `rclone sync` theo lịch riêng |
-| Khôi phục thử | `restore-test.sh` mỗi Chủ nhật lúc 4 giờ: giải mã bản mới nhất vào cơ sở dữ liệu tạm, đếm bảng chính, kiểm tra mỗi video sẵn sàng có tệp và khóa, rồi xóa bản tạm. Không đụng dữ liệu đang chạy |
+| PostgreSQL | `backup.sh` mỗi đêm lúc 2 giờ 15: `pg_dump`, mã hóa AES-256 bằng `BACKUP_PASSPHRASE`, tổng kiểm SHA256, chép ra ngoài máy Dell bằng rclone (S3, UniMinIO, Google Drive...) hoặc rsync. Không có nơi lưu ngoài máy thì kịch bản báo lỗi. Giữ bản trên máy `RETENTION_DAYS` ngày (mặc định 14) |
+| Kho file SeaweedFS | Cùng lần chạy, `backup.sh` chép bucket ra ngoài máy bằng rclone tới `BACKUP_S3_TARGET`: `hien-tai/` giống bucket; tệp bị xóa hay ghi đè chuyển vào `da-doi/<giờ>/`, giữ `BACKUP_S3_KEEP_DAYS` ngày (mặc định 30). Nên dùng remote `crypt` của rclone để bản ngoài máy được mã hóa. Danh sách tệp của bản ngoài máy đi kèm bản sao lưu cho bước khôi phục thử. Kho khác: UniMinIO đặt `BACKUP_S3_PROVIDER=Minio` và `BACKUP_S3_ENDPOINT`; kho thư mục (`STORAGE_DRIVER=local`) thì đóng gói thư mục vào bản sao lưu như trước |
+| Khôi phục thử | `restore-test.sh` mỗi Chủ nhật lúc 4 giờ: giải mã bản mới nhất vào cơ sở dữ liệu tạm, đếm bảng chính, kiểm tra mỗi video sẵn sàng có tệp (trong bản kho file ngoài máy) và có khóa, rồi xóa bản tạm. Không đụng dữ liệu đang chạy |
 | `.env`, `MEDIA_MASTER_KEY`, `BACKUP_PASSPHRASE` | Lưu trong kho bí mật của đơn vị, ngoài máy chủ. Mất `BACKUP_PASSPHRASE` là mất mọi bản sao lưu; mất `MEDIA_MASTER_KEY` là mất mọi video |
 | Valkey | Không bắt buộc. Mất Valkey chỉ mất tối đa vài chục giây tiến độ xem video chưa ghi xuống CSDL và các việc đang xếp hàng |
 
@@ -405,11 +431,11 @@ Trước khi mở bán, thử tải bằng k6 trên máy Dell với số ngườ
 10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI. `https://hocvien.example.vn/api/xapi/about` trả 404.
 11. Đăng ký một tài khoản học viên mới: có email xác minh, mở liên kết thì vào học được. Bấm **Quên mật khẩu** ở trang đăng nhập: có email đặt lại, đặt xong thì đăng nhập bằng mật khẩu mới được.
 12. Trang quản trị, mục **Hàng đợi xử lý**: worker **Đang chạy**, không có việc lỗi.
-13. `docker compose ps`: `api`, `worker`, `web`, `admin` đều `(healthy)`. `https://hocvien.example.vn/api/metrics` và `https://hocvien.example.vn/api/health` trả 404.
-14. Chạy `sudo systemctl start lms-backup.service` rồi `lms-restore-test.service`: `journalctl -u lms-restore-test` kết thúc bằng dòng **Khôi phục thử thành công**, và nơi lưu ngoài máy có thư mục bản sao lưu mới.
+13. `docker compose ps`: `api`, `worker`, `web`, `admin`, `seaweedfs` đều `(healthy)`. `https://hocvien.example.vn/api/metrics` và `https://hocvien.example.vn/api/health` trả 404.
+14. Chạy `sudo systemctl start lms-backup.service` rồi `lms-restore-test.service`: `journalctl -u lms-restore-test` kết thúc bằng dòng **Khôi phục thử thành công**, nơi lưu ngoài máy có thư mục bản sao lưu mới, và `BACKUP_S3_TARGET` có thư mục `hien-tai/` với các tệp của kho.
 15. Grafana, bảng **LMS: vận hành**: bốn ô **Chạy** xanh, ô **Sao lưu gần nhất** báo vài phút. Gửi thử một cảnh báo (`deploy/monitoring/README.md`) và thấy nó tới email hoặc Telegram.
 16. Tạo một mã giảm giá và một combo ở trang quản trị; trang khóa học hiện gợi ý combo; thêm hai khóa vào giỏ, thanh toán cả giỏ với mã giảm. **Báo cáo doanh thu** hiện đơn đó, tổng theo khóa bằng tổng theo ngày.
-17. Nếu dùng kho S3: tải một video từ Thư viện video, nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
+17. Từ một máy ngoài mạng nội bộ, `https://kho.example.vn/lms/` không có chữ ký trả 403 (nếu đã bật tên miền kho). Trong mạng nội bộ, tải một video từ Thư viện video: nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
 18. Nếu nối thư viện số: mục **Thư viện số** báo **Đang hoạt động**; giảng viên gắn một tài liệu vào bài, xuất bản; học viên bấm **Mở** thì tài liệu mở trên thư viện (mục 11a).
 
 ## 15. Chưa có trong mã

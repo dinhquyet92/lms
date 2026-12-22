@@ -39,10 +39,16 @@ USERS=$(q 'SELECT count(*) FROM "User"'); COURSES=$(q 'SELECT count(*) FROM "Cou
 log "✓ $MIG migration, $USERS người dùng, $COURSES khóa học, $ORDERS đơn hàng"
 [ "$MIG" -gt 0 ] && [ "$USERS" -gt 0 ] || { log "✗ Cơ sở dữ liệu khôi phục được nhưng trống"; exit 1; }
 
-if [ -f "$SRC/storage.tar.enc" ]; then
-  dec "$SRC/storage.tar.enc" "$TMP/storage.tar" || { log "✗ Không giải mã được kho file"; exit 1; }
-  log "✓ Giải mã kho file"
-  tar -tf "$TMP/storage.tar" | sed 's#^\./##' > "$TMP/files.txt"
+if [ -f "$SRC/storage.tar.enc" ] || [ -f "$SRC/storage-index.txt.enc" ]; then
+  if [ -f "$SRC/storage.tar.enc" ]; then
+    dec "$SRC/storage.tar.enc" "$TMP/storage.tar" || { log "✗ Không giải mã được kho file"; exit 1; }
+    log "✓ Giải mã kho file"
+    tar -tf "$TMP/storage.tar" | sed 's#^\./##' > "$TMP/files.txt"
+  else
+    # Kho S3 (SeaweedFS): danh sách tệp của bản chép ngoài máy, ghi lúc sao lưu
+    dec "$SRC/storage-index.txt.enc" "$TMP/files.txt" || { log "✗ Không giải mã được danh sách kho file"; exit 1; }
+    log "✓ Đọc danh sách tệp của bản kho file ngoài máy"
+  fi
   log "✓ Kho file có $(grep -cv '/$' "$TMP/files.txt") tệp"
   MISSING=0
   while read -r k; do

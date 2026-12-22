@@ -262,3 +262,20 @@ Chưa thử: webhook từ SePay thật (đã thử theo định dạng SePay cô
 | An toàn | Liên kết mở đi qua LMS: kiểm tra quyền học bài, ghi nhật ký xAPI `experienced` (loại hoạt động document), rồi chuyển hướng tới địa chỉ dựng từ địa chỉ thư viện đã cấu hình và UUID/handle đã kiểm tra (không mở được địa chỉ tùy ý). Từ khóa được thoát ký tự Solr. Địa chỉ thư viện do quản trị máy chủ đặt nên được gọi http và mạng nội bộ; không đi theo chuyển hướng, có thời hạn chờ. |
 
 Kiểm thử: mục 30 của bộ đầu-cuối (37 bước, DSpace giả lập ở cổng 4970, CI đặt `LIBRARY_DSPACE_URL`), 7 kiểm thử đơn vị (`dspace.spec.ts`). Đã chạy với DSpace 8.7 thật (Docker) trên máy thử: tìm không dấu, tệp mở và tệp chỉ quản trị đọc được nhận đúng quyền, mở PDF qua LMS tải được, OAI-PMH thu đủ 4 bản ghi và tìm được. Chưa thử: DSpace 6 thật (chỉ thử OAI-PMH của DSpace 8), giao diện Angular của DSpace (trang đăng nhập thư viện khi mở tệp hạn chế), Common Cartridge chưa xuất tài liệu thư viện.
+
+## 17. Kho file mặc định: SeaweedFS (22/12/2026)
+
+Anh Quyết chốt SeaweedFS làm kho file khi chạy thật (giấy phép Apache 2.0, ít ràng buộc khi bán rộng), bỏ Garage.
+
+| Việc | Đã làm |
+|---|---|
+| Compose | Dịch vụ `seaweedfs` (SeaweedFS 4.59, một máy, volume `seaweeddata`), dùng chung `S3_ACCESS_KEY`, `S3_SECRET_KEY` với API; thiếu khóa thì không chạy. API, worker mặc định `STORAGE_DRIVER=s3`, `S3_ENDPOINT=http://seaweedfs:8333`. Cổng quản trị của SeaweedFS chỉ nghe trong container, cổng S3 chỉ 127.0.0.1 trên máy chủ |
+| Bucket, CORS | `scripts/s3-init.mjs`: tạo bucket, đặt CORS (quản trị được PUT, học viên được GET) |
+| Tên miền kho | `deploy/nginx/kho.conf` (tùy chọn): đọc từ ngoài, tải lên chỉ từ mạng nội bộ, giữ Host cho chữ ký S3. Chưa có tên miền kho thì video gửi qua API (`MEDIA_DIRECT_UPLOAD` tự tắt khi trình duyệt không tới được kho) |
+| Kiểm tra cấu hình | Chạy thật mà kho S3 thiếu khóa, `S3_PUBLIC_ENDPOINT` không phải https, hoặc `MEDIA_SEGMENTS=signed` khi kho chỉ ở mạng nội bộ: API không khởi động |
+| Sao lưu | `backup.sh` tự chọn chép bucket bằng rclone ra `BACKUP_S3_TARGET` (`hien-tai/`, tệp xóa hay ghi đè giữ ở `da-doi/` 30 ngày); `restore-test.sh` kiểm tra video trong CSDL có tệp ở bản ngoài máy |
+| CI | Thêm lượt PostgreSQL 17 + SeaweedFS: kiểm thử đầu-cuối và tải thẳng lên kho |
+
+Kiểm thử trên máy thử: 589/589 bước đầu-cuối với SeaweedFS trên bản đã gộp SSO và DSpace (tệp nằm trong bucket, không ghi ra đĩa), 14/14 tải thẳng lên kho, 6/6 đoạn video có chữ ký, 80/80 kiểm thử đơn vị; tải 30 MB qua Nginx với chữ ký theo tên miền kho; sao lưu, xóa một tệp, sao lưu lại (tệp vào `da-doi/`), khôi phục thử đạt.
+
+Chưa thử: SeaweedFS trên máy Dell thật, dung lượng lớn (hàng trăm GB), nâng phiên bản SeaweedFS.
