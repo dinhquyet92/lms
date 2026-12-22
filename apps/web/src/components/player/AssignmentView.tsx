@@ -6,6 +6,7 @@ import { ArrowRight, CircleCheck, CircleX, FileUp, Hourglass } from 'lucide-reac
 import { dateTime } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { LessonBody, Resources } from './LessonExtras';
+import { LibraryRefs } from './LibraryRefs';
 import { Appeal } from './Appeal';
 
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
@@ -49,6 +50,7 @@ export function AssignmentView({ slug, lesson, next }: { slug: string; lesson: a
       <h2 style={{ fontSize: 26 }}>{lesson.title}</h2>
       <LessonBody html={lesson.bodyHtml} />
       <Resources items={lesson.resources} />
+      <LibraryRefs items={lesson.library} readingListHref={`/learn/${slug}?view=library`} />
       <div className="card card-pad">
         <h3 style={{ fontSize: 16, marginBottom: 8 }}>Cách chấm ({total} điểm, cần {a.passPercent}% để đạt)</h3>
         {a.rubric.map((r: any) => <div className="rubric-row" key={r.id}><span><b>{r.title}</b>{r.description && <span className="small muted" style={{ display: 'block' }}>{r.description}</span>}</span><span className="num">{r.maxPoints} điểm</span></div>)}

@@ -24,6 +24,7 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
 - Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; bài kiểm tra 7 loại câu, xáo đề, điểm từng phần, rút đề từ ngân hàng câu hỏi theo nhãn và độ khó; ngân hàng câu hỏi nhập, xuất QTI 3.0 (nhận cả QTI 2.1) và Excel, thống kê tỉ lệ làm đúng; bài tập chấm theo tiêu chí; trọng số điểm, bài tiên quyết, học tuần tự, hẹn ngày mở chương, điểm tổng tối thiểu để nhận chứng chỉ; sổ điểm tải Excel; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
 - Học liệu theo chuẩn: tải gói SCORM 1.2, 2004, cmi5 vào bài; xuất, nhập khóa dạng Common Cartridge 1.3 (.imscc).
+- Liên thông thư viện số DSpace: giảng viên tìm tài liệu trên thư viện (REST API của DSpace 7 trở lên, hoặc OAI-PMH với DSpace 5, 6) và gắn vào bài kèm ghi chú, bắt buộc đọc; học viên xem Dublin Core, mở tài liệu trên thư viện theo đúng quyền thư viện đặt, có danh mục tài liệu cả khóa; nhật ký xAPI ghi lượt xem tài liệu.
 - Kết nối LTI 1.3 Advantage: Moodle, Canvas, Blackboard nhúng khóa của LMS, giáo viên chọn khóa bằng Deep Linking, điểm tự gửi về sổ điểm của nền tảng, danh sách lớp đồng bộ.
 - Kho xAPI (LRS) 1.0.3 có khóa truy cập cho hệ thống bên ngoài; tùy chọn chuyển nhật ký học tập sang LRS khác.
 - Thư viện video: tải lên (kho S3: trình duyệt gửi thẳng lên kho), worker chuyển mã HLS 360p và 720p, mã hóa AES-128; thêm phụ đề WebVTT hoặc SRT theo ngôn ngữ.
@@ -92,6 +93,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/modules/xapi         kho xAPI (LRS), cmi5, chuyển sang LRS ngoài
   src/modules/lti          LTI 1.3: OIDC, Deep Linking, AGS, NRPS
   src/modules/cartridge    xuất, nhập Common Cartridge
+  src/modules/library      thư viện số DSpace: REST API, OAI-PMH
   src/modules/badges       huy hiệu Open Badges 3.0
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
@@ -133,7 +135,8 @@ pnpm smoke                               # kiểm thử đầu-cuối (cần API
 # Kiểm thử đầu-cuối cần thêm trong .env của API và worker: các biến BANK_* như .env.example,
 # XAPI_FORWARD_ENDPOINT=http://127.0.0.1:4950/xapi/ XAPI_FORWARD_KEY=k XAPI_FORWARD_SECRET=s XAPI_FORWARD_MS=3000,
 # LTI_GRADE_SYNC_MS=3000, LTI_ALLOW_INSECURE=on (nền tảng LTI và LRS giả lập chạy ở 127.0.0.1) và JOB_ATTEMPTS=2
-# (để thử hàng chờ lỗi nhanh). Máy chạy kiểm thử cần lệnh psql.
+# (để thử hàng chờ lỗi nhanh), LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server (thư viện DSpace giả lập).
+# Máy chạy kiểm thử cần lệnh psql.
 # Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 

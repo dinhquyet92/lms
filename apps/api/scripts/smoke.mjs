@@ -1597,5 +1597,128 @@ const d29 = (await admin.get('/admin/dashboard')).body;
 ok(typeof d29.unmatchedBank === 'number' && d29.unmatchedBank >= 1 && typeof d29.duplicatePaid === 'number', 'trang tổng quan báo khoản tiền về chưa khớp', d29);
 }
 
+console.log('30. Thư viện số DSpace: tìm, gắn vào bài, xuất bản, học viên mở trên thư viện, cập nhật quyền tải');
+{
+  // DSpace 7+ giả lập (REST API) ở cổng 4970: LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server
+  const DS = 'http://127.0.0.1:4970/server';
+  const U = { open: '11111111-1111-4111-8111-111111111111', mixed: '22222222-2222-4222-8222-222222222222', print: '33333333-3333-4333-8333-333333333333', priv: '44444444-4444-4444-8444-444444444444', wd: '55555555-5555-4555-8555-555555555555' };
+  const F = { open: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', pub: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', closed: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' };
+  const md = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, (Array.isArray(v) ? v : [v]).map((value) => ({ value }))]));
+  const items = {
+    [U.open]: { uuid: U.open, handle: '123456789/10', name: 'Giáo trình Cơ sở dữ liệu', metadata: md({ 'dc.contributor.author': ['Nguyễn Văn An', 'Trần Thị Bình'], 'dc.date.issued': '2024', 'dc.type': 'Giáo trình', 'dc.description.abstract': 'Mô hình quan hệ và SQL.', 'dc.subject': ['SQL'] }), files: [{ uuid: F.open, name: 'giao-trinh.pdf', sizeBytes: 2048, open: true }] },
+    [U.mixed]: { uuid: U.mixed, handle: '123456789/11', name: 'Luận văn: Học máy dự báo phụ tải', metadata: md({ 'dc.contributor.author': 'Phạm Quốc Dũng', 'dc.date.issued': '2023-06', 'dc.type': 'Luận văn' }), files: [{ uuid: F.pub, name: 'tom-tat.pdf', sizeBytes: 1024, open: true }, { uuid: F.closed, name: 'toan-van.pdf', sizeBytes: 4096, open: false }] },
+    [U.print]: { uuid: U.print, handle: '123456789/12', name: 'Tạp chí Giáo dục số 12 (bản in)', metadata: md({ 'dc.date.issued': '2022' }), files: [] },
+    [U.wd]: { uuid: U.wd, handle: '123456789/14', name: 'Tài liệu đã rút', withdrawn: true, metadata: md({}), files: [] },
+  };
+  const hits = { search: [] };
+  const ds = createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (u.pathname === '/server/api') return send(200, { dspaceName: 'Thư viện số Trường Mẫu', dspaceVersion: 'DSpace 8.1', dspaceUI: 'http://thuvien.test', dspaceServer: 'http://thuvien.test/server' });
+    if (u.pathname === '/server/api/discover/search/objects') {
+      hits.search.push(u.searchParams.get('query'));
+      const q = (u.searchParams.get('query') ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      const list = Object.values(items).filter((x) => !x.withdrawn && (!q || x.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').includes(q.replace(/\\/g, ''))));
+      return send(200, { _embedded: { searchResult: { page: { totalElements: list.length }, _embedded: { objects: list.map((x) => ({ _embedded: { indexableObject: { uuid: x.uuid, handle: x.handle, name: x.name, metadata: x.metadata } } })) } } } });
+    }
+    const m = /^\/server\/api\/core\/items\/([0-9a-f-]+)$/.exec(u.pathname);
+    if (m) {
+      if (m[1] === U.priv) return send(401, { message: 'Authentication is required' });
+      const x = items[m[1]];
+      if (!x) return send(404, { message: 'not found' });
+      const bundle = (name, bss) => ({ name, _embedded: { bitstreams: { _embedded: { bitstreams: bss } } } });
+      const bss = x.files.map((f) => ({ uuid: f.uuid, name: f.name, sizeBytes: f.sizeBytes, _links: { self: { href: `http://thuvien.test/server/api/core/bitstreams/${f.uuid}` } } }));
+      return send(200, { uuid: x.uuid, handle: x.handle, name: x.name, withdrawn: !!x.withdrawn, metadata: x.metadata, _embedded: { bundles: { _embedded: { bundles: [bundle('THUMBNAIL', [{ uuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 't.jpg' }]), bundle('ORIGINAL', bss)] } } } });
+    }
+    if (u.pathname === '/server/api/authz/authorizations/search/object') {
+      const id = (u.searchParams.get('uri') ?? '').split('/').pop();
+      const f = Object.values(items).flatMap((x) => x.files).find((y) => y.uuid === id);
+      return send(200, { page: { totalElements: f?.open && u.searchParams.get('feature') === 'canDownload' ? 1 : 0 } });
+    }
+    send(404, {});
+  });
+  await new Promise((r) => ds.listen(4970, '127.0.0.1', r));
+  try {
+    const st = (await gv.get('/admin/library/status')).body;
+    ok(st.enabled && st.mode === 'rest' && st.ok && st.name === 'Thư viện số Trường Mẫu' && st.version === 'DSpace 8.1' && st.ui === 'http://thuvien.test', 'đọc được thư viện DSpace: tên, phiên bản, địa chỉ giao diện', st);
+    if (!st.enabled) console.log('    (đặt LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server cho API và worker như CI)');
+    const lr = await newLearner('Đọc thư viện');
+    ok((await lr.get('/admin/library/search?q=sql')).status === 403, 'học viên không tra cứu thư viện qua back-office được');
+    const s1 = (await gv.get('/admin/library/search?q=' + encodeURIComponent('co so du lieu'))).body;
+    ok(s1.total === 1 && s1.items[0].itemId === U.open && s1.items[0].year === '2024' && s1.items[0].itemUrl === 'http://thuvien.test/handle/123456789/10', 'giảng viên tìm thấy tài liệu, có năm, liên kết trang tài liệu', s1);
+    const s2 = await gv.get('/admin/library/search?q=' + encodeURIComponent('c++ (cơ: "x")'));
+    ok(s2.status === 200 && hits.search.at(-1) === 'c\\+\\+ \\(cơ\\: \\"x\\"\\)', 'ký tự đặc biệt của Solr được thoát trước khi gửi thư viện', hits.search.at(-1));
+    const dm = (await gv.get(`/admin/library/item?id=${U.mixed}`)).body;
+    ok(dm.access === 'OPEN' && dm.files.length === 2 && dm.files.find((f) => f.id === F.closed).open === false && dm.files.find((f) => f.id === F.pub).open === true, 'đọc quyền tải từng tệp theo thư viện (bỏ qua ảnh thu nhỏ)', dm);
+    ok(dm.files.find((f) => f.id === F.pub).url === `http://thuvien.test/server/api/core/bitstreams/${F.pub}/content` && dm.files.find((f) => f.id === F.closed).url === `http://thuvien.test/bitstreams/${F.closed}/download`, 'tệp mở đọc thẳng, tệp hạn chế qua trang đăng nhập thư viện');
+    ok((await gv.get(`/admin/library/item?id=${U.print}`)).body.access === 'METADATA_ONLY', 'tài liệu không có tệp: chỉ có thông tin');
+
+    // Khóa mới, một bài đọc
+    const c = (await gv.post('/admin/courses', { title: 'Đọc thêm từ thư viện số' })).body;
+    const sec = (await gv.get(`/admin/courses/${c.id}`)).body.sections[0].id;
+    const les = (await gv.post(`/admin/sections/${sec}/lessons`, { title: 'Mô hình quan hệ', kind: 'TEXT' })).body;
+    await gv.patch(`/admin/lessons/${les.id}`, { body: 'Đọc tài liệu thư viện bên dưới.', durationSec: 300 });
+    await gv.patch(`/admin/courses/${c.id}`, { accessMode: 'FREE', summary: 'Khóa có tài liệu thư viện', category: 'Lập trình' });
+    ok((await acc.post(`/admin/lessons/${les.id}/library`, { itemId: U.open })).status === 403, 'kế toán không gắn tài liệu được');
+    ok((await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.open, title: 'Tên giả', access: 'OPEN' })).status === 400, 'không nhận thông tin mô tả do trình duyệt gửi');
+    const a1 = await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.open, note: 'Đọc chương 3', required: true });
+    ok(a1.status === 201 && a1.body.title === 'Giáo trình Cơ sở dữ liệu' && a1.body.access === 'OPEN' && a1.body.authors.length === 2, 'gắn tài liệu: máy chủ đọc lại thông tin từ thư viện', a1.body);
+    ok((await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.open })).status === 400, 'gắn trùng bị từ chối');
+    ok((await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.priv })).status === 404, 'tài liệu không công khai trên thư viện không gắn được');
+    ok((await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.wd })).status === 400, 'tài liệu đã bị thư viện rút lại không gắn được');
+    ok((await gv.post(`/admin/lessons/${les.id}/library`, { itemId: '../../etc' })).status === 404, 'mã tài liệu không phải UUID bị từ chối');
+    const a2 = (await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.mixed })).body;
+    const a3 = (await gv.post(`/admin/lessons/${les.id}/library`, { itemId: U.print })).body;
+    ok((await gv.patch(`/admin/library-refs/${a2.id}`, { note: 'Tham khảo phần tóm tắt' })).status === 200, 'sửa ghi chú');
+    await gv.post(`/admin/library-refs/${a3.id}/move`, { dir: 'up' });
+    const dr = (await gv.get(`/admin/courses/${c.id}`)).body.sections[0].lessons[0].libraryRefs;
+    ok(dr.map((x) => x.id).join() === [a1.body.id, a3.id, a2.id].join() && dr[2].note === 'Tham khảo phần tóm tắt', 'bản nháp có 3 tài liệu đúng thứ tự', dr.map((x) => x.title));
+    ok((await gv.post(`/admin/courses/${c.id}/publish`)).body.version === 1, 'xuất bản khóa có tài liệu thư viện');
+    ok((await anon.get(`/courses/${c.slug}`)).body.sections[0].lessons[0].libraryCount === 3, 'trang bán khóa đếm số tài liệu thư viện');
+
+    ok((await lr.get(`/learn/${c.slug}/library`)).status === 403, 'chưa ghi danh thì không xem danh mục tài liệu');
+    await lr.post(`/courses/${c.slug}/enroll-free`);
+    const view = (await lr.get(`/learn/${c.slug}/lessons/${les.id}`)).body;
+    const lib = view.library ?? [];
+    ok(lib.length === 3 && lib[0].required && lib[0].note === 'Đọc chương 3' && lib[1].access === 'METADATA_ONLY' && lib[2].access === 'OPEN', 'học viên thấy 3 tài liệu, ghi chú, bắt buộc đọc, quyền tải', lib);
+    ok(lib.every((x) => !x.itemUrl || x.itemUrl.startsWith(`/api/learn/${c.slug}/lessons/${les.id}/library/`)), 'liên kết mở đi qua LMS (để ghi nhật ký)');
+    const fo = lib[0].files[0];
+    const r1 = await lr.get(fo.url.replace(/^\/api/, ''), { raw: true });
+    ok(r1.status === 302 && r1.headers.get('location') === `http://thuvien.test/server/api/core/bitstreams/${F.open}/content`, 'mở tệp: chuyển sang tệp trên thư viện', r1.headers.get('location'));
+    const r2 = await lr.get(lib[2].files.find((f) => f.id === F.closed).url.replace(/^\/api/, ''), { raw: true });
+    ok(r2.status === 302 && r2.headers.get('location') === `http://thuvien.test/bitstreams/${F.closed}/download`, 'tệp hạn chế: chuyển sang trang thư viện để đăng nhập');
+    const r3 = await lr.get(lib[0].itemUrl.replace(/^\/api/, ''), { raw: true });
+    ok(r3.status === 302 && r3.headers.get('location') === 'http://thuvien.test/handle/123456789/10', 'xem trang tài liệu theo handle');
+    ok((await lr.get(`/learn/${c.slug}/lessons/${les.id}/library/${a1.body.id}/open?file=${F.closed}`, { raw: true })).status === 404, 'tệp không thuộc tài liệu bị từ chối (không mở được địa chỉ tùy ý)');
+    const other = await newLearner('Chưa ghi danh');
+    ok((await other.get(fo.url.replace(/^\/api/, ''), { raw: true })).status === 403, 'người chưa ghi danh không mở qua LMS được');
+    await lr.get(fo.url.replace(/^\/api/, ''), { raw: true });
+    const recs = (await lr.get('/me/learning-records')).body;
+    const st1 = (recs.statements ?? recs).filter?.((s) => s.verb?.id === 'http://adlnet.gov/expapi/verbs/experienced') ?? [];
+    ok(st1.length === 2 && st1.every((x) => x.object.id.includes('/xapi/activities/document/') && x.object.definition.type === 'http://id.tincanapi.com/activitytype/document'), 'nhật ký xAPI ghi "đã xem tài liệu" mỗi tài liệu một lần (mở lại trong 5 phút không ghi trùng)', st1.length);
+    const rl = (await lr.get(`/learn/${c.slug}/library`)).body;
+    ok(rl.total === 3 && rl.libraryName === 'Thư viện số Trường Mẫu' && rl.sections[0].lessons[0].items.length === 3, 'danh mục tài liệu thư viện của cả khóa', rl);
+    ok((await lr.get(`/learn/${c.slug}`)).body.libraryCount === 3, 'trang học báo số tài liệu thư viện');
+
+    // Thư viện đổi quyền: tệp tóm tắt thành hạn chế, giáo trình bị gỡ khỏi thư viện
+    items[U.mixed].files[0].open = false;
+    delete items[U.open];
+    const rf = (await gv.post(`/admin/courses/${c.id}/library/refresh`)).body;
+    ok(rf.total === 3 && rf.ok === 2 && rf.missing === 1, 'cập nhật từ thư viện: 2 cập nhật, 1 không còn', rf);
+    const after = (await lr.get(`/learn/${c.slug}/lessons/${les.id}`)).body.library;
+    ok(after[0].access === 'MISSING' && after[0].files.length === 0 && !after[0].itemUrl && after[2].access === 'RESTRICTED', 'học viên thấy ngay quyền mới, không cần xuất bản lại', after.map((x) => x.access));
+    ok((await lr.get(`/learn/${c.slug}/lessons/${les.id}/library/${a1.body.id}/open`, { raw: true })).status === 404, 'tài liệu không còn trên thư viện thì không mở');
+
+    ok((await gv.del(`/admin/library-refs/${a3.id}`)).status === 200, 'gỡ tài liệu khỏi bản nháp');
+    ok((await lr.get(`/learn/${c.slug}/lessons/${les.id}`)).body.library.length === 3, 'học viên vẫn thấy cho đến khi xuất bản lại');
+    await gv.post(`/admin/courses/${c.id}/publish`);
+    ok((await lr.get(`/learn/${c.slug}/lessons/${les.id}`)).body.library.length === 2, 'xuất bản lại: tài liệu đã gỡ không còn');
+    ok((await gv.post('/admin/library/harvest')).status === 403, 'chỉ quản trị gọi thu thập OAI-PMH');
+    ok((await admin.post('/admin/library/harvest')).status === 400, 'chế độ REST không cần thu thập OAI-PMH');
+  } finally {
+    ds.close();
+  }
+}
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

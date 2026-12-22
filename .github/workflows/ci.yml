@@ -93,6 +93,7 @@ jobs:
           OIDC_CLIENT_SECRET=ci-oidc-secret-0123456789
           OIDC_MFA_AMR=totp
           ADMIN_ORIGIN=http://localhost:3001
+          LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server
           ENV
       - name: Dựng (Prisma client, API, web, admin)
         run: |

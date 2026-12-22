@@ -29,6 +29,8 @@ import { recordEvent, toStatement } from '../../common/learning-record.js';
 import { completionRule } from '../catalog/version.js';
 import { renderBody } from '../content/markdown.js';
 import { parseCues, plainCueText } from '../content/captions.js';
+import { LibraryService } from '../library/library.service.js';
+import { fileLink, isUuid, itemLink, libraryConfig, publicUrls } from '../library/dspace.js';
 import { fullMap, orMaps, recordWatch, watchedPercent } from './watch.js';
 
 class HeartbeatDto {
@@ -63,7 +65,7 @@ const htmlCache = new Map<string, string>();
 
 @Controller()
 export class LearningController {
-  constructor(private prisma: PrismaService, private enroll: EnrollmentService, private redis: RedisService, private outbox: OutboxService) {}
+  constructor(private prisma: PrismaService, private enroll: EnrollmentService, private redis: RedisService, private outbox: OutboxService, private lib: LibraryService) {}
 
   private async version(versionId: string): Promise<VContent> {
     const hit = versionCache.get(versionId);
@@ -173,6 +175,7 @@ export class LearningController {
       })),
       preview: false,
       completed: done.size, total: ids.length, lastLessonId: prog[0]?.lessonId ?? null, certificate: cert ? { code: cert.code } : null,
+      libraryCount: allLessons(content).reduce((a, l) => a + (l.library?.length ?? 0), 0),
     };
   }
 
@@ -210,7 +213,7 @@ export class LearningController {
       // Học thử: chỉ xem nội dung; không ghi tiến độ, không mở lượt làm bài kiểm tra, không tải tài liệu đính kèm
       return {
         id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec, playlistUrl, watermark: user.email, captions,
-        resources: [], resourceCount: l.resources?.length ?? 0,
+        resources: [], resourceCount: l.resources?.length ?? 0, library: [], libraryCount: l.library?.length ?? 0,
         positionSec: 0, done: false, preview: true,
         quiz: l.kind === 'QUIZ' && l.quiz ? { passPercent: l.quiz.passPercent, timeLimitSec: l.quiz.timeLimitSec, maxAttempts: l.quiz.maxAttempts, questionCount: l.quiz.questions.length, locked: true } : null,
       };
@@ -264,6 +267,7 @@ export class LearningController {
       id: l.id, title: l.title, kind: l.kind, bodyHtml, durationSec: l.durationSec, package: pkg,
       playlistUrl, watermark: user.email, captions,
       resources: (l.resources ?? []).map((r) => ({ ...r, url: `/api/learn/${slug}/lessons/${l.id}/resources/${r.id}` })),
+      library: await this.libraryOf(slug, l),
       positionSec: hb ? Number(hb) : p?.positionSec ?? 0, done: !!p?.completedAt, preview: false, quiz, assignment,
       completion: l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT' || l.kind === 'PACKAGE' ? null : await this.completionStatus(user.id, l, p2),
     };
@@ -479,6 +483,66 @@ export class LearningController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
     (await storage().get(row.storageKey)).pipe(res);
+  }
+
+  // ─── Tài liệu thư viện số (DSpace) ───
+
+  /** Tài liệu thư viện của bài, liên kết mở đi qua LMS để ghi nhật ký học tập. */
+  private async libraryOf(slug: string, l: VLesson) {
+    const views = await this.lib.viewsFor(l.library ?? []);
+    const open = (refId: string, fileId?: string) => `/api/learn/${slug}/lessons/${l.id}/library/${refId}/open${fileId ? `?file=${fileId}` : ''}`;
+    return views.map((v) => ({
+      ...v, itemUrl: v.itemUrl ? open(v.id) : null,
+      files: v.files.map((f: any) => ({ ...f, url: f.url ? open(v.id, f.id) : null })),
+    }));
+  }
+
+  /** Danh mục tài liệu thư viện của cả khóa, theo chương và bài. Bài chưa mở thì chỉ hiện thông tin, không có liên kết. */
+  @Get('learn/:slug/library')
+  async readingList(@Param('slug') slug: string, @CurrentUser() user: AuthUser) {
+    const { course: c, content } = await this.courseWithAccess(slug, user);
+    const locks = await this.locks(user.id, c.id, content);
+    const sections = [];
+    let total = 0;
+    for (const s of content.sections) {
+      const lessons = [];
+      for (const l of s.lessons) {
+        if (!l.library?.length) continue;
+        const locked = !!locks.get(l.id)?.locked;
+        const items = await this.libraryOf(slug, l);
+        total += items.length;
+        lessons.push({ id: l.id, title: l.title, locked, items: locked ? items.map((x: any) => ({ ...x, itemUrl: null, files: x.files.map((f: any) => ({ ...f, url: null })) })) : items });
+      }
+      if (lessons.length) sections.push({ id: s.id, title: s.title, lessons });
+    }
+    return { title: c.title, total, libraryName: await this.lib.displayName(), sections };
+  }
+
+  /**
+   * Mở tài liệu thư viện: kiểm tra quyền học bài, ghi nhật ký "đã xem tài liệu" rồi chuyển sang thư viện.
+   * Địa chỉ đích dựng từ địa chỉ thư viện đã cấu hình và mã UUID/handle đã kiểm tra, không lấy từ yêu cầu.
+   */
+  @Get('learn/:slug/lessons/:lessonId/library/:refId/open')
+  async openLibrary(@Param('slug') slug: string, @Param('lessonId') lessonId: string, @Param('refId') refId: string, @Query('file') file: string | undefined, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const { course: c, lesson: l } = await this.openLesson(slug, lessonId, user);
+    const entry = (l.library ?? []).find((x) => x.id === refId);
+    const ref = entry ? await this.prisma.libraryRef.findUnique({ where: { id: refId } }) : null;
+    if (!ref || ref.missing) throw new NotFoundException('Tài liệu không còn trên thư viện');
+    const cfg = libraryConfig();
+    if (!cfg) throw new NotFoundException('Thư viện số chưa được kết nối');
+    const urls = await publicUrls(cfg);
+    let target: string | null;
+    if (file) {
+      const f = (Array.isArray(ref.files) ? (ref.files as any[]) : []).find((x) => x?.id === file);
+      if (!f || !isUuid(f.id)) throw new NotFoundException('Không tìm thấy tệp');
+      target = fileLink(urls, f);
+    } else target = itemLink(urls.ui, ref);
+    if (!target) throw new NotFoundException('Thư viện chưa có địa chỉ để mở tài liệu');
+    const recent = await this.prisma.learningEvent.findFirst({ where: { userId: user.id, objectId: ref.id, verb: 'experienced', createdAt: { gt: new Date(Date.now() - 300_000) } }, select: { id: true } });
+    if (!recent) await recordEvent(this.prisma, { userId: user.id, verb: 'experienced', objectType: 'document', objectId: ref.id, objectName: ref.title.slice(0, 200), courseId: c.id, versionId: c.publishedVersionId, result: { extensions: { library: { itemId: ref.itemId, handle: ref.handle, file: file ?? null } } } });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.redirect(302, target);
   }
 
   // ─── Bài tập nộp file ───

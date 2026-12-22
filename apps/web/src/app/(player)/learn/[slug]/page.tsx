@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { ChevronDown, ChevronLeft, ClipboardCheck, ClipboardList, Package, CirclePlay, FileText, Award, Lock, BarChart3 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ClipboardCheck, ClipboardList, Package, CirclePlay, FileText, Award, Lock, BarChart3, Library } from 'lucide-react';
+import { LibraryItem } from '@/components/player/LibraryRefs';
 import { dateTime } from '@lms/ui/format';
 import { LessonView } from '@/components/player/LessonView';
 import { getMe, serverApi, ServerApiError } from '@/lib/server';
@@ -29,7 +30,8 @@ export default async function Learn({ params, searchParams }: { params: Promise<
   const nav = preview ? unlocked : all;
   const cur = nav.find((l: any) => l.id === want) ?? unlocked.find((l: any) => l.id === course.lastLessonId && !l.done) ?? unlocked.find((l: any) => !l.done) ?? unlocked[0] ?? nav[0];
   const grades = !preview && sp.view === 'grades' ? await serverApi(`/learn/${encodeURIComponent(slug)}/grades`) : null;
-  const lesson = grades ? null : await serverApi(`/learn/${encodeURIComponent(slug)}/lessons/${cur.id}`);
+  const library = !preview && sp.view === 'library' && course.libraryCount ? await serverApi(`/learn/${encodeURIComponent(slug)}/library`) : null;
+  const lesson = grades || library ? null : await serverApi(`/learn/${encodeURIComponent(slug)}/lessons/${cur.id}`);
   const idx = nav.findIndex((l: any) => l.id === cur.id);
   const hasGraded = all.some((l: any) => l.kind === 'QUIZ' || l.kind === 'ASSIGNMENT');
   const pct = course.total ? Math.round((course.completed / course.total) * 100) : 0;
@@ -48,11 +50,12 @@ export default async function Learn({ params, searchParams }: { params: Promise<
             </>
           : <span className="prog"><span className="ring" style={{ ['--p' as any]: pct }} aria-hidden="true" />{course.completed}/{course.total} bài</span>}
         {!preview && hasGraded && <Link href={grades ? `/learn/${slug}?lesson=${cur.id}` : `/learn/${slug}?view=grades`} className="btn btn-sm btn-ghost" style={{ color: '#fff' }} aria-label={grades ? 'Về bài học' : 'Điểm của tôi'}><BarChart3 size={16} aria-hidden="true" /><span className="lbl">{grades ? 'Về bài học' : 'Điểm của tôi'}</span></Link>}
+        {!preview && course.libraryCount > 0 && <Link href={library ? `/learn/${slug}?lesson=${cur.id}` : `/learn/${slug}?view=library`} className="btn btn-sm btn-ghost" style={{ color: '#fff' }} aria-label={library ? 'Về bài học' : 'Tài liệu thư viện'}><Library size={16} aria-hidden="true" /><span className="lbl">{library ? 'Về bài học' : 'Tài liệu thư viện'}</span></Link>}
         {course.certificate && <Link href={`/certificates/${course.certificate.code}`} className="btn btn-sm" style={{ background: '#fff', color: '#1c1d1f' }} aria-label="Chứng chỉ"><Award size={16} aria-hidden="true" /><span className="lbl">Chứng chỉ</span></Link>}
       </header>
       <div className="player-body">
         <main id="main" tabIndex={-1}>
-          {grades ? <Grades slug={slug} g={grades} /> : (
+          {grades ? <Grades slug={slug} g={grades} /> : library ? <ReadingList slug={slug} d={library} /> : (
           <LessonView key={cur.id} slug={slug} lesson={lesson} next={nav[idx + 1] ?? null} prev={nav[idx - 1] ?? null} courseDone={!!course.certificate}
             preview={preview} buyLabel={course.accessMode === 'FREE' ? 'Đăng ký học' : 'Mua khóa học'} lockedCount={all.length - unlocked.length} />)}
         </main>
@@ -91,6 +94,34 @@ export default async function Learn({ params, searchParams }: { params: Promise<
             })}
           </div>
         </aside>
+      </div>
+    </div>
+  );
+}
+
+/** Danh mục tài liệu thư viện số của cả khóa, theo chương và bài. */
+function ReadingList({ slug, d }: { slug: string; d: any }) {
+  return (
+    <div className="reader">
+      <div className="stack-lg">
+        <div>
+          <h2 style={{ fontSize: 26 }}>Tài liệu thư viện số</h2>
+          <p className="small muted" style={{ marginTop: 6 }}>{d.total} tài liệu từ {d.libraryName} mà giảng viên chọn cho khóa này. Tài liệu mở trên trang thư viện, trong thẻ mới; tài liệu hạn chế cần đăng nhập bằng tài khoản thư viện.</p>
+        </div>
+        {d.sections.map((s: any) => (
+          <section key={s.id} className="stack">
+            <h3 style={{ fontSize: 18 }}>{s.title}</h3>
+            {s.lessons.map((l: any) => (
+              <div key={l.id} className="res-box">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <Link className="strong" href={`/learn/${slug}?lesson=${l.id}`}>{l.title}</Link>
+                  {l.locked && <span className="tag"><Lock size={12} />Bài chưa mở</span>}
+                </div>
+                <ul className="res-list lib-list">{l.items.map((r: any) => <LibraryItem key={r.id} r={r} />)}</ul>
+              </div>
+            ))}
+          </section>
+        ))}
       </div>
     </div>
   );

@@ -297,6 +297,7 @@ model Lesson {
   progress    LessonProgress[]
   quiz        Quiz?
   resources   LessonResource[]
+  libraryRefs LibraryRef[]
 }
 
 /// Tài liệu đính kèm của bài (PDF, slide, bảng tính...). Người học tải về; luôn trả về dạng tải xuống, không hiển thị trong trình duyệt.
@@ -315,6 +316,74 @@ model LessonResource {
   createdAt  DateTime  @default(now()) @db.Timestamptz
 
   @@index([lessonId])
+}
+
+/// Tài liệu thư viện số (DSpace) gắn vào bài. Thông tin mô tả (Dublin Core) và quyền truy cập chép từ thư viện lúc gắn,
+/// worker cập nhật định kỳ. Tệp không lưu ở LMS: học viên mở thẳng trên thư viện.
+model LibraryRef {
+  id          String    @id @db.Uuid
+  lessonId    String    @db.Uuid
+  lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  /// rest: mã UUID của tài liệu trong DSpace 7 trở lên; oai: định danh OAI (oai:may:123456789/4)
+  source      String    @default("rest")
+  itemId      String
+  handle      String?
+  title       String
+  authors     String[]
+  year        String?
+  itemType    String?
+  publisher   String?
+  abstract    String    @default("")
+  subjects    String[]
+  language    String?
+  /// OPEN: có tệp mở công khai; RESTRICTED: có tệp nhưng phải đăng nhập thư viện; METADATA_ONLY: chỉ có thông tin (bản in); UNKNOWN: thư viện không cho biết (OAI)
+  access      String    @default("UNKNOWN")
+  /// [{ id, name, mime, sizeBytes, open }]
+  files       Json      @default("[]")
+  /// Ghi chú của giảng viên: đọc chương nào, trang nào
+  note        String    @default("")
+  required    Boolean   @default(false)
+  position    Int
+  /// Thư viện không còn trả tài liệu này (đã gỡ, rút lại hoặc đặt riêng tư)
+  missing     Boolean   @default(false)
+  checkedAt   DateTime  @default(now()) @db.Timestamptz
+  createdById String?   @db.Uuid
+  deletedAt   DateTime? @db.Timestamptz // xóa mềm: phiên bản đã xuất bản vẫn hiện được
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@index([lessonId])
+  @@index([checkedAt])
+}
+
+/// Bản ghi thu thập qua OAI-PMH (oai_dc) khi thư viện là DSpace 5, 6 hoặc không mở REST API (LIBRARY_MODE=oai).
+model LibraryRecord {
+  identifier  String    @id
+  handle      String?
+  title       String
+  authors     String[]
+  year        String?
+  itemType    String?
+  publisher   String?
+  abstract    String    @default("")
+  subjects    String[]
+  language    String?
+  formats     String[]
+  itemUrl     String?
+  datestamp   DateTime  @db.Timestamptz
+  deleted     Boolean   @default(false)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  @@index([datestamp])
+}
+
+/// Trạng thái thu thập OAI-PMH và lần cập nhật gần nhất (một dòng, id = "dspace").
+model LibrarySync {
+  id          String    @id
+  lastFrom    DateTime? @db.Timestamptz
+  lastRunAt   DateTime? @db.Timestamptz
+  lastOkAt    DateTime? @db.Timestamptz
+  lastError   String?
+  records     Int       @default(0)
 }
 
 /// Phụ đề WebVTT của một video. Dùng chung cho mọi bài gắn video đó, có hiệu lực ngay (không cần xuất bản lại).

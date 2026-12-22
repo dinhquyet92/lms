@@ -108,6 +108,7 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `CERT_FONT`, `CERT_FONT_BOLD` | Trống | Đường dẫn phông TTF có tiếng Việt cho chứng chỉ; trống thì dùng DejaVu Sans |
 | `XAPI_FORWARD_ENDPOINT`, `XAPI_FORWARD_KEY`, `XAPI_FORWARD_SECRET` | Trống | Worker chuyển nhật ký học tập sang một LRS bên ngoài (Learning Locker, Veracity, SCORM Cloud...) bằng Basic auth. Trống thì không chuyển |
 | `XAPI_FORWARD_MS`, `LTI_GRADE_SYNC_MS` | 30000, 60000 | Chu kỳ chuyển nhật ký xAPI và gửi điểm về nền tảng LTI |
+| `LIBRARY_DSPACE_URL`, `LIBRARY_MODE` và các biến `LIBRARY_*` | Trống | Nối thư viện số DSpace (mục 11a). Trống thì tắt |
 
 ## 4. PostgreSQL
 
@@ -274,6 +275,43 @@ Hóa đơn ghi giá niêm yết của từng khóa, một dòng chiết khấu t
 
 Hiện chỉ có nhà cung cấp giả lập (`INVOICE_PROVIDER=mock`): sinh số hóa đơn và mã tra cứu, không gửi tới cơ quan thuế, nên `DEPLOY_ENV=production` không nhận giá trị này. Khi chưa có hợp đồng, đặt `INVOICE_PROVIDER=none`: hệ thống không tạo hóa đơn, kế toán xuất hóa đơn ở phần mềm đang dùng. Kết nối VNPT Invoice, Viettel hoặc MISA cần viết thêm một adapter trong `apps/api/src/adapters/` khi có hợp đồng và tài liệu API của nhà cung cấp.
 
+## 11a. Thư viện số (DSpace)
+
+LMS nối với thư viện số DSpace của trường: giảng viên tìm tài liệu trên thư viện ngay trong trang soạn bài và gắn vào bài (kèm ghi chú, đánh dấu bắt buộc đọc); học viên thấy nhan đề, tác giả, năm, tóm tắt (Dublin Core) và mở tài liệu trên thư viện. Tệp không chép sang LMS: thư viện vẫn là nơi giữ tệp và quyết định ai được đọc. Không đặt các biến dưới đây thì phần thư viện số ẩn đi.
+
+**DSpace 7, 8, 9 (khuyên dùng, cách nối REST API):**
+
+```ini
+LIBRARY_DSPACE_URL=https://thuvien.truong.edu.vn/server   # địa chỉ REST (phần trước /api); máy chủ LMS phải gọi tới được
+# Không bắt buộc:
+LIBRARY_DSPACE_PUBLIC_URL=                 # địa chỉ REST trình duyệt học viên mở được, khi khác địa chỉ trên (ví dụ LMS gọi http://dspace:8080/server trong mạng nội bộ)
+LIBRARY_DSPACE_UI_URL=                     # giao diện thư viện; để trống thì dùng địa chỉ DSpace tự báo (dspace.ui.url)
+LIBRARY_DSPACE_SCOPE=                      # UUID một đơn vị hoặc bộ sưu tập để chỉ tìm trong đó
+LIBRARY_NAME=                              # tên hiện cho học viên; để trống thì dùng tên DSpace tự báo
+LIBRARY_REFRESH_HOURS=24                   # worker đọc lại thông tin và quyền tải của tài liệu đã gắn sau bấy nhiêu giờ
+```
+
+Đặt cho cả `api` và `worker`, rồi `docker compose up -d api worker`. Không cần tài khoản DSpace: LMS chỉ đọc, như người chưa đăng nhập. Vì vậy LMS chỉ thấy tài liệu thư viện cho công khai thông tin; với từng tệp, LMS hỏi DSpace người chưa đăng nhập có tải được không (tính năng `canDownload`), nên tệp hạn chế, tệp nhúng thời hạn (embargo) đều theo đúng quyền đặt ở thư viện:
+
+- **Mở công khai**: học viên bấm **Mở PDF** là đọc ngay (địa chỉ `.../server/api/core/bitstreams/<mã>/content`).
+- **Cần đăng nhập thư viện**: nút mở dẫn tới trang đăng nhập của thư viện. Học viên cần tài khoản thư viện; nếu DSpace và LMS cùng dùng một hệ thống đăng nhập (ví dụ WSO2), học viên không phải đăng nhập lại.
+- **Chỉ có thông tin**: tài liệu không có tệp số hóa (bản in), học viên xem trang tài liệu để biết chỗ mượn.
+
+Trình duyệt học viên phải mở được địa chỉ giao diện và địa chỉ REST công khai của thư viện. Thư viện chỉ mở trong mạng trường thì học viên ở ngoài không mở được tệp; khi đó mở thư viện ra ngoài qua proxy hoặc dùng VPN.
+
+**DSpace 5, 6 (cách nối OAI-PMH):** REST API cũ của DSpace 6 khác hẳn bản 7, nên LMS thu thập bản ghi Dublin Core qua OAI-PMH về máy mình rồi giảng viên tìm trên bản sao đó (gõ không dấu cũng tìm được).
+
+```ini
+LIBRARY_MODE=oai
+LIBRARY_OAI_URL=https://dlib.truong.edu.vn/oai/request
+LIBRARY_DSPACE_UI_URL=https://dlib.truong.edu.vn/jspui       # hoặc .../xmlui; dùng để dựng liên kết .../handle/<handle>
+LIBRARY_OAI_SET=                                             # không bắt buộc, ví dụ col_123456789_2 để chỉ lấy một bộ sưu tập
+```
+
+Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_HOURS` giờ lấy phần mới từ mốc lần trước. Quản trị bấm **Thu thập ngay** ở mục **Thư viện số** của trang quản trị để lấy ngay. OAI-PMH không cho biết quyền tải từng tệp, nên học viên mở trang tài liệu trên thư viện rồi tải ở đó. Thư viện DSpace 7 trở lên cũng có OAI-PMH, nhưng nên dùng REST API để có quyền tải từng tệp.
+
+Kiểm tra: trang quản trị, mục **Thư viện số** báo **Đang hoạt động** kèm phiên bản DSpace; gõ một từ khóa ở ô **Tra cứu thư viện** thấy tài liệu. Lỗi thường gặp: `LIBRARY_DSPACE_URL` thiếu phần `/server` (báo "không phải máy chủ REST"), tường lửa chặn máy LMS gọi sang thư viện (báo "Không kết nối được thư viện số").
+
 ## 12. Nâng cấp phiên bản
 
 ```bash
@@ -372,6 +410,7 @@ Trước khi mở bán, thử tải bằng k6 trên máy Dell với số ngườ
 15. Grafana, bảng **LMS: vận hành**: bốn ô **Chạy** xanh, ô **Sao lưu gần nhất** báo vài phút. Gửi thử một cảnh báo (`deploy/monitoring/README.md`) và thấy nó tới email hoặc Telegram.
 16. Tạo một mã giảm giá và một combo ở trang quản trị; trang khóa học hiện gợi ý combo; thêm hai khóa vào giỏ, thanh toán cả giỏ với mã giảm. **Báo cáo doanh thu** hiện đơn đó, tổng theo khóa bằng tổng theo ngày.
 17. Nếu dùng kho S3: tải một video từ Thư viện video, nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
+18. Nếu nối thư viện số: mục **Thư viện số** báo **Đang hoạt động**; giảng viên gắn một tài liệu vào bài, xuất bản; học viên bấm **Mở** thì tài liệu mở trên thư viện (mục 11a).
 
 ## 15. Chưa có trong mã
 

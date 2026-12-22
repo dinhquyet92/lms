@@ -304,3 +304,8 @@ select.input.wrong { border-color: var(--bad); background: var(--bad-soft); }
 .cart-list .cart-art { width: 96px; flex: none; border-radius: 6px; overflow: hidden; }
 .combo-head { display: grid; grid-template-columns: 1fr 320px; gap: 32px; align-items: start; margin-top: 12px; }
 @media (max-width: 860px) { .combo-head { grid-template-columns: 1fr; } }
+
+/* Tài liệu thư viện số (DSpace) */
+.lib-list li.lib-item { align-items: flex-start; }
+.lib-list li.lib-item > svg { margin-top: 2px; color: var(--brand); }
+.lib-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

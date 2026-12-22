@@ -8,6 +8,8 @@ export interface VQuestion {
   data?: any; points?: number; tags?: string[]; difficulty?: number;
 }
 export interface VResource { id: string; title: string; filename: string; mime: string; sizeBytes: number }
+/** Tài liệu thư viện số gắn vào bài: mã LibraryRef, ghi chú và bắt buộc đọc lúc xuất bản (thông tin mô tả đọc bản mới nhất). */
+export interface VLibraryRef { id: string; note: string; required: boolean }
 export interface VLesson {
   id: string; title: string; kind: 'VIDEO' | 'TEXT' | 'QUIZ' | 'ASSIGNMENT' | 'PACKAGE'; durationSec: number; isPreview: boolean; body: string;
   /** Không có ở phiên bản xuất bản trước khi có Markdown: coi là PLAIN. */
@@ -15,6 +17,7 @@ export interface VLesson {
   /** Điều kiện hoàn thành. Phiên bản cũ không có: video 90%, bài đọc 0 giây (xem completionRule). */
   minWatchPercent?: number; minReadSec?: number;
   resources?: VResource[];
+  library?: VLibraryRef[];
   /** Bài phải hoàn thành trước; trọng số trong điểm tổng. */
   prerequisiteIds?: string[]; gradeWeight?: number;
   mediaKey: string | null;
@@ -53,7 +56,7 @@ export function publicOutline(c: VContent) {
     id: s.id, title: s.title,
     lessons: s.lessons.map((l) => ({
       id: l.id, title: l.title, kind: l.kind, durationSec: l.durationSec, isPreview: l.isPreview,
-      questionCount: l.quiz ? l.quiz.questions.length + (l.quiz.drawRules ?? []).reduce((a, r) => a + r.count, 0) : 0, resourceCount: l.resources?.length ?? 0,
+      questionCount: l.quiz ? l.quiz.questions.length + (l.quiz.drawRules ?? []).reduce((a, r) => a + r.count, 0) : 0, resourceCount: l.resources?.length ?? 0, libraryCount: l.library?.length ?? 0,
     })),
   }));
 }
@@ -65,7 +68,7 @@ export function publicOutline(c: VContent) {
 export async function publishCourse(tx: any, courseId: string, actorId: string | null) {
   const c = await tx.course.findUniqueOrThrow({
     where: { id: courseId },
-    include: { sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { assignment: true, resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { where: { deletedAt: null }, orderBy: { position: 'asc' } } } } } } } },
+    include: { sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { assignment: true, resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, libraryRefs: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { where: { deletedAt: null }, orderBy: { position: 'asc' } } } } } } } },
       questionBank: { where: { deletedAt: null, quizId: null }, orderBy: { position: 'asc' } },
     },
   });
@@ -105,6 +108,7 @@ export async function publishCourse(tx: any, courseId: string, actorId: string |
             rubric: l.assignment.rubric, passPercent: l.assignment.passPercent, maxSubmissions: l.assignment.maxSubmissions,
           } : null,
           resources: (l.resources ?? []).map((r: any) => ({ id: r.id, title: r.title, filename: r.filename, mime: r.mime, sizeBytes: Number(r.sizeBytes) })),
+          library: (l.libraryRefs ?? []).map((r: any) => ({ id: r.id, note: r.note, required: r.required })),
           mediaKey: l.mediaKey,
           package: pk ? { id: pk.id, standard: pk.standard, title: pk.title, launch: pk.launch, auId: pk.auId, moveOn: pk.moveOn, masteryScore: pk.masteryScore, graded: l.packageGraded, passPercent: l.packagePassPercent } : null,
           quiz: l.quiz ? {

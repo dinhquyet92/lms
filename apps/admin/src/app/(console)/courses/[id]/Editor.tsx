@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui';
 import { QuizEditor } from './QuizEditor';
 import { MarkdownEditor } from './MarkdownEditor';
 import { LessonResources } from './LessonResources';
+import { LessonLibrary } from './LessonLibrary';
 import { LearningRecords } from './LearningRecords';
 import { QuestionBank } from './QuestionBank';
 import { Gradebook } from './Gradebook';
@@ -249,6 +250,7 @@ function LessonPane({ lesson, course, sections, media, call, busy, toast }: any)
       {lesson.kind === 'ASSIGNMENT' && <AssignmentEditor lesson={lesson} call={call} busy={busy} />}
       {lesson.kind === 'PACKAGE' && <PackageEditor lesson={lesson} call={call} busy={busy} toast={toast} />}
       {lesson.kind !== 'QUIZ' && <LessonResources lesson={lesson} call={call} busy={busy} toast={toast} />}
+      <LessonLibrary key={lesson.id} lesson={lesson} courseId={course.id} call={call} busy={busy} toast={toast} />
       {lesson.kind === 'QUIZ' && <QuizEditor lesson={lesson} courseId={course.id} call={call} busy={busy} />}
     </div>
   );

@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 import {
   BarChart3, BookOpen, Landmark, PackageOpen, TicketPercent, TrendingUp, CheckSquare, Database, Plug, Building2, ClipboardCheck, ExternalLink, FileText, Film, History, KeyRound, ListChecks, LogOut, Mail, MessageSquare, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
+import { Library } from 'lucide-react';
 import { initials, ROLE_LABEL } from '@lms/ui/format';
 import { api } from '@/lib/api';
 import { LogoMark } from './Logo';
@@ -14,6 +15,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: 'Nội dung', items: [
     { href: '/courses', label: 'Khóa học', icon: BookOpen, roles: ['ADMIN', 'INSTRUCTOR'] },
     { href: '/media', label: 'Thư viện video', icon: Film, roles: ['ADMIN', 'INSTRUCTOR'] },
+    { href: '/library', label: 'Thư viện số', icon: Library, roles: ['ADMIN', 'INSTRUCTOR'] },
     { href: '/reviews', label: 'Chấm bài', icon: CheckSquare, roles: ['ADMIN', 'INSTRUCTOR'], badge: 'reviews' },
     { href: '/qa', label: 'Hỏi đáp', icon: MessageSquare, roles: ['ADMIN', 'INSTRUCTOR'], badge: 'qa' },
   ] },

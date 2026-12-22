@@ -12,6 +12,7 @@ import { dateTime } from '@lms/ui/format';
 import { Notes } from './Notes';
 import { Discussion } from './Discussion';
 import { LessonBody, Resources, Transcript, useReadCountdown, WatchProgress } from './LessonExtras';
+import { LibraryRefs } from './LibraryRefs';
 
 /** Khung mời mua khi đang học thử. */
 function TrialCta({ slug, buyLabel, lockedCount, text }: { slug: string; buyLabel: string; lockedCount: number; text?: string }) {
@@ -92,6 +93,7 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
               <LessonBody html={lesson.bodyHtml} />
             )}
             {lesson.resourceCount > 0 && <p className="small muted">Bài này có {lesson.resourceCount} tài liệu đính kèm, tải được sau khi {buyLabel.toLowerCase()}.</p>}
+            {lesson.libraryCount > 0 && <p className="small muted">Bài này có {lesson.libraryCount} tài liệu thư viện số, mở được sau khi {buyLabel.toLowerCase()}.</p>}
             <TrialCta slug={slug} buyLabel={buyLabel} lockedCount={lockedCount} />
             <div className="row">
               {next && <Link className="btn btn-ghost" href={`/learn/${slug}?lesson=${next.id}`}>Bài học thử tiếp theo <ArrowRight size={16} /></Link>}
@@ -118,6 +120,7 @@ export function LessonView({ slug, lesson, next, prev, courseDone, preview = fal
                 <h2 style={{ fontSize: 26 }}>{lesson.title}</h2>
                 <LessonBody html={lesson.bodyHtml} />
                 <Resources items={lesson.resources} />
+                <LibraryRefs items={lesson.library} readingListHref={`/learn/${slug}?view=library`} />
                 {!done && needWatch > 0 && <WatchProgress percent={watched} need={needWatch} />}
                 {!done && readLeft > 0 && <p className="small muted" role="status">Bạn có thể đánh dấu hoàn thành sau {readLeft} giây nữa.</p>}
                 {err && <div className="notice notice-warn" role="alert">{err}</div>}

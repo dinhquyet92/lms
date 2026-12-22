@@ -13,6 +13,8 @@ import { forwardXapi } from './modules/xapi/forward.js';
 import { syncLtiGrades } from './modules/lti/services.js';
 import { cleanStaleUploads, expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
 import { WORKER_BEAT_KEY } from './common/redis.service.js';
+import { LibraryService } from './modules/library/library.service.js';
+import { libraryConfig } from './modules/library/dspace.js';
 
 assertRuntimeConfig();
 
@@ -127,6 +129,21 @@ every(5 * 60_000, republishStuck);
 every(30_000, beat);
 every(Number(process.env.XAPI_FORWARD_MS ?? 30_000), () => forwardXapi(prisma, log));
 every(Number(process.env.LTI_GRADE_SYNC_MS ?? 60_000), () => syncLtiGrades(prisma, log));
+// Thư viện số: chế độ oai thu thập bản ghi mới, rồi cập nhật thông tin và quyền tải của tài liệu đã gắn vào bài
+const library = new LibraryService(prisma);
+every(Number(process.env.LIBRARY_SYNC_MS ?? 30 * 60_000), async () => {
+  const cfg = libraryConfig();
+  if (!cfg) return;
+  if (cfg.mode === 'oai') {
+    const last = await prisma.librarySync.findUnique({ where: { id: 'dspace' } });
+    if (!last?.lastRunAt || Date.now() - last.lastRunAt.getTime() > cfg.refreshHours * 3600_000) {
+      const r = await library.harvest();
+      log.log(`Thư viện số: thu thập OAI-PMH ${r.harvested} bản ghi`);
+    }
+  }
+  const r = await library.refreshDue();
+  if (r.checked) log.log(`Thư viện số: cập nhật ${r.checked} tài liệu đã gắn`);
+});
 log.log('Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ');
 void loop();
 

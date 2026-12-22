@@ -187,7 +187,7 @@ export class AuthoringController {
     const c = await this.prisma.course.findUnique({
       where: { id },
       include: {
-        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { orderBy: { position: 'asc' } } } }, assignment: true } } } },
+        sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, libraryRefs: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { orderBy: { position: 'asc' } } } }, assignment: true } } } },
         versions: { orderBy: { number: 'desc' }, select: { id: true, number: true, lessonCount: true, totalSec: true, publishedAt: true } },
         _count: { select: { enrollments: true } },
       },
