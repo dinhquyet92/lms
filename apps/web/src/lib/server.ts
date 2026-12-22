@@ -44,9 +44,14 @@ export async function getMe(): Promise<Me | null> {
   try { return (await serverApi<{ user: Me | null }>('/auth/me')).user; } catch { return null; }
 }
 /** Trạng thái xác thực hai lớp và xác minh email của phiên hiện tại. */
-export interface MfaStatus { enabled: boolean; verified: boolean; required: boolean; emailVerified: boolean }
+export interface MfaStatus { enabled: boolean; verified: boolean; required: boolean; emailVerified: boolean; hasPassword?: boolean; ssoLinked?: boolean }
 export async function getSession(): Promise<{ user: Me | null; mfa: MfaStatus | null }> {
   try { return await serverApi('/auth/me'); } catch { return { user: null, mfa: null }; }
 }
 export const isStaff = (r?: string) => !!r && ['ADMIN', 'ACCOUNTANT', 'INSTRUCTOR', 'ORG_MANAGER'].includes(r);
 export const ADMIN_URL = process.env.ADMIN_URL ?? 'http://localhost:3001';
+
+/** Nút đăng nhập một lần (SSO, ví dụ WSO2): null khi API chưa bật OIDC. */
+export async function ssoInfo(): Promise<{ label: string } | null> {
+  try { const r = await serverApi<{ enabled: boolean; label?: string }>('/auth/sso'); return r.enabled ? { label: r.label ?? 'Đăng nhập một lần (SSO)' } : null; } catch { return null; }
+}

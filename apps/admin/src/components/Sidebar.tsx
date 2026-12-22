@@ -41,7 +41,8 @@ const GROUPS: { title: string; items: Item[] }[] = [
 
 export function Sidebar({ me, siteUrl, badges }: { me: { fullName: string; email: string; role: string }; siteUrl: string; badges: Record<string, number> }) {
   const path = usePathname();
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }); window.location.href = '/login'; };
+  // Phiên mở bằng đăng nhập một lần: sang máy chủ SSO đăng xuất luôn phiên bên đó, rồi quay về trang đăng nhập
+  const logout = async () => { const r = await api<{ ssoLogoutUrl?: string }>('/auth/logout', { method: 'POST', body: { app: 'admin' } }); window.location.href = r?.ssoLogoutUrl ?? '/login'; };
   return (
     <aside className="side">
       <div className="side-top"><LogoMark /><div>Học Viện LMS<small>Quản trị · bản demo</small></div></div>

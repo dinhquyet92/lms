@@ -147,11 +147,12 @@ export class AdminController {
     const us = await this.prisma.user.findMany({
       where: { deletedAt: null, ...(q ? { OR: [{ email: { contains: q, mode: 'insensitive' } }, { fullName: { contains: q, mode: 'insensitive' } }] } : {}) },
       orderBy: { createdAt: 'desc' }, take: 200,
-      include: { org: { select: { name: true } }, _count: { select: { enrollments: true, orders: true, sessions: true } } },
+      include: { org: { select: { name: true } }, _count: { select: { enrollments: true, orders: true, sessions: true, externalIdentities: true } } },
     });
     return us.map((u) => ({
       id: u.id, email: u.email, fullName: u.fullName, role: u.role, extraTimePercent: u.extraTimePercent, org: u.org?.name ?? null, createdAt: u.createdAt,
       enrollments: u._count.enrollments, orders: u._count.orders, sessions: u._count.sessions, needsPassword: !u.passwordHash, totpEnabled: !!u.totpEnabledAt, emailVerified: !!u.emailVerifiedAt,
+      ssoLinked: u._count.externalIdentities > 0,
     }));
   }
 
@@ -168,6 +169,18 @@ export class AdminController {
   @Roles() @Post('users/:id/totp-reset')
   resetTotp(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
     return this.identity.adminResetTotp(actor, id);
+  }
+
+  /**
+   * Gỡ tài khoản đăng nhập một lần (SSO) khỏi tài khoản LMS, ví dụ khi email bên WSO2 bị cấp lại cho người khác.
+   * Phiên mở bằng SSO bị đăng xuất; lần đăng nhập SSO sau sẽ gắn lại theo email (nếu IdP xác nhận email).
+   */
+  @Roles() @Post('users/:id/sso-unlink')
+  async ssoUnlink(@Param('id') id: string, @CurrentUser() actor: AuthUser) {
+    const r = await this.prisma.externalIdentity.deleteMany({ where: { userId: id } });
+    await this.prisma.session.deleteMany({ where: { userId: id, ssoSub: { not: null } } });
+    await this.audit.log(actor, 'auth.sso_unlink', 'User', id, { removed: r.count });
+    return { ok: true, removed: r.count };
   }
 
   /** Cộng thêm thời gian làm bài kiểm tra tính giờ cho một người học (WCAG 2.2.1). */

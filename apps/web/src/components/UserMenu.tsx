@@ -13,7 +13,8 @@ export function UserMenu({ me, adminUrl }: { me: { fullName: string; email: stri
     document.addEventListener('click', off);
     return () => document.removeEventListener('click', off);
   }, []);
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }); window.location.href = '/'; };
+  // Phiên mở bằng đăng nhập một lần: sang máy chủ SSO đăng xuất luôn phiên bên đó, rồi quay về trang chủ
+  const logout = async () => { const r = await api<{ ssoLogoutUrl?: string }>('/auth/logout', { method: 'POST', body: { app: 'web' } }); window.location.href = r?.ssoLogoutUrl ?? '/'; };
   return (
     <div className="user-menu" ref={ref}>
       <button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} aria-label="Tài khoản">

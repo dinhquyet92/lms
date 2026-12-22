@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { oidcConfigProblems } from '../modules/identity/oidc.js';
 
 /**
  * Cấu hình bí mật và chế độ chạy.
@@ -111,6 +112,7 @@ export function runtimeConfigProblems(): string[] {
   if (process.env.MEDIA_SEGMENTS === 'signed' && process.env.STORAGE_DRIVER !== 's3') problems.push('MEDIA_SEGMENTS=signed chỉ dùng được với STORAGE_DRIVER=s3');
   if (process.env.MEDIA_CDN_BASE && !process.env.MEDIA_CDN_BASE.startsWith('https://')) problems.push('MEDIA_CDN_BASE phải là địa chỉ https:// của CDN đứng trước kho video');
   if (env === 'production' && process.env.OPENAPI === 'on') problems.push('OPENAPI=on không dùng khi DEPLOY_ENV=production (tài liệu API chỉ mở ở máy thử)');
+  problems.push(...oidcConfigProblems(true));
   if (!process.env.WEB_ORIGIN?.startsWith('https://')) problems.push('WEB_ORIGIN phải là địa chỉ https:// của trang học viên');
   // Gói SCORM, cmi5 chạy mã của bên thứ ba: luôn phải ở miền khác trang học (kể cả máy demo) để không đọc được phiên đăng nhập.
   const content = process.env.CONTENT_ORIGIN ?? '';

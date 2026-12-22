@@ -88,6 +88,11 @@ jobs:
           LTI_ALLOW_INSECURE=on
           JOB_ATTEMPTS=2
           BANK_WEBHOOK_KEY=ci-webhook-key-0123456789abcdef0123456789
+          OIDC_ISSUER=http://127.0.0.1:4960
+          OIDC_CLIENT_ID=lms-ci
+          OIDC_CLIENT_SECRET=ci-oidc-secret-0123456789
+          OIDC_MFA_AMR=totp
+          ADMIN_ORIGIN=http://localhost:3001
           ENV
       - name: Dựng (Prisma client, API, web, admin)
         run: |
@@ -110,6 +115,11 @@ jobs:
         run: |
           set -a; . ./.env; set +a
           node scripts/smoke.mjs
+      - name: Kiểm thử đăng nhập một lần (OIDC, IdP giả lập thay WSO2)
+        working-directory: apps/api
+        run: |
+          set -a; . ./.env; set +a
+          node scripts/sso-smoke.mjs
       - name: Số đo Prometheus trả được
         run: curl -sf http://127.0.0.1:4000/metrics | grep -E '^lms_up\{component="database"\} 1$'
       - name: Lỗ hổng thư viện (chỉ báo, không chặn)

@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { CurrentUser, Public, Roles, SESSION_COOKIE, isStaffRole, type AuthUser } from '../../common/auth.js';
 import { AuditService } from '../../common/audit.service.js';
 import { IdentityService } from './identity.service.js';
+import { SsoService, type SsoSessionInfo } from './sso.service.js';
 
 class RegisterDto {
   @IsEmail({}, { message: 'Email không hợp lệ' }) email: string;
@@ -35,10 +36,10 @@ class TotpCodeDto {
 
 @Controller('auth')
 export class IdentityController {
-  constructor(private svc: IdentityService, private audit: AuditService) {}
+  constructor(private svc: IdentityService, private audit: AuditService, private sso: SsoService) {}
 
-  private async startSession(u: { id: string; role: AuthUser['role'] }, req: Request, res: Response, mfa = false) {
-    const { token, maxAgeMs } = await this.svc.createSession(u.id, req.headers['user-agent'], { staff: isStaffRole(u.role), mfa });
+  private async startSession(u: { id: string; role: AuthUser['role'] }, req: Request, res: Response, mfa = false, sso?: SsoSessionInfo | null) {
+    const { token, maxAgeMs } = await this.svc.createSession(u.id, req.headers['user-agent'], { staff: isStaffRole(u.role), mfa, sso });
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: maxAgeMs, path: '/',
     });
@@ -64,7 +65,7 @@ export class IdentityController {
   @Post('login/totp')
   async loginTotp(@Body() dto: TotpLoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const u = await this.svc.completeMfaLogin(dto.ticket, dto.code);
-    await this.startSession(u, req, res, true);
+    await this.startSession(u, req, res, true, await this.svc.takeMfaTicketSso(dto.ticket));
     return { ok: true, role: u.role };
   }
 
@@ -115,14 +116,19 @@ export class IdentityController {
     return this.svc.totpVerifySession(u, (req as any).sessionId, dto.code);
   }
 
+  /**
+   * Đăng xuất. Phiên mở bằng SSO: trả thêm ssoLogoutUrl để trình duyệt sang IdP đăng xuất luôn phiên bên đó
+   * (các ứng dụng khác dùng chung WSO2 cũng được báo đăng xuất). app=admin khi gọi từ trang quản trị.
+   */
   @Public()
   @Post('logout')
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @CurrentUser() user?: AuthUser) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: { app?: string } = {}, @CurrentUser() user?: AuthUser) {
     const t = req.cookies?.[SESSION_COOKIE];
     if (t && user) await this.audit.log(user, 'auth.logout', 'User', user.id);
-    if (t) await this.svc.destroySession(t);
+    const s = t ? await this.svc.destroySession(t) : null;
     res.clearCookie(SESSION_COOKIE, { path: '/' });
-    return { ok: true };
+    const ssoLogoutUrl = await this.sso.logoutUrl(s, body?.app === 'admin' ? 'admin' : 'web').catch(() => null);
+    return ssoLogoutUrl ? { ok: true, ssoLogoutUrl } : { ok: true };
   }
 
   @Public()

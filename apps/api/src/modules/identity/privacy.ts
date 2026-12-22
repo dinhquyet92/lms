@@ -25,7 +25,7 @@ export async function collectUserData(prisma: PrismaService, userId: string) {
   });
   const [sessions, enrollments, orders, progress, notes, posts, certificates, attempts, submissions, appeals, packageAttempts,
     learningEvents, xapi, ltiAccounts, projectMemberships, dataRequests, emails, activity] = await Promise.all([
-    prisma.session.findMany({ where: { userId }, select: { userAgent: true, createdAt: true, lastSeenAt: true, expiresAt: true } }),
+    prisma.session.findMany({ where: { userId }, select: { userAgent: true, createdAt: true, lastSeenAt: true, expiresAt: true, ssoSub: true } }),
     prisma.enrollment.findMany({ where: { userId }, include: { course: { select: { title: true } } } }),
     prisma.order.findMany({ where: { userId }, include: { items: true, payments: { omit: { raw: true } }, invoice: true } }),
     prisma.lessonProgress.findMany({ where: { userId }, omit: { watchedMap: true } }),
@@ -44,9 +44,10 @@ export async function collectUserData(prisma: PrismaService, userId: string) {
     prisma.outgoingEmail.findMany({ where: { to: user.email }, select: { subject: true, createdAt: true }, orderBy: { createdAt: 'asc' } }),
     prisma.auditLog.findMany({ where: { actorId: userId }, select: { action: true, entity: true, createdAt: true }, orderBy: { createdAt: 'asc' } }),
   ]);
+  const ssoAccounts = await prisma.externalIdentity.findMany({ where: { userId }, select: { issuer: true, subject: true, email: true, createdAt: true, lastLoginAt: true } });
   const platforms = await prisma.ltiPlatform.findMany({ where: { id: { in: ltiAccounts.map((a) => a.platformId) } }, select: { id: true, name: true } });
   return {
-    exportedAt: new Date(), user, sessions, enrollments, orders, progress, notes, posts, certificates, attempts, submissions, gradeAppeals: appeals, packageAttempts,
+    exportedAt: new Date(), user, ssoAccounts, sessions, enrollments, orders, progress, notes, posts, certificates, attempts, submissions, gradeAppeals: appeals, packageAttempts,
     learningRecords: learningEvents.map((e) => toStatement(e, user.fullName)),
     xapiStatements: xapi.map((x) => ({ stored: x.stored, statement: x.statement })),
     ltiAccounts: ltiAccounts.map((a) => ({ platform: platforms.find((p) => p.id === a.platformId)?.name ?? '', sub: a.sub, createdAt: a.createdAt })),
@@ -70,6 +71,7 @@ export async function anonymizeUser(tx: Tx, userId: string): Promise<{ files: st
   await tx.xapiStatement.deleteMany({ where: { OR: xf } });
   await tx.xapiDocument.deleteMany({ where: { OR: xf.slice(1) as any } });
   await tx.session.deleteMany({ where: { userId } });
+  await tx.externalIdentity.deleteMany({ where: { userId } });
   await tx.lessonNote.deleteMany({ where: { userId } });
   await tx.learningEvent.deleteMany({ where: { userId } });
   await tx.gradeAppeal.deleteMany({ where: { userId } });

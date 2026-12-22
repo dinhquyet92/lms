@@ -174,3 +174,7 @@ dialog.modal::backdrop { background: rgba(16, 18, 22, .5); }
 .skeleton { background: linear-gradient(90deg, #f0f1f3, #e7e9ec, #f0f1f3); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: var(--r-sm); }
 @keyframes sk { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Đường kẻ "hoặc" giữa nút đăng nhập một lần (SSO) và ô email, mật khẩu */
+.auth-or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--ink-2); font-size: 13px; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }

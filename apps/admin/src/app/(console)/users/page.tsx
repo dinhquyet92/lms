@@ -5,6 +5,7 @@ import { PageHead } from '@/components/PageHead';
 import { RoleSelect } from './RoleSelect';
 import { ExtraTimeSelect } from './ExtraTimeSelect';
 import { TotpReset } from './TotpReset';
+import { SsoUnlink } from './SsoUnlink';
 
 export const metadata = { title: 'Người dùng' };
 
@@ -29,7 +30,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<{ 
           <tbody>
             {us.map((u) => (
               <tr key={u.id}>
-                <td><div className="row" style={{ flexWrap: 'nowrap' }}><span className="avatar avatar-sm">{initials(u.fullName || u.email)}</span><span>{u.fullName}<div className="tiny muted">{u.email}{u.needsPassword && ' · chưa đặt mật khẩu'}{!u.needsPassword && !u.emailVerified && ' · chưa xác minh email'}</div></span></div></td>
+                <td><div className="row" style={{ flexWrap: 'nowrap' }}><span className="avatar avatar-sm">{initials(u.fullName || u.email)}</span><span>{u.fullName}<div className="tiny muted">{u.email}{u.needsPassword && !u.ssoLinked && ' · chưa đặt mật khẩu'}{!u.needsPassword && !u.emailVerified && ' · chưa xác minh email'}{u.ssoLinked && <> · <span data-sso="linked">đăng nhập SSO</span> <SsoUnlink id={u.id} name={u.fullName || u.email} /></>}</div></span></div></td>
                 <td className="small">{u.org ?? <span className="muted">Cá nhân</span>}</td>
                 <td>{u.id === me.id ? <span className="small">Quản trị (bạn)</span> : <RoleSelect id={u.id} role={u.role} name={u.fullName || u.email} />}</td>
                 <td><ExtraTimeSelect id={u.id} value={u.extraTimePercent ?? 0} name={u.fullName || u.email} /></td>

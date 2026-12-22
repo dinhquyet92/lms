@@ -11,6 +11,7 @@ import { openMediaKey, sealMediaKey } from '../../common/media-crypto.js';
 import { newTotpSecret, otpauthUrl, verifyTotp, base32Encode } from '../../common/totp.js';
 import { newId, randomToken, sha256 } from '../../common/ids.js';
 import { passwordProblem } from '../../common/password.js';
+import type { SsoSessionInfo } from './sso.service.js';
 
 
 const SESSION_DAYS = 14;
@@ -145,7 +146,7 @@ export class IdentityService {
   /** Giới hạn số thiết bị đăng nhập cùng lúc để hạn chế chia sẻ tài khoản; phiên cũ nhất bị đăng xuất. */
   static MAX_SESSIONS = Number(process.env.MAX_SESSIONS ?? 3);
 
-  async createSession(userId: string, userAgent?: string, opts: { staff?: boolean; mfa?: boolean } = {}) {
+  async createSession(userId: string, userAgent?: string, opts: { staff?: boolean; mfa?: boolean; sso?: SsoSessionInfo | null } = {}) {
     const old = await this.prisma.session.findMany({ where: { userId }, orderBy: { lastSeenAt: 'desc' }, select: { id: true } });
     const drop = old.slice(IdentityService.MAX_SESSIONS - 1).map((s) => s.id);
     if (drop.length) await this.prisma.session.deleteMany({ where: { id: { in: drop } } });
@@ -155,13 +156,17 @@ export class IdentityService {
       data: {
         id: newId(), userId, tokenHash: sha256(token), userAgent: userAgent?.slice(0, 200),
         expiresAt: new Date(Date.now() + maxAgeMs), mfaAt: opts.mfa ? new Date() : null,
+        ssoSid: opts.sso?.sid ?? null, ssoSub: opts.sso?.sub ?? null, ssoIdToken: opts.sso?.idToken ?? null,
       },
     });
     return { token, maxAgeMs };
   }
 
+  /** Xóa phiên; trả thông tin SSO của phiên (nếu mở bằng SSO) để đăng xuất chung bên IdP. */
   async destroySession(token: string) {
+    const s = await this.prisma.session.findUnique({ where: { tokenHash: sha256(token) }, select: { ssoSub: true, ssoIdToken: true } });
     await this.prisma.session.deleteMany({ where: { tokenHash: sha256(token) } });
+    return s;
   }
 
   /** Gửi lại liên kết đặt mật khẩu cho tài khoản tạo sẵn, tối đa một lần mỗi 10 phút. */
@@ -247,10 +252,18 @@ export class IdentityService {
   // ─── Xác thực hai lớp (TOTP) ───
 
   /** Bước 2 của đăng nhập cho tài khoản đã bật TOTP: cấp vé ngắn hạn, chưa tạo phiên. */
-  async issueMfaTicket(userId: string) {
+  async issueMfaTicket(userId: string, sso?: SsoSessionInfo) {
     const ticket = randomToken();
     await this.redis.set(`lms:mfa:${sha256(ticket)}`, userId, 'EX', MFA_TICKET_TTL_S);
+    // Đăng nhập qua SSO: giữ thông tin phiên IdP để gắn vào phiên LMS khi nhập đúng mã
+    if (sso) await this.redis.set(`lms:mfa:${sha256(ticket)}:sso`, JSON.stringify(sso), 'EX', MFA_TICKET_TTL_S);
     return ticket;
+  }
+
+  /** Thông tin SSO đi kèm vé bước 2 (nếu vé cấp từ đăng nhập SSO). Đọc một lần. */
+  async takeMfaTicketSso(ticket: string): Promise<SsoSessionInfo | null> {
+    const raw = await this.redis.getdel(`lms:mfa:${sha256(String(ticket))}:sso`);
+    return raw ? JSON.parse(raw) : null;
   }
 
   async completeMfaLogin(ticket: string, code: string) {
@@ -281,12 +294,16 @@ export class IdentityService {
 
   async mfaStatus(user: AuthUser | undefined, sessionMfaAt: Date | null | undefined) {
     if (!user) return null;
-    const u = await this.prisma.user.findUnique({ where: { id: user.id }, select: { totpEnabledAt: true, emailVerifiedAt: true } });
+    const u = await this.prisma.user.findUnique({ where: { id: user.id }, select: { totpEnabledAt: true, emailVerifiedAt: true, passwordHash: true, _count: { select: { externalIdentities: true } } } });
     return {
       enabled: !!u?.totpEnabledAt,
       verified: !!sessionMfaAt,
       required: isStaffRole(user.role) && staffMfaMode() === 'required',
       emailVerified: !!u?.emailVerifiedAt,
+      /** Có mật khẩu riêng trên LMS (tài khoản tạo qua SSO thì chưa có) */
+      hasPassword: !!u?.passwordHash,
+      /** Đã gắn tài khoản đăng nhập một lần (WSO2) */
+      ssoLinked: (u?._count.externalIdentities ?? 0) > 0,
     };
   }
 

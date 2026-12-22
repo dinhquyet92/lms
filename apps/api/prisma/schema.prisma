@@ -160,6 +160,7 @@ model User {
   createdAt    DateTime  @default(now()) @db.Timestamptz
   updatedAt    DateTime  @updatedAt @db.Timestamptz
   sessions     Session[]
+  externalIdentities ExternalIdentity[]
   enrollments  Enrollment[]
   orders       Order[]
   progress     LessonProgress[]
@@ -176,6 +177,29 @@ model Session {
   expiresAt  DateTime @db.Timestamptz
   /// Phiên đã qua bước xác thực hai lớp lúc nào; null là chưa
   mfaAt      DateTime? @db.Timestamptz
+  /// Phiên mở bằng đăng nhập một lần (OIDC, ví dụ WSO2): sid và sub của phiên bên IdP, dùng cho đăng xuất chung
+  ssoSid     String?
+  ssoSub     String?
+  /// id_token gửi kèm khi đăng xuất chung (id_token_hint); không dùng để gọi API nào
+  ssoIdToken String?
+
+  @@index([ssoSid])
+}
+
+/// Tài khoản bên ngoài gắn với tài khoản LMS (đăng nhập một lần qua OIDC). Một người có thể gắn nhiều.
+model ExternalIdentity {
+  id          String   @id @db.Uuid
+  provider    String   // 'oidc' (nhà cung cấp cấu hình trong OIDC_ISSUER)
+  issuer      String
+  subject     String   // claim sub của IdP, không đổi theo email
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email       String?
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  lastLoginAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([issuer, subject])
+  @@index([userId])
 }
 
 // ───────────── Catalog ─────────────

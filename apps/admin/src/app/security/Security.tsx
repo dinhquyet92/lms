@@ -20,7 +20,8 @@ export function Security({ email, mfa, home }: { email: string; mfa: MfaStatus; 
   const begin = () => run(async () => setSetup(await api('/auth/totp/setup', { body: {} })));
   const enable = () => run(async () => { await api('/auth/totp/enable', { body: { code } }); window.location.href = home; });
   const verify = () => run(async () => { await api('/auth/totp/verify', { body: { code } }); window.location.href = home; });
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }); window.location.href = '/login'; };
+  // Phiên mở bằng đăng nhập một lần: sang máy chủ SSO đăng xuất luôn phiên bên đó, rồi quay về trang đăng nhập
+  const logout = async () => { const r = await api<{ ssoLogoutUrl?: string }>('/auth/logout', { method: 'POST', body: { app: 'admin' } }); window.location.href = r?.ssoLogoutUrl ?? '/login'; };
   const codeField = (
     <div className="field"><label className="label" htmlFor="otp">Mã 6 số trong ứng dụng</label>
       <input id="otp" className="input" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} /></div>
