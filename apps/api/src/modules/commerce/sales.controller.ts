@@ -57,6 +57,8 @@ export class SalesController {
   @Public() @Get('bundles/:slug') bundle(@Param('slug') slug: string, @CurrentUser() u?: AuthUser) { return this.sales.bundleDetail(slug, u); }
 
   // ───── Quản trị: combo, mã giảm giá ─────
+  /** Khóa đang bán lẻ, để kế toán chọn khi giới hạn mã giảm giá hay soạn combo (kế toán không xem được danh sách khóa của giảng viên). */
+  @Roles('ACCOUNTANT') @Get('admin/sellable-courses') sellable() { return this.sales.sellableCourses(); }
   @Roles('ACCOUNTANT') @Get('admin/bundles') adminBundles() { return this.sales.adminBundles(); }
   @Roles() @Post('admin/bundles') createBundle(@CurrentUser() u: AuthUser, @Body() d: BundleDto) { return this.sales.createBundle(u, d); }
   @Roles() @Patch('admin/bundles/:id') updateBundle(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() d: BundleDto) { return this.sales.updateBundle(u, id, d); }

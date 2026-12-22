@@ -108,6 +108,10 @@ export class SalesService {
     return { ...b, owned };
   }
 
+  sellableCourses() {
+    return this.prisma.course.findMany({ where: { status: 'PUBLISHED', accessMode: 'PAID' }, select: { slug: true, title: true, accessMode: true, priceVnd: true }, orderBy: { title: 'asc' } });
+  }
+
   async adminBundles() {
     const bs = await this.prisma.bundle.findMany({ orderBy: { createdAt: 'desc' }, include: { courses: { orderBy: { position: 'asc' } } } });
     const cs = await this.prisma.course.findMany({ where: { id: { in: bs.flatMap((b) => b.courses.map((c) => c.courseId)) } }, select: { id: true, slug: true, title: true, priceVnd: true, status: true, accessMode: true } });

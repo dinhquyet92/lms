@@ -98,7 +98,7 @@ export function CheckoutForm({ selection, course, email, demo = false, back }: {
           )}
           {q.bundle && q.listTotalVnd != null && q.listTotalVnd > q.subtotalVnd && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Giá combo (tiết kiệm {vnd(q.listTotalVnd - q.subtotalVnd)})</span><span className="num">{vnd(q.subtotalVnd)}</span></div>}
           {!q.bundle && <div className="summary-row"><span className="sub">Học phí</span><span className="num">{vnd(q.subtotalVnd)}</span></div>}
-          {q.discountVnd > 0 && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Ưu đãi {q.coupon?.code} ({off})</span><span className="num">−{vnd(q.discountVnd)}</span></div>}
+          {q.discountVnd > 0 && <div className="summary-row" style={{ color: 'var(--ok)' }}><span>Ưu đãi {q.coupon?.code}{q.coupon?.amountOffVnd ? '' : ` (${off})`}</span><span className="num">−{vnd(q.discountVnd)}</span></div>}
           <div className="summary-total"><span>Tổng cộng</span><span className="num">{vnd(q.totalVnd)}</span></div>
           <div style={{ margin: '20px 0 6px' }}>
             <label className="label small" htmlFor="cp"><TicketPercent size={14} style={{ display: 'inline', verticalAlign: -2 }} /> Mã ưu đãi</label>

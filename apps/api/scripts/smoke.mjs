@@ -1501,6 +1501,10 @@ ok(await waitFor(async () => (await bo3u.get(`/orders/${bo3.body.code}`)).body.a
 const rec = (await acc.post('/admin/reconciliation', { date: vnToday() })).body;
 ok(rec.details.some((d) => /chưa khớp đơn/.test(d.issue)), 'đối soát trong ngày nêu khoản tiền về chưa khớp đơn', rec.details.map((d) => d.issue));
 
+// Kế toán soạn mã giảm giá, combo: có danh sách khóa đang bán lẻ (không cần quyền xem khóa của giảng viên)
+const sell = await acc.get('/admin/sellable-courses');
+ok(sell.status === 200 && sell.body.length >= 4 && sell.body.every((c) => c.accessMode === 'PAID'), 'kế toán lấy được danh sách khóa bán lẻ cho trang mã giảm giá, combo', sell.status);
+
 // g) Báo cáo doanh thu
 const rv = (await acc.get(`/admin/reports/revenue?from=${vnToday()}&to=${vnToday()}`)).body;
 ok(rv.rows.length === 1 && Number(rv.total.grossVnd) > 0 && Number(rv.total.netVnd) === Number(rv.total.grossVnd) - Number(rv.total.refundsVnd), 'báo cáo theo ngày: tiền vào, hoàn, thực thu', rv.total);

@@ -7,7 +7,7 @@ export const metadata = { title: 'Combo khóa học' };
 
 export default async function Bundles() {
   const me = await getMe();
-  const [bs, courses] = await Promise.all([serverApi<any[]>('/admin/bundles'), serverApi<any[]>('/admin/courses')]);
+  const [bs, courses] = await Promise.all([serverApi<any[]>('/admin/bundles'), serverApi<any[]>('/admin/sellable-courses')]);
   const paid = courses.filter((c) => c.accessMode === 'PAID').map((c) => ({ slug: c.slug, title: c.title, priceVnd: Number(c.priceVnd) }));
   const admin = me?.role === 'ADMIN';
   return (

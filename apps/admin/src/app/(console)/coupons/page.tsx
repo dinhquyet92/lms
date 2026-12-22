@@ -9,7 +9,7 @@ const STATE: Record<string, [string, string]> = { on: ['Đang dùng', 'ok'], off
 
 export default async function Coupons() {
   const me = await getMe();
-  const [cs, courses] = await Promise.all([serverApi<any[]>('/admin/coupons'), serverApi<any[]>('/admin/courses')]);
+  const [cs, courses] = await Promise.all([serverApi<any[]>('/admin/coupons'), serverApi<any[]>('/admin/sellable-courses')]);
   const paid = courses.filter((c) => c.accessMode === 'PAID').map((c) => ({ slug: c.slug, title: c.title }));
   return (
     <div className="page">
