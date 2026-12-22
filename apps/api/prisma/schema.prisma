@@ -384,6 +384,11 @@ model LibrarySync {
   lastOkAt    DateTime? @db.Timestamptz
   lastError   String?
   records     Int       @default(0)
+  /// Lượt thu thập chưa xong (dừng vì giới hạn số trang mỗi lần chạy, hoặc lỗi giữa chừng): resumptionToken để đọc tiếp,
+  /// mốc from của lượt đó, datestamp lớn nhất đã đọc. lastFrom chỉ tiến lên khi lượt đọc hết.
+  resumeToken String?
+  passFrom    DateTime? @db.Timestamptz
+  passMax     DateTime? @db.Timestamptz
 }
 
 /// Phụ đề WebVTT của một video. Dùng chung cho mọi bài gắn video đó, có hiệu lực ngay (không cần xuất bản lại).

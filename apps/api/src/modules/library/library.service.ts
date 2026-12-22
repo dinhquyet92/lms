@@ -56,7 +56,7 @@ export class LibraryService {
     return {
       enabled: true, mode: cfg.mode, ok, error, name: cfg.name ?? info?.name ?? 'Thư viện số', version: info?.version ?? null,
       ui: urls.ui, scope: cfg.scope, oaiSet: cfg.oaiSet, records, refs, refreshHours: cfg.refreshHours,
-      sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, records: sync.records } : null,
+      sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, records: sync.records, pending: !!sync.resumeToken } : null,
     };
   }
 
@@ -152,30 +152,53 @@ export class LibraryService {
   }
 
   /**
-   * Thu thập OAI-PMH (chế độ oai): lần đầu lấy hết, các lần sau lấy từ mốc thời gian lần trước (trừ lùi 1 ngày cho an toàn).
-   * Tối đa maxPages trang mỗi lần chạy; còn dở thì lần sau làm tiếp từ mốc đã ghi.
+   * Thu thập OAI-PMH (chế độ oai). Một lượt đọc hết danh sách từ mốc from (lần đầu: từ đầu; các lần sau: mốc lần trước lùi 1 ngày).
+   * Mỗi lần chạy đọc tối đa maxPages trang (LIBRARY_OAI_MAX_PAGES, mặc định 50); chưa hết thì lưu resumptionToken,
+   * lần sau đọc tiếp đúng chỗ dở. Mốc lastFrom chỉ tiến lên khi cả lượt đọc xong, nên không bỏ sót bản ghi.
+   * Thư viện báo token hết hạn (badResumptionToken) thì đọc lại lượt đó từ mốc from của nó.
    */
   async harvest(opts: { full?: boolean; maxPages?: number } = {}) {
     const cfg = requireConfig();
     if (cfg.mode !== 'oai') throw new BadRequestException('Thư viện đang nối qua REST API, không cần thu thập OAI-PMH');
+    const maxPages = Math.max(1, opts.maxPages ?? (Number(process.env.LIBRARY_OAI_MAX_PAGES ?? 50) || 50));
     const sync = await this.prisma.librarySync.upsert({ where: { id: SYNC_ID }, update: { lastRunAt: new Date() }, create: { id: SYNC_ID, lastRunAt: new Date() } });
-    const from = opts.full || !sync.lastFrom ? null : new Date(sync.lastFrom.getTime() - 86_400_000);
-    let token: string | null = null; let pages = 0; let n = 0; let maxStamp = sync.lastFrom;
+    const resuming = !opts.full && !!sync.resumeToken;
+    const from = resuming ? sync.passFrom : opts.full || !sync.lastFrom ? null : new Date(sync.lastFrom.getTime() - 86_400_000);
+    let token: string | null = resuming ? sync.resumeToken : null;
+    let passMax: Date | null = resuming ? sync.passMax : null;
+    if (!resuming) await this.prisma.librarySync.update({ where: { id: SYNC_ID }, data: { resumeToken: null, passFrom: from, passMax: null } });
+    let pages = 0; let n = 0; let restarted = false;
     try {
-      do {
-        const r = await oaiPage(cfg, { token, from });
+      for (;;) {
+        let r;
+        try { r = await oaiPage(cfg, { token, from }); }
+        catch (e) {
+          // Token cũ hết hạn ở thư viện: đọc lại lượt này từ mốc from của nó (một lần)
+          if (e instanceof LibraryError && e.code === 'badResumptionToken' && token && !restarted) { restarted = true; token = null; continue; }
+          throw e;
+        }
         for (const x of r.records) {
           const data = { handle: x.handle, title: x.title, authors: x.authors, year: x.year, itemType: x.itemType, publisher: x.publisher, abstract: x.abstract, subjects: x.subjects, language: x.language, formats: x.formats, itemUrl: x.itemUrl, datestamp: x.datestamp, deleted: x.deleted };
           await this.prisma.libraryRecord.upsert({ where: { identifier: x.identifier }, update: data, create: { identifier: x.identifier, ...data } });
-          if (!maxStamp || x.datestamp > maxStamp) maxStamp = x.datestamp;
+          if (!passMax || x.datestamp > passMax) passMax = x.datestamp;
           n++;
         }
         token = r.token; pages++;
-      } while (token && pages < (opts.maxPages ?? 50));
-      await this.prisma.librarySync.update({ where: { id: SYNC_ID }, data: { lastFrom: maxStamp, lastOkAt: new Date(), lastError: null, records: await this.prisma.libraryRecord.count({ where: { deleted: false } }) } });
-      return { harvested: n, pages, more: !!token };
+        // Ghi tiến độ sau mỗi trang: dừng giữa chừng (lỗi, khởi động lại) thì lần sau đọc tiếp từ đây
+        await this.prisma.librarySync.update({ where: { id: SYNC_ID }, data: { resumeToken: token, passMax } });
+        if (!token || pages >= maxPages) break;
+      }
+      const done = !token;
+      await this.prisma.librarySync.update({
+        where: { id: SYNC_ID },
+        data: {
+          lastOkAt: new Date(), lastError: null, records: await this.prisma.libraryRecord.count({ where: { deleted: false } }),
+          ...(done ? { lastFrom: passMax ?? sync.lastFrom, resumeToken: null, passFrom: null, passMax: null } : {}),
+        },
+      });
+      return { harvested: n, pages, more: !done };
     } catch (e: any) {
-      await this.prisma.librarySync.update({ where: { id: SYNC_ID }, data: { lastError: String(e?.message ?? e).slice(0, 500), ...(maxStamp ? { lastFrom: maxStamp } : {}) } });
+      await this.prisma.librarySync.update({ where: { id: SYNC_ID }, data: { lastError: String(e?.message ?? e).slice(0, 500) } });
       if (e instanceof LibraryError) libFail(e);
       throw e;
     }

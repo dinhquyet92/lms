@@ -417,7 +417,7 @@ LIBRARY_DSPACE_UI_URL=https://dlib.truong.edu.vn/jspui       # hoặc .../xmlui;
 LIBRARY_OAI_SET=                                             # không bắt buộc, ví dụ col_123456789_2 để chỉ lấy một bộ sưu tập
 ```
 
-Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_HOURS` giờ lấy phần mới từ mốc lần trước. Quản trị bấm **Thu thập ngay** ở mục **Thư viện số** của trang quản trị để lấy ngay. OAI-PMH không cho biết quyền tải từng tệp, nên học viên mở trang tài liệu trên thư viện rồi tải ở đó. Thư viện DSpace 7 trở lên cũng có OAI-PMH, nhưng nên dùng REST API để có quyền tải từng tệp.
+Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_HOURS` giờ lấy phần mới từ mốc lần trước. Mỗi lần chạy đọc tối đa `LIBRARY_OAI_MAX_PAGES` trang (mặc định 50); kho lớn chưa đọc hết thì LMS lưu `resumptionToken` và đọc tiếp đúng chỗ dở ở lần chạy sau (worker chạy lại sau 30 phút), mốc thời gian chỉ tiến lên khi đọc hết. Quản trị bấm **Thu thập ngay** ở mục **Thư viện số** của trang quản trị để lấy ngay. OAI-PMH không cho biết quyền tải từng tệp, nên học viên mở trang tài liệu trên thư viện rồi tải ở đó. Thư viện DSpace 7 trở lên cũng có OAI-PMH, nhưng nên dùng REST API để có quyền tải từng tệp.
 
 Kiểm tra: trang quản trị, mục **Thư viện số** báo **Đang hoạt động** kèm phiên bản DSpace; gõ một từ khóa ở ô **Tra cứu thư viện** thấy tài liệu. Lỗi thường gặp: `LIBRARY_DSPACE_URL` thiếu phần `/server` (báo "không phải máy chủ REST"), tường lửa chặn máy LMS gọi sang thư viện (báo "Không kết nối được thư viện số").
 

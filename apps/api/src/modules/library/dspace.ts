@@ -55,7 +55,8 @@ export function libraryConfig(): LibraryConfig | null {
 }
 
 export class LibraryError extends Error {
-  constructor(message: string, public status = 502) { super(message); }
+  /** code: mã lỗi OAI-PMH (badResumptionToken...) khi có */
+  constructor(message: string, public status = 502, public code: string | null = null) { super(message); }
 }
 
 async function get(url: string, accept = 'application/json', headers: Record<string, string> = {}) {
@@ -222,7 +223,7 @@ export function parseListRecords(body: string, ui: string | null): { records: Oa
   if (d.error) {
     const code = typeof d.error === 'object' ? d.error['@code'] : null;
     if (code === 'noRecordsMatch') return { records: [], token: null, error: null };
-    throw new LibraryError(`OAI-PMH báo lỗi ${code ?? ''}`.trim());
+    throw new LibraryError(`OAI-PMH báo lỗi ${code ?? ''}`.trim(), 502, typeof code === 'string' ? code : null);
   }
   const lr = d.ListRecords ?? {};
   const records: OaiRecord[] = [];

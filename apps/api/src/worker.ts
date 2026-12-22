@@ -136,9 +136,10 @@ every(Number(process.env.LIBRARY_SYNC_MS ?? 30 * 60_000), async () => {
   if (!cfg) return;
   if (cfg.mode === 'oai') {
     const last = await prisma.librarySync.findUnique({ where: { id: 'dspace' } });
-    if (!last?.lastRunAt || Date.now() - last.lastRunAt.getTime() > cfg.refreshHours * 3600_000) {
+    // Lượt dở dang (còn resumptionToken) thì đọc tiếp ngay lần chạy sau, không đợi hết chu kỳ
+    if (last?.resumeToken || !last?.lastRunAt || Date.now() - last.lastRunAt.getTime() > cfg.refreshHours * 3600_000) {
       const r = await library.harvest();
-      log.log(`Thư viện số: thu thập OAI-PMH ${r.harvested} bản ghi`);
+      log.log(`Thư viện số: thu thập OAI-PMH ${r.harvested} bản ghi${r.more ? ', còn tiếp' : ''}`);
     }
   }
   const r = await library.refreshDue();

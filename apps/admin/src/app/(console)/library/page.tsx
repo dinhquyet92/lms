@@ -25,7 +25,7 @@ export default async function LibraryPage() {
             <div className="kpi"><span>Kết nối</span><b className={s.ok ? '' : 'text-bad'}>{s.ok ? 'Đang hoạt động' : 'Lỗi'}</b><small>{s.ok ? (s.version ?? s.name) : s.error}</small></div>
             <div className="kpi"><span>Cách nối</span><b style={{ fontSize: 17 }}>{MODE[s.mode] ?? s.mode}</b><small>{s.ui ? `giao diện ${s.ui}` : 'chưa có địa chỉ giao diện thư viện'}</small></div>
             <div className="kpi"><span>Đã gắn vào bài</span><b>{s.refs}</b><small>tài liệu, cập nhật lại mỗi {s.refreshHours} giờ</small></div>
-            {s.mode === 'oai' && <div className="kpi"><span>Bản ghi đã thu thập</span><b>{s.records}</b><small>{s.sync?.lastOkAt ? `lần cuối ${dateTime(s.sync.lastOkAt)}` : 'chưa thu thập'}</small></div>}
+            {s.mode === 'oai' && <div className="kpi"><span>Bản ghi đã thu thập</span><b>{s.records}</b><small>{s.sync?.lastOkAt ? `lần cuối ${dateTime(s.sync.lastOkAt)}` : 'chưa thu thập'}{s.sync?.pending ? ', còn trang chưa đọc, lần sau đọc tiếp' : ''}</small></div>}
           </div>
           {s.mode === 'oai' && me?.role === 'ADMIN' && (
             <div className="row" style={{ margin: '16px 0' }}>
