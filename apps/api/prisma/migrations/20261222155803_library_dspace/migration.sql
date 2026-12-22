@@ -76,5 +76,5 @@ ALTER TABLE "LibraryRef" ADD CONSTRAINT "LibraryRef_lessonId_fkey" FOREIGN KEY (
 -- array_to_string không IMMUTABLE nên bọc lại (mảng text, không phụ thuộc cấu hình phiên) để dùng trong chỉ mục.
 CREATE OR REPLACE FUNCTION f_library_text(t text, a text[], s text[]) RETURNS text
   LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
-  AS $$ SELECT f_unaccent(lower(t || ' ' || array_to_string(a, ' ') || ' ' || array_to_string(s, ' '))) $$;
+  AS $$ SELECT public.f_unaccent(lower(t || ' ' || array_to_string(a, ' ') || ' ' || array_to_string(s, ' '))) $$;
 CREATE INDEX "LibraryRecord_search_idx" ON "LibraryRecord" USING gin (f_library_text(title, authors, subjects) gin_trgm_ops);
