@@ -32,6 +32,8 @@ export const isContentPath = (p: string) => p === '/pkg' || p.startsWith('/pkg/'
 export type Edge = 'public' | 'backoffice' | 'content';
 export function edgeAllows(edge: string | undefined, path: string): boolean {
   if (edge === undefined) return true;
+  // Số đo và kiểm tra chi tiết chỉ cho mạng nội bộ (Prometheus, Docker), không qua tên miền nào
+  if (path === '/metrics' || path.startsWith('/health/')) return false;
   const docs = path === '/docs' || path.startsWith('/docs/') || path.startsWith('/docs-json');
   if (edge === 'public') return !isBackofficePath(path) && !isContentPath(path) && !docs;
   if (edge === 'backoffice') return !isContentPath(path);

@@ -1,8 +1,8 @@
 # Hướng dẫn cài đặt LMS lên hạ tầng thật
 
-Cập nhật 21/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
+Cập nhật 22/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô tả những gì mã hiện có hỗ trợ. Phần nào mã chưa có thì ghi rõ là chưa có.
 
-> Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) đã được viết nhưng chưa từng được dựng và chạy thử trên máy có Docker. Bộ kiểm thử đầu-cuối chạy trên tiến trình Node trực tiếp. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
+> Lưu ý trước khi làm: bốn image Docker (`api`, `worker`, `web`, `admin`) được dựng và chạy thử trên Node 24 (22/12/2026), và CI trên GitHub Actions dựng lại chúng ở mỗi lần đẩy mã. Image `api` có ffmpeg chỉ dựng được ở nơi tải được gói Debian (CI có, máy thử của Claude không). Sao lưu, giám sát và cảnh báo mới chạy thử trên máy thử, chưa chạy trên máy Dell. Hãy dựng thử trên một máy thử trước khi dựng trên máy thật.
 
 ## 1. Thành phần
 
@@ -12,10 +12,11 @@ Cập nhật 21/12/2026, theo mã ở nhánh `main`. Tài liệu này chỉ mô 
 | `worker` | Đẩy sự kiện, chuyển mã video (ffmpeg), cấp chứng chỉ PDF, xuất hóa đơn, gộp tiến độ xem, hết hạn đơn và dự án, đối soát VNPay hằng ngày | không mở cổng |
 | `web` | Trang học viên (Next.js) | 3000 |
 | `admin` | Back-office (Next.js) | 3001 |
-| PostgreSQL 16 trở lên | Dữ liệu chính | 5432 |
+| PostgreSQL 17 hoặc 18 (16 vẫn chạy) | Dữ liệu chính | 5432 |
 | Valkey 8 hoặc Redis 7 | Hàng đợi BullMQ, nhịp tiến độ xem video | 6379 |
 | Kho file | Video gốc, HLS đã mã hóa, chứng chỉ PDF: thư mục trên đĩa hoặc S3 (UniMinIO, SeaweedFS, Garage, AWS S3) | |
 | Nginx | HTTPS, hai tên miền, chặn back-office với Internet | 80, 443 |
+| Prometheus, Alertmanager, Grafana (tùy chọn) | Số đo, cảnh báo, bảng theo dõi (mục 13a) | 9090, 9093, 3002 trên 127.0.0.1 |
 
 Hai tên miền (đổi theo đơn vị của bạn):
 
@@ -36,7 +37,7 @@ cp apps/api/.env.example .env
 
 Cấu hình tối thiểu cho một máy chạy cả bộ: 4 vCPU, 8 GB RAM. Chuyển mã video dùng nhiều CPU nhất, worker chạy mỗi lần một video.
 
-Nếu không dùng Docker, máy cần: Node 22, pnpm 10, ffmpeg, phông DejaVu (`fonts-dejavu-core`). Cách chạy giống mục "Chạy trên máy" trong README, với `NODE_ENV=production` cho API và worker.
+Nếu không dùng Docker, máy cần: Node 24, pnpm 10, ffmpeg, phông DejaVu (`fonts-dejavu-core`). Cách chạy giống mục "Chạy trên máy" trong README, với `NODE_ENV=production` cho API và worker.
 
 ## 3. Điền file `.env`
 
@@ -144,7 +145,12 @@ docker compose build
 docker compose run --rm migrate          # tạo bảng
 docker compose up -d
 docker compose logs -f api worker        # xem log khởi động
+docker compose ps                        # cột STATUS: cả bốn dịch vụ LMS phải là (healthy)
 ```
+
+Mỗi image có healthcheck: `api` gọi `/health`, `worker` kiểm tra tệp nhịp (`WORKER_ALIVE_FILE`) được ghi trong 2 phút gần nhất, `web` và `admin` gọi `/healthz`. Compose chỉ chạy `worker`, `web`, `admin` khi `api` đã healthy, và Nginx khi cả ba đã healthy. Để kiểm tra kỹ hơn: `docker compose exec api node -e "fetch('http://127.0.0.1:4000/health/ready').then(r=>r.text()).then(console.log)"` trả trạng thái cơ sở dữ liệu, Valkey, kho file và worker.
+
+Ảnh `web` và `admin` khoảng 410 MB, `api` và `worker` khoảng 700 MB chưa kể ffmpeg (trước đây hơn 2 GB mỗi ảnh).
 
 Log worker có dòng `Worker đã chạy: relay outbox, chuyển mã video, việc định kỳ` là ổn.
 
@@ -265,20 +271,41 @@ Khi nâng cấp từ bản trước commit đợt sửa 2 (22/12/2026):
 - Đặt `INVOICE_VAT_RATE` theo ý kiến kế toán (mặc định không chịu thuế).
 - Quản trị xem việc nền lỗi ở mục **Hàng đợi xử lý**; trang tổng quan báo khi worker không chạy.
 
+Khi nâng cấp từ bản trước commit đợt 3 (22/12/2026):
+
+- Image chuyển sang Node 24 và nhỏ lại; web và admin chạy `node server.js` (bản standalone của Next.js). Không có migration mới.
+- `docker-compose.yml` dùng `postgres:17` thay `postgres:16`. Volume dữ liệu của PostgreSQL 16 **không mở được** bằng PostgreSQL 17. Nếu đang dùng dịch vụ `postgres` trong compose, chọn một trong hai:
+  - Giữ PostgreSQL 16: sửa lại `image: postgres:16` trong `docker-compose.yml` trước khi `up`.
+  - Chuyển lên 17: trước khi `git pull`, chạy `deploy/backup/backup.sh` (hoặc `docker compose exec postgres pg_dump -U lms -Fc lms > lms.dump`), dừng bộ, xóa volume `postgres` (`docker volume rm <thư-mục>_pgdata`), `git pull`, `docker compose up -d postgres`, rồi `docker compose exec -T postgres pg_restore -U lms -d lms --no-owner < lms.dump`.
+  - Dùng PostgreSQL có sẵn trên máy Dell (VM PostgreSQL_18) thì không ảnh hưởng.
+- Nginx không cần đổi: `/metrics` và `/health` không mở ra ngoài (API trả 404 cho mọi yêu cầu đi qua Nginx).
+- Cài sao lưu tự động (mục 13) và giám sát (mục 13a).
+
 ## 13. Sao lưu
 
-Mã chưa có việc sao lưu tự động. Cần lên lịch ở máy chủ những phần sau:
+Thư mục `deploy/backup` có kịch bản sao lưu và khôi phục thử, chạy bằng systemd timer. Cách cài, cấu hình nơi lưu ngoài máy và cách khôi phục thật: `deploy/backup/README.md`.
 
-| Phần | Cách sao lưu | Gợi ý tần suất |
-|---|---|---|
-| PostgreSQL | `pg_dump -Fc -h <máy CSDL> -U lms lms > lms-$(date +%F).dump` | Hằng ngày, giữ ít nhất 14 bản |
-| Kho file | Thư mục: sao chép volume `storage` (`docker run --rm -v lms_storage:/s -v /backup:/b alpine tar czf /b/storage-$(date +%F).tgz -C /s .`). S3: bật versioning hoặc sao chép bucket | Hằng ngày |
-| `.env` và `MEDIA_MASTER_KEY` | Lưu trong kho bí mật của đơn vị, ngoài máy chủ | Mỗi lần đổi |
-| Valkey | Không bắt buộc. Mất Valkey chỉ mất tối đa vài chục giây tiến độ xem video chưa ghi xuống CSDL và các việc đang xếp hàng | |
+| Phần | Cách làm |
+|---|---|
+| PostgreSQL và kho file | `backup.sh` mỗi đêm lúc 2 giờ 15: `pg_dump`, đóng gói kho file (khi kho là thư mục), mã hóa AES-256 bằng `BACKUP_PASSPHRASE`, tổng kiểm SHA256, chép ra ngoài máy Dell bằng rclone (S3, UniMinIO, Google Drive...) hoặc rsync. Không có nơi lưu ngoài máy thì kịch bản báo lỗi. Giữ bản trên máy `RETENTION_DAYS` ngày (mặc định 14) |
+| Kho file trên S3 | Bật versioning cho bucket, hoặc sao chép bucket sang nơi khác bằng `rclone sync` theo lịch riêng |
+| Khôi phục thử | `restore-test.sh` mỗi Chủ nhật lúc 4 giờ: giải mã bản mới nhất vào cơ sở dữ liệu tạm, đếm bảng chính, kiểm tra mỗi video sẵn sàng có tệp và khóa, rồi xóa bản tạm. Không đụng dữ liệu đang chạy |
+| `.env`, `MEDIA_MASTER_KEY`, `BACKUP_PASSPHRASE` | Lưu trong kho bí mật của đơn vị, ngoài máy chủ. Mất `BACKUP_PASSPHRASE` là mất mọi bản sao lưu; mất `MEDIA_MASTER_KEY` là mất mọi video |
+| Valkey | Không bắt buộc. Mất Valkey chỉ mất tối đa vài chục giây tiến độ xem video chưa ghi xuống CSDL và các việc đang xếp hàng |
 
-Tên volume thật có tiền tố theo tên thư mục dự án; xem bằng `docker volume ls`.
+Sau mỗi lần thành công, `backup.sh` ghi thời điểm vào Valkey; Prometheus báo `LmsKhongCoSaoLuu` nếu quá 26 giờ không có bản mới.
 
-Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<ngày>.dump`, chép lại kho file, dùng đúng `.env` cũ (nhất là `MEDIA_MASTER_KEY`), rồi `docker compose up -d`.
+## 13a. Giám sát và cảnh báo
+
+```bash
+cp deploy/monitoring/alertmanager.yml.example deploy/monitoring/alertmanager.yml   # điền email hoặc Telegram nhận cảnh báo
+echo 'GRAFANA_ADMIN_PASSWORD=<mật khẩu mạnh>' >> .env
+docker compose -f docker-compose.yml -f deploy/monitoring/compose.yml up -d
+```
+
+Prometheus đọc số đo của API mỗi 30 giây, Grafana có sẵn bảng **LMS: vận hành** (dịch vụ, thời gian trả lời theo route, việc nền, tiền chờ xử lý, sao lưu, CPU, bộ nhớ, đĩa), Alertmanager gửi 17 cảnh báo. Các cổng chỉ mở trên `127.0.0.1` của máy chủ; xem qua VPN hoặc `ssh -L 3002:127.0.0.1:3002 <máy chủ>`. Danh sách cảnh báo, cách gửi thử và cách chỉnh ngưỡng: `deploy/monitoring/README.md`.
+
+Trước khi mở bán, thử tải bằng k6 trên máy Dell với số người gần thực tế: `deploy/load/README.md`.
 
 ## 14. Kiểm tra sau khi cài
 
@@ -294,6 +321,9 @@ Khôi phục: tạo lại cơ sở dữ liệu trống, `pg_restore -d lms lms-<
 10. `https://noidung.example.vn/` trả 404, còn `https://noidung.example.vn/xapi/about` trả phiên bản xAPI. `https://hocvien.example.vn/api/xapi/about` trả 404.
 11. Đăng ký một tài khoản học viên mới: có email xác minh, mở liên kết thì vào học được. Bấm **Quên mật khẩu** ở trang đăng nhập: có email đặt lại, đặt xong thì đăng nhập bằng mật khẩu mới được.
 12. Trang quản trị, mục **Hàng đợi xử lý**: worker **Đang chạy**, không có việc lỗi.
+13. `docker compose ps`: `api`, `worker`, `web`, `admin` đều `(healthy)`. `https://hocvien.example.vn/api/metrics` và `https://hocvien.example.vn/api/health` trả 404.
+14. Chạy `sudo systemctl start lms-backup.service` rồi `lms-restore-test.service`: `journalctl -u lms-restore-test` kết thúc bằng dòng **Khôi phục thử thành công**, và nơi lưu ngoài máy có thư mục bản sao lưu mới.
+15. Grafana, bảng **LMS: vận hành**: bốn ô **Chạy** xanh, ô **Sao lưu gần nhất** báo vài phút. Gửi thử một cảnh báo (`deploy/monitoring/README.md`) và thấy nó tới email hoặc Telegram.
 
 ## 15. Chưa có trong mã
 
@@ -302,8 +332,6 @@ Những phần sau thuộc thiết kế nhưng mã chưa làm, cần chuẩn b�
 - Row Level Security của PostgreSQL.
 - CDN phía trước video.
 - Cấu hình VPN cho back-office (Nginx chỉ lọc theo dải IP).
-- Giám sát (Prometheus, Grafana) và cảnh báo.
-- Sao lưu tự động (mục 13).
 - Nhà cung cấp hóa đơn điện tử thật (mục 11).
 - Đối chiếu sao kê ngân hàng tự động (kế toán vẫn nhập tay số tiền và mã giao dịch).
-- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 3 vận hành, đợt 4 tính năng bán hàng).
+- Các mục còn lại trong trang "Rà soát kiến trúc và tính năng LMS bán khóa học" (đợt 4 tính năng bán hàng).

@@ -39,6 +39,9 @@ describe('tên miền vào (X-LMS-Edge) và bước xác thực hai lớp', () =
   it('chỉ phục vụ đúng phần theo tên miền', () => {
     expect(edgeAllows(undefined, '/admin/users')).toBe(true); // gọi nội bộ từ máy chủ Next
     expect(edgeAllows('public', '/admin/users')).toBe(false);
+    expect(edgeAllows(undefined, '/metrics')).toBe(true); // Prometheus trong mạng nội bộ
+    for (const e of ['public', 'backoffice', 'content']) { expect(edgeAllows(e, '/metrics')).toBe(false); expect(edgeAllows(e, '/health/ready')).toBe(false); }
+    expect(edgeAllows('public', '/health')).toBe(true);
     expect(edgeAllows('public', '/administrator')).toBe(true);
     expect(edgeAllows('public', '/pkg/t/c/x.html')).toBe(false);
     expect(edgeAllows('public', '/courses')).toBe(true);

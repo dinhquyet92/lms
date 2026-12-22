@@ -1,0 +1,25 @@
+# Chép thành alertmanager.yml (không đưa vào git) và điền thông tin nhận cảnh báo.
+global:
+  smtp_smarthost: smtp.example.vn:587
+  smtp_from: canh-bao-lms@example.vn
+  smtp_auth_username: canh-bao-lms@example.vn
+  smtp_auth_password: doi-mat-khau
+  smtp_require_tls: true
+
+route:
+  receiver: van-hanh
+  group_by: [alertname]
+  group_wait: 1m
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: van-hanh
+    email_configs:
+      - to: van-hanh@example.vn
+        send_resolved: true
+    # Nhận qua Telegram: tạo bot bằng @BotFather, lấy chat_id, bỏ dấu # các dòng sau
+    # telegram_configs:
+    #   - bot_token: '123456:ABC...'
+    #     chat_id: -1001234567890
+    #     send_resolved: true

@@ -19,12 +19,13 @@ import { XapiModule } from './modules/xapi/xapi.module.js';
 import { LtiModule } from './modules/lti/lti.module.js';
 import { CartridgeModule } from './modules/cartridge/cartridge.module.js';
 import { BadgesModule } from './modules/badges/badges.module.js';
+import { SystemModule } from './modules/system/system.module.js';
 
 @Module({
   imports: [
     // Hạn mức chung mỗi phút cho mỗi tài khoản (đã đăng nhập) hoặc mỗi IP (chưa đăng nhập); đoạn video có chữ ký không tính
     ThrottlerModule.forRoot({ throttlers: [{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 600) }], storage: new RedisThrottlerStorage() }),
-    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule, PackagesModule, XapiModule, LtiModule, CartridgeModule, BadgesModule,
+    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule, PackagesModule, XapiModule, LtiModule, CartridgeModule, BadgesModule, SystemModule,
   ],
   providers: [
     // Thứ tự: CSRF, phiên đăng nhập, rồi mới giới hạn yêu cầu (để đếm theo tài khoản)

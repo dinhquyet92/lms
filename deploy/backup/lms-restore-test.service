@@ -1,0 +1,8 @@
+[Unit]
+Description=Khôi phục thử bản sao lưu LMS mới nhất vào cơ sở dữ liệu tạm
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=BACKUP_CONF=/etc/lms-backup.env LMS_DIR=/opt/lms
+ExecStart=/opt/lms/deploy/backup/restore-test.sh

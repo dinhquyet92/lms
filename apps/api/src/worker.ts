@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { writeFile } from 'node:fs/promises';
 import { Logger } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -83,7 +84,12 @@ async function republishStuck() {
 }
 
 /** Nhịp sống của worker: API đọc khóa này để cảnh báo trên trang quản trị khi worker im lặng. */
-const beat = () => redis.set(WORKER_BEAT_KEY, new Date().toISOString(), 'EX', 180);
+// Docker kiểm tra sức khỏe worker bằng thời điểm sửa của tệp này (worker không mở cổng HTTP)
+export const WORKER_ALIVE_FILE = process.env.WORKER_ALIVE_FILE ?? '/tmp/lms-worker-alive';
+const beat = async () => {
+  await redis.set(WORKER_BEAT_KEY, new Date().toISOString(), 'EX', 180);
+  await writeFile(WORKER_ALIVE_FILE, new Date().toISOString());
+};
 
 const vnDate = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
 /** Mỗi sáng sau 6 giờ (giờ Việt Nam) đối soát ngày hôm trước; ngày nào trong 7 ngày gần nhất bị lỡ (worker dừng) thì chạy bù. */

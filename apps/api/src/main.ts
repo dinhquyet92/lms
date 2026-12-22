@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module.js';
 import { assertRuntimeConfig } from './common/config.js';
 import { edgeFilter } from './common/auth.js';
+import { metricsMiddleware } from './common/metrics.js';
 
 // Tiền lưu BigInt; trả JSON dạng số (an toàn với số tiền VND thực tế)
 (BigInt.prototype as any).toJSON = function () {
@@ -19,6 +20,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback'); // chỉ tin X-Forwarded-For từ proxy nội bộ
   app.use(edgeFilter); // chặn /admin, /pkg, /xapi, /docs khi đi vào qua tên miền không đúng
+  app.use(metricsMiddleware); // đếm yêu cầu và thời gian trả lời cho /metrics
   app.use(helmet());
   app.use(cookieParser());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));

@@ -1,0 +1,142 @@
+# Luật cảnh báo. Mức critical: khách đang bị ảnh hưởng (không vào học được, trả tiền xong không mở khóa).
+# Mức warning: cần xử lý trong ngày. Chạy kiểm thử luật: promtool test rules alerts.test.yml
+groups:
+  - name: lms-dich-vu
+    rules:
+      - alert: LmsApiKhongTraLoi
+        expr: up{job="lms-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: API không trả lời số đo
+          description: Prometheus không gọi được API trong 2 phút. Trang học, thanh toán, IPN VNPay đều lỗi. Xem docker compose ps và docker compose logs api.
+      - alert: LmsCoSoDuLieuLoi
+        expr: lms_up{component="database"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: API không kết nối được PostgreSQL
+          description: Mọi thao tác cần cơ sở dữ liệu đều lỗi. Kiểm tra máy PostgreSQL, dung lượng đĩa, kết nối mạng.
+      - alert: LmsValkeyLoi
+        expr: lms_up{component="valkey"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: API không kết nối được Valkey
+          description: Tiến độ xem video, giới hạn yêu cầu, hàng đợi việc nền ngừng. Kiểm tra dịch vụ valkey.
+      - alert: LmsKhoFileLoi
+        expr: lms_up{component="storage"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Kho file không đọc được
+          description: Video, gói SCORM, tài liệu không mở được. Kiểm tra UniMinIO hoặc ổ đĩa chứa kho file.
+      - alert: LmsWorkerKhongChay
+        expr: lms_up{component="worker"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Worker không chạy
+          description: Khách trả tiền xong chưa được mở khóa học, email và hóa đơn không gửi, video không chuyển mã. Khởi động lại dịch vụ worker.
+
+  - name: lms-viec-nen
+    rules:
+      - alert: LmsViecNenLoi
+        expr: lms_outbox_dead > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} việc nền lỗi hết số lần thử"
+          description: Xem lỗi ở trang quản trị, mục Hàng đợi xử lý, sửa nguyên nhân rồi bấm Chạy lại.
+      - alert: LmsViecNenKet
+        expr: lms_outbox_stuck > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} việc nền chờ quá 10 phút"
+          description: Worker chạy chậm hoặc hàng đợi Valkey có vấn đề. Việc kẹt được tự phát lại sau 20 phút.
+
+  - name: lms-tien
+    rules:
+      - alert: LmsThuTrungChuaHoan
+        expr: lms_orders_duplicate_unrefunded > 0
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} đơn thu trùng chưa hoàn tiền"
+          description: Khách trả hai lần cho cùng một khóa. Kế toán xem mục Đơn hàng, đơn có nhãn Thu trùng, cần hoàn.
+      - alert: LmsDoiSoatLech
+        expr: lms_reconciliation_mismatched > 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} giao dịch lệch ở lần đối soát VNPay gần nhất"
+          description: Kế toán xem mục Đối soát VNPay.
+      - alert: LmsHoaDonLoi
+        expr: lms_invoices_failed > 0
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} hóa đơn điện tử xuất lỗi"
+          description: Xem mục Hóa đơn điện tử; lỗi thường do nhà cung cấp hóa đơn. Chạy lại ở mục Hàng đợi xử lý.
+      - alert: LmsChuyenKhoanChoDuyet
+        expr: lms_transfers_awaiting_approval > 0
+        for: 24h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} khoản chuyển khoản đã ghi nhận nhưng chưa ai duyệt sau 24 giờ"
+          description: Khách đã chuyển tiền nhưng chưa được mở khóa học. Một kế toán khác hoặc quản trị bấm Duyệt ở mục Đơn hàng.
+
+  - name: lms-hieu-nang
+    rules:
+      - alert: LmsNhieuLoi5xx
+        expr: |
+          sum(rate(lms_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(lms_http_requests_total[5m])), 1e-9) > 0.02
+          and sum(rate(lms_http_requests_total[5m])) > 0.1
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Hơn 2% yêu cầu trả lỗi máy chủ (5xx)"
+          description: Xem docker compose logs api tìm lỗi lặp lại.
+      - alert: LmsTraLoiCham
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(lms_http_request_duration_seconds_bucket{route!~".*(import|package|upload|export|reconciliation).*"}[5m]))) > 1.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% yêu cầu mất hơn 1,5 giây"
+          description: Kiểm tra tải CPU, cơ sở dữ liệu, độ trễ vòng lặp sự kiện của API.
+      - alert: LmsVongLapSuKienTre
+        expr: nodejs_eventloop_lag_p99_seconds > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: API bị nghẽn vòng lặp sự kiện
+          description: Một việc nặng chạy trên luồng chính của API (nhập tệp lớn, xuất báo cáo). Người dùng thấy trang chậm.
+
+  - name: lms-sao-luu
+    rules:
+      - alert: LmsKhongCoSaoLuu
+        expr: time() - lms_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 30m
+        labels: { severity: critical }
+        annotations:
+          summary: Quá 26 giờ không có bản sao lưu thành công
+          description: Xem journalctl -u lms-backup.service trên máy chủ. Mất máy lúc này là mất dữ liệu từ bản sao lưu gần nhất.
+
+  - name: may-chu
+    rules:
+      - alert: MayChuSapHetDia
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) < 0.15
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Ổ {{ $labels.mountpoint }} còn dưới 15% dung lượng"
+          description: Video, bản sao lưu và cơ sở dữ liệu dừng ghi khi đầy đĩa. Dọn bản sao lưu cũ hoặc thêm đĩa.
+      - alert: MayChuThieuBoNho
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: Máy chủ còn dưới 10% bộ nhớ
+          description: Chuyển mã video và PostgreSQL dùng nhiều bộ nhớ nhất.

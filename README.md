@@ -99,12 +99,16 @@ apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
 apps/api/samples          gói SCORM 1.2 và cmi5 mẫu để thử
 deploy/nginx   cấu hình Nginx: trang học viên công khai, back-office chỉ mạng nội bộ, miền nội dung gói riêng
-Dockerfile     bốn image: api, worker, web, admin
+deploy/backup  sao lưu mã hóa ra ngoài máy và khôi phục thử hằng tuần (systemd timer)
+deploy/monitoring  Prometheus, Alertmanager, Grafana: 17 cảnh báo, bảng LMS: vận hành
+deploy/load    kịch bản thử tải k6
+.github/workflows/ci.yml  CI: kiểm thử đơn vị và đầu-cuối trên PostgreSQL 17 và 18, dựng và chạy thử bốn image
+Dockerfile     bốn image Node 24 có healthcheck: api, worker, web, admin
 ```
 
 ## Chạy trên máy
 
-Cần Node 22, pnpm 10, ffmpeg (chuyển mã video), phông DejaVu (chứng chỉ PDF), PostgreSQL 16 trở lên và Valkey hoặc Redis.
+Cần Node 24, pnpm 10, ffmpeg (chuyển mã video), phông DejaVu (chứng chỉ PDF), PostgreSQL 16 trở lên (CI chạy 17 và 18) và Valkey hoặc Redis.
 
 ```bash
 docker compose up -d postgres valkey     # hoặc dùng PostgreSQL/Valkey có sẵn
@@ -130,7 +134,9 @@ pnpm smoke                               # kiểm thử đầu-cuối (cần API
 # Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 
-Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`.
+Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`. Mỗi lần đẩy lên `main`, GitHub Actions chạy lại toàn bộ kiểm thử và dựng bốn image (tab **Actions** của repo).
+
+API có `GET /health` (còn sống), `GET /health/ready` (cơ sở dữ liệu, Valkey, kho file, worker) và `GET /metrics` (Prometheus); ba đường này chỉ mở trong mạng nội bộ.
 
 Mở http://localhost:3000 (học viên) và http://localhost:3001 (back-office). Tài khoản mẫu, mật khẩu `Demo@1234` (trang đăng nhập chỉ hiện nút đăng nhập nhanh khi `DEMO_MODE=on`):
 
@@ -161,4 +167,4 @@ Mã kích hoạt thử: `ABCD-EFGH-JKLM-2028`, `ABCD-EFGH-JKLM-2029`. Mã giảm
 - **Hóa đơn điện tử**: nhà cung cấp mô phỏng sinh số hóa đơn và mã tra cứu. Khi có hợp đồng với VNPT Invoice, Viettel hoặc MISA thì viết thêm một adapter.
 - **Tài khoản ngân hàng** trên mã VietQR là số mẫu.
 
-Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, giám sát và sao lưu (thuộc phần triển khai), ứng dụng di động (ngoài giai đoạn đầu). SCORM, cmi5, LTI, Common Cartridge, Open Badges đã làm nhưng mới thử với nền tảng giả lập, chưa thử với Moodle hay Canvas thật.
+Chưa làm, theo kế hoạch: Row Level Security của PostgreSQL (làm khi chốt tài khoản CSDL trên máy Dell), CDN, VPN, ứng dụng di động (ngoài giai đoạn đầu). SCORM, cmi5, LTI, Common Cartridge, Open Badges đã làm nhưng mới thử với nền tảng giả lập, chưa thử với Moodle hay Canvas thật.

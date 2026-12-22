@@ -1,0 +1,13 @@
+# Sao lưu LMS. Chép vào /etc/systemd/system/, sửa đường dẫn /opt/lms nếu khác, rồi:
+#   systemctl daemon-reload && systemctl enable --now lms-backup.timer lms-restore-test.timer
+[Unit]
+Description=Sao lưu LMS (cơ sở dữ liệu và kho file)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+Environment=BACKUP_CONF=/etc/lms-backup.env LMS_DIR=/opt/lms
+ExecStart=/opt/lms/deploy/backup/backup.sh
+Nice=10
+IOSchedulingClass=idle

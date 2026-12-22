@@ -213,3 +213,19 @@ Thêm: đơn 0 đồng (mã 100%) không bấm hoàn tiền được; hộp tho�
 Kiểm thử: 474/474 bước đầu-cuối (mục 28 mới, các bước đăng ký và chuyển khoản cũ sửa theo luồng mới), 57/57 kiểm thử đơn vị (chữ ký querydr, tách thuế, dòng chiết khấu, kiểm tra mật khẩu, che mã trong thư). Trên Chromium thật 14/14 thao tác: đăng ký bị chặn mật khẩu phổ biến, trang kiểm tra hộp thư, xác minh email rồi vào học, kế toán ghi nhận sai số tiền bị báo, ghi nhận đúng thì chờ duyệt, quản trị duyệt, trang hàng đợi, trang hóa đơn có thuế suất, tổng quan giảng viên không có doanh thu.
 
 Nâng cấp: `prisma migrate deploy` (migration `20261222060000_money_privacy_batch2`). Người đăng ký mới phải xác minh email mới đăng nhập được, nên email phải gửi được trước khi mở đăng ký. Chuyển khoản cần hai người. Chưa thử với VNPay sandbox thật (chưa có mã TMN) và chưa có nhà cung cấp hóa đơn thật.
+
+## 14. Rà soát, đợt 3: vận hành (22/12/2026)
+
+| Mục | Đã làm |
+|---|---|
+| CI | `.github/workflows/ci.yml`: mỗi lần đẩy mã hay mở PR, chạy dựng, kiểm thử đơn vị, migration, dữ liệu mẫu, API và worker thật, kiểm thử đầu-cuối trên PostgreSQL 17 và 18; dựng bốn image, chạy thử web và admin đến khi healthy, kiểm tra image api có ffmpeg và phông DejaVu. `pnpm audit` báo nhưng chưa chặn. |
+| Kiểm tra sức khỏe | API: `/health`, `/health/ready` (cơ sở dữ liệu, Valkey, kho file trả lời trong 3 giây, tuổi nhịp worker; 503 nếu lỗi). Worker chạm tệp nhịp. Web và admin: `/healthz`. Mỗi image có `HEALTHCHECK`; compose chờ phụ thuộc healthy mới chạy. Các đường này trả 404 khi đi qua Nginx. |
+| Ảnh gọn | Node 24. Web và admin dùng bản standalone của Next.js: 2,17 GB xuống 413 MB. API: `pnpm deploy --prod`, bỏ mã nguồn, Prisma CLI, TypeScript, bộ dịch truy vấn của CSDL khác: thư mục phụ thuộc 521 MB xuống 285 MB, ảnh 694 MB chưa kể ffmpeg. Chạy bằng người dùng `node`, không phải root. |
+| PostgreSQL | Compose dùng `postgres:17`; CI thử 17 và 18 (máy Dell dùng 18). Hướng dẫn chuyển volume 16 lên 17 ở mục 12 tài liệu cài đặt. |
+| Sao lưu | `deploy/backup`: `pg_dump` và kho file, mã hóa AES-256, SHA256, chép ra ngoài máy bằng rclone hoặc rsync (không có nơi lưu ngoài máy thì báo lỗi), giữ 14 ngày, systemd timer 2 giờ 15 mỗi đêm. Khôi phục thử mỗi Chủ nhật vào cơ sở dữ liệu tạm: đếm bảng, kiểm tra mỗi video sẵn sàng có tệp và khóa. |
+| Giám sát | API trả `/metrics`: số yêu cầu và thời gian trả lời theo route, trạng thái từng thành phần, việc nền chờ, kẹt, lỗi, tiền chờ xử lý (chuyển khoản chờ duyệt, thu trùng, hóa đơn lỗi, đối soát lệch), thời điểm sao lưu gần nhất, bộ nhớ và vòng lặp sự kiện. `deploy/monitoring`: Prometheus, Alertmanager (email hoặc Telegram), Grafana có bảng **LMS: vận hành**, node-exporter; 17 cảnh báo có kiểm thử `promtool`. |
+| Thử tải | `deploy/load/k6-lms.js`: khách xem danh mục và trang khóa học, học viên mở bài và gửi nhịp tiến độ; ngưỡng phân vị 95: xem dưới 300 ms, học dưới 500 ms, nhịp dưới 150 ms, lỗi dưới 1%. |
+
+Kiểm thử: 474/474 bước đầu-cuối, 57/57 kiểm thử đơn vị (thêm: `/metrics`, `/health` không mở qua Nginx). Bốn image dựng và chạy healthy trên Docker; ứng dụng API sau khi cắt phụ thuộc trả đủ trang và số đo. Sao lưu rồi khôi phục thử: 11 migration, 55 người dùng, 17 khóa, 32 đơn, 58 tệp, mọi video có tệp và khóa; sửa một byte thì báo sai tổng kiểm, sai mật khẩu thì báo không giải mã được. Prometheus đọc được số đo của API, Grafana nạp bảng và mọi ô có dữ liệu, `promtool` kiểm thử cảnh báo đạt, `amtool` nhận cấu hình mẫu. k6 với 30 khách xem và 3 học viên: mọi ngưỡng đạt.
+
+Chưa thử: CI chạy trên GitHub lần đầu (xem tab Actions), image api có ffmpeg (máy thử không tải được gói Debian, CI dựng được), chép ra ngoài máy bằng rclone hay rsync thật, cảnh báo tới email hay Telegram thật, thử tải trên máy Dell. Các việc còn lại của đợt 3 cần làm trên máy thật: cài timer sao lưu, chọn nơi lưu ngoài máy (UniMinIO ở máy khác, S3 hay Google Drive), điền người nhận cảnh báo.

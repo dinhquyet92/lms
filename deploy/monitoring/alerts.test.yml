@@ -1,0 +1,39 @@
+# promtool test rules alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="lms-api"}', values: '1 1 0 0 0 0' }
+      - { series: 'lms_up{component="worker"}', values: '1 0 0 0 0 0 0 0' }
+      - { series: 'lms_outbox_dead', values: '0 0 2 2 2 2 2 2 2 2' }
+    alert_rule_test:
+      - { eval_time: 3m, alertname: LmsApiKhongTraLoi, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: LmsApiKhongTraLoi
+        exp_alerts: [{ exp_labels: { severity: critical, job: lms-api }, exp_annotations: { summary: API không trả lời số đo, description: "Prometheus không gọi được API trong 2 phút. Trang học, thanh toán, IPN VNPay đều lỗi. Xem docker compose ps và docker compose logs api." } }]
+      - { eval_time: 5m, alertname: LmsWorkerKhongChay, exp_alerts: [] }
+      - eval_time: 7m
+        alertname: LmsWorkerKhongChay
+        exp_alerts: [{ exp_labels: { severity: critical, component: worker }, exp_annotations: { summary: Worker không chạy, description: "Khách trả tiền xong chưa được mở khóa học, email và hóa đơn không gửi, video không chuyển mã. Khởi động lại dịch vụ worker." } }]
+      - eval_time: 8m
+        alertname: LmsViecNenLoi
+        exp_alerts: [{ exp_labels: { severity: warning }, exp_annotations: { summary: "2 việc nền lỗi hết số lần thử", description: "Xem lỗi ở trang quản trị, mục Hàng đợi xử lý, sửa nguyên nhân rồi bấm Chạy lại." } }]
+  # Sao lưu: lần cuối thành công ở thời điểm 0, quá 26 giờ cộng 30 phút thì báo
+  - interval: 5m
+    input_series:
+      - { series: 'lms_backup_last_success_timestamp_seconds', values: '0x400' }
+    alert_rule_test:
+      - { eval_time: 25h, alertname: LmsKhongCoSaoLuu, exp_alerts: [] }
+      - eval_time: 27h
+        alertname: LmsKhongCoSaoLuu
+        exp_alerts: [{ exp_labels: { severity: critical }, exp_annotations: { summary: Quá 26 giờ không có bản sao lưu thành công, description: "Xem journalctl -u lms-backup.service trên máy chủ. Mất máy lúc này là mất dữ liệu từ bản sao lưu gần nhất." } }]
+  # Lỗi 5xx: 5 trên 100 yêu cầu mỗi phút
+  - interval: 1m
+    input_series:
+      - { series: 'lms_http_requests_total{method="GET",route="/courses",status="200"}', values: '0+95x30' }
+      - { series: 'lms_http_requests_total{method="GET",route="/courses",status="500"}', values: '0+5x30' }
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LmsNhieuLoi5xx
+        exp_alerts: [{ exp_labels: { severity: critical }, exp_annotations: { summary: "Hơn 2% yêu cầu trả lỗi máy chủ (5xx)", description: Xem docker compose logs api tìm lỗi lặp lại. } }]
