@@ -7,6 +7,7 @@ import { CsrfGuard, SessionGuard } from './common/auth.js';
 import { IdentityModule } from './modules/identity/identity.module.js';
 import { EnrollmentModule } from './modules/enrollment/enrollment.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
+import { OaiModule } from './modules/oai/oai.module.js';
 import { LearningModule } from './modules/learning/learning.module.js';
 import { CommerceModule } from './modules/commerce/commerce.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
@@ -26,7 +27,7 @@ import { LibraryModule } from './modules/library/library.module.js';
   imports: [
     // Hạn mức chung mỗi phút cho mỗi tài khoản (đã đăng nhập) hoặc mỗi IP (chưa đăng nhập); đoạn video có chữ ký không tính
     ThrottlerModule.forRoot({ throttlers: [{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 600) }], storage: new RedisThrottlerStorage() }),
-    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule, PackagesModule, XapiModule, LtiModule, CartridgeModule, BadgesModule, SystemModule, LibraryModule,
+    CommonModule, EnrollmentModule, IdentityModule, CatalogModule, LearningModule, CommerceModule, ProjectsModule, AdminModule, MediaModule, ContentModule, AssessmentModule, PackagesModule, XapiModule, LtiModule, CartridgeModule, BadgesModule, SystemModule, LibraryModule, OaiModule,
   ],
   providers: [
     // Thứ tự: CSRF, phiên đăng nhập, rồi mới giới hạn yêu cầu (để đếm theo tài khoản)

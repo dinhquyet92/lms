@@ -21,6 +21,12 @@ export interface OidcConfig {
   mfaAmr: string[];
   /** Đăng xuất LMS thì đăng xuất luôn phiên bên IdP */
   singleLogout: boolean;
+  /** Tên claim chứa mã sinh viên/cán bộ do nhà trường cấp (ví dụ student_code). Trống = chỉ nối theo email như trước */
+  codeClaim: string;
+  /** Tên claim chứa danh sách nhóm của người dùng bên IdP */
+  groupsClaim: string;
+  /** Nhóm IdP -> vai trò LMS. Chỉ INSTRUCTOR, ACCOUNTANT, ORG_MANAGER; không bao giờ ADMIN */
+  groupRoles: Record<string, 'INSTRUCTOR' | 'ACCOUNTANT' | 'ORG_MANAGER'>;
 }
 
 const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -40,7 +46,37 @@ export function oidcConfig(): OidcConfig | null {
     trustEmail: on(process.env.OIDC_TRUST_EMAIL, false),
     mfaAmr: list(process.env.OIDC_MFA_AMR).map((s) => s.toLowerCase()),
     singleLogout: on(process.env.OIDC_SINGLE_LOGOUT, true),
+    codeClaim: process.env.OIDC_CODE_CLAIM?.trim() ?? '',
+    groupsClaim: process.env.OIDC_GROUPS_CLAIM?.trim() || 'groups',
+    groupRoles: parseGroupRoles(process.env.OIDC_GROUP_ROLES),
   };
+}
+
+const MAPPABLE = ['INSTRUCTOR', 'ACCOUNTANT', 'ORG_MANAGER'] as const;
+/** "INSTRUCTOR=gv,giangvien;ACCOUNTANT=ketoan" -> { gv: 'INSTRUCTOR', giangvien: 'INSTRUCTOR', ketoan: 'ACCOUNTANT' }. Bỏ qua vai trò khác (kể cả ADMIN). */
+export function parseGroupRoles(v: string | undefined): OidcConfig['groupRoles'] {
+  const out: OidcConfig['groupRoles'] = {};
+  for (const part of (v ?? '').split(';')) {
+    const [role, groups] = part.split('=').map((x) => x?.trim() ?? '');
+    if (!(MAPPABLE as readonly string[]).includes(role)) continue;
+    for (const g of list(groups)) out[g.toLowerCase()] = role as (typeof MAPPABLE)[number];
+  }
+  return out;
+}
+
+/** Mã sinh viên/cán bộ từ claim đã cấu hình; null nếu không cấu hình, thiếu hoặc dạng lạ (chỉ chữ, số, . _ -). */
+export function codeFromClaims(c: OidcConfig, info: Record<string, any>): string | null {
+  if (!c.codeClaim) return null;
+  const v = info[c.codeClaim];
+  return typeof v === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(v.trim()) ? v.trim() : null;
+}
+
+/** Vai trò LMS cao nhất theo nhóm IdP; null nếu không nhóm nào khớp. Thứ tự ưu tiên: ORG_MANAGER, ACCOUNTANT, INSTRUCTOR. */
+export function roleFromGroups(c: OidcConfig, info: Record<string, any>): (typeof MAPPABLE)[number] | null {
+  const raw = info[c.groupsClaim];
+  const groups: string[] = Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : typeof raw === 'string' ? list(raw) : [];
+  const roles = new Set(groups.map((g) => c.groupRoles[g.toLowerCase()]).filter(Boolean));
+  return (['ORG_MANAGER', 'ACCOUNTANT', 'INSTRUCTOR'] as const).find((r) => roles.has(r)) ?? null;
 }
 
 /** Lỗi cấu hình SSO (gọi trong runtimeConfigProblems khi chạy thật). */

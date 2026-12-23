@@ -325,6 +325,9 @@ ADMIN_ORIGIN=https://quantri.example.vn           # địa chỉ trang quản tr
 # OIDC_MFA_AMR=TOTP,EmailOTP coi các cách đăng nhập này bên WSO2 là đã qua xác thực hai lớp
 # OIDC_SINGLE_LOGOUT=off     đăng xuất LMS không đăng xuất WSO2
 # OIDC_DEBUG=on              ghi tên các claim WSO2 gửi vào log API (không ghi giá trị), để dò cấu hình
+# OIDC_CODE_CLAIM=student_code nối tài khoản theo mã sinh viên/cán bộ (claim bên WSO2, người dùng không được tự sửa); mã gắn vào tài khoản, ưu tiên hơn email. Phải thêm claim vào scope và cấu hình ứng dụng WSO2
+# OIDC_GROUPS_CLAIM=groups    tên claim chứa nhóm của người dùng (mặc định groups)
+# OIDC_GROUP_ROLES="INSTRUCTOR=gv;ACCOUNTANT=ketoan"  nhóm WSO2 -> vai trò LMS. Chỉ nâng học viên lên, không hạ ai, không bao giờ cấp ADMIN
 ```
 
 Rồi `docker compose up -d api` (API đọc cấu hình lúc khởi động). Khi `NODE_ENV=production`, API dừng lúc khởi động nếu `OIDC_ISSUER` không phải https, thiếu Client ID, Client secret quá ngắn hoặc `ADMIN_ORIGIN` không phải https.
@@ -420,6 +423,20 @@ LIBRARY_OAI_SET=                                             # không bắt bu�
 Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_HOURS` giờ lấy phần mới từ mốc lần trước. Mỗi lần chạy đọc tối đa `LIBRARY_OAI_MAX_PAGES` trang (mặc định 50); kho lớn chưa đọc hết thì LMS lưu `resumptionToken` và đọc tiếp đúng chỗ dở ở lần chạy sau (worker chạy lại sau 30 phút), mốc thời gian chỉ tiến lên khi đọc hết. Quản trị bấm **Thu thập ngay** ở mục **Thư viện số** của trang quản trị để lấy ngay. OAI-PMH không cho biết quyền tải từng tệp, nên học viên mở trang tài liệu trên thư viện rồi tải ở đó. Thư viện DSpace 7 trở lên cũng có OAI-PMH, nhưng nên dùng REST API để có quyền tải từng tệp.
 
 Kiểm tra: trang quản trị, mục **Thư viện số** báo **Đang hoạt động** kèm phiên bản DSpace; gõ một từ khóa ở ô **Tra cứu thư viện** thấy tài liệu. Lỗi thường gặp: `LIBRARY_DSPACE_URL` thiếu phần `/server` (báo "không phải máy chủ REST"), tường lửa chặn máy LMS gọi sang thư viện (báo "Không kết nối được thư viện số").
+
+## 11b. Danh mục khóa học cho thư viện số (OAI-PMH)
+
+LMS có thể mở danh mục khóa học công khai theo OAI-PMH 2.0 (`oai_dc`) để UniLib hay hệ thống khác thu thập, cho tìm chung sách và khóa học. Mặc định tắt.
+
+```ini
+OAI_PUBLISH=on                          # bật; điểm vào: GET /oai?verb=Identify
+OAI_BASE_URL=https://lms.truong.vn/api/oai   # địa chỉ bên thu thập gọi (khi sau proxy)
+OAI_NAME=Khóa học Trường ...            # tên hiển thị
+OAI_ADMIN_EMAIL=lms@truong.vn
+# OAI_INCLUDE_PAID=on                   # cả khóa trả phí; mặc định chỉ khóa miễn phí đã xuất bản
+```
+
+Khóa riêng tư và bản nháp không bao giờ có trong danh mục. Khóa bị gỡ không để lại bản ghi xóa (`deletedRecord=no`), nên bên thu thập cần thu lại toàn bộ định kỳ. Mỗi trang 100 bản ghi, `resumptionToken` không lưu trạng thái.
 
 ## 12. Nâng cấp phiên bản
 
