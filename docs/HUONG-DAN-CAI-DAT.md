@@ -424,6 +424,20 @@ Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_
 
 Kiểm tra: trang quản trị, mục **Thư viện số** báo **Đang hoạt động** kèm phiên bản DSpace; gõ một từ khóa ở ô **Tra cứu thư viện** thấy tài liệu. Lỗi thường gặp: `LIBRARY_DSPACE_URL` thiếu phần `/server` (báo "không phải máy chủ REST"), tường lửa chặn máy LMS gọi sang thư viện (báo "Không kết nối được thư viện số").
 
+## 11b. Danh mục khóa học cho thư viện số (OAI-PMH)
+
+LMS có thể mở danh mục khóa học công khai theo OAI-PMH 2.0 (`oai_dc`) để UniLib hay hệ thống khác thu thập, cho tìm chung sách và khóa học. Mặc định tắt.
+
+```ini
+OAI_PUBLISH=on                          # bật; điểm vào: GET /oai?verb=Identify
+OAI_BASE_URL=https://lms.truong.vn/api/oai   # địa chỉ bên thu thập gọi (khi sau proxy)
+OAI_NAME=Khóa học Trường ...            # tên hiển thị
+OAI_ADMIN_EMAIL=lms@truong.vn
+# OAI_INCLUDE_PAID=on                   # cả khóa trả phí; mặc định chỉ khóa miễn phí đã xuất bản
+```
+
+Khóa riêng tư và bản nháp không bao giờ có trong danh mục. Khóa bị gỡ không để lại bản ghi xóa (`deletedRecord=no`), nên bên thu thập cần thu lại toàn bộ định kỳ. Mỗi trang 100 bản ghi, `resumptionToken` không lưu trạng thái.
+
 ## 12. Nâng cấp phiên bản
 
 ```bash

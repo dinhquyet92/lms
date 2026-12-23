@@ -12,7 +12,7 @@ SSO OIDC với WSO2 (PKCE, back-channel logout, TOTP), tìm và gắn tài liệ
 |---|---|---|---|
 | 1 | **Đã làm.** Tuỳ chọn gắn tài khoản SSO theo claim mã sinh viên (ví dụ `OIDC_LINK_CLAIM=student_code`), không chỉ theo email đã xác minh | UniLib nối theo mã sinh viên; hai bên cùng một cách định danh, tránh lệch khi email đổi | Cao |
 | 2 | **Đã làm.** Ánh xạ nhóm WSO2 (`groups`) sang vai trò LMS | Hiện vai trò cấp tay (mục "Chưa làm" của kế hoạch 18) | Trung bình |
-| 3 | Điểm OAI-PMH chỉ cho **khoá công khai** (`oai_dc`, set theo lĩnh vực), tận dụng dữ liệu JSON-LD `Course` sẵn có | UniLib thu thập để tìm chéo khoá học | Trung bình |
+| 3 | **Đã làm** (mục 11b hướng dẫn cài đặt). Điểm OAI-PMH chỉ cho **khoá công khai** (`oai_dc`, set theo lĩnh vực), tận dụng dữ liệu JSON-LD `Course` sẵn có | UniLib thu thập để tìm chéo khoá học | Trung bình |
 | 4 | Nhận webhook `readinglist.updated` từ UniLib (OAuth client credentials), hiện gợi ý cho giảng viên duyệt, không tự gắn | Danh mục bài đọc đồng bộ với lớp học phần | Thấp |
 | 5 | Nút "Nhập gói từ thư viện": tải `.zip` từ bitstream UniLib rồi dùng đường nhập SCORM/CC sẵn có | UniLib chỉ lưu gói, LMS chạy | Thấp |
 | 6 | Common Cartridge: xuất tài liệu thư viện thành `webLink` tới `/handle/...`, không chép tệp | Hiện CC chưa mang tài liệu thư viện | Thấp |
@@ -29,3 +29,4 @@ SSO OIDC với WSO2 (PKCE, back-channel logout, TOTP), tìm và gắn tài liệ
 
 - `OIDC_CODE_CLAIM`: cột `User.studentCode` (duy nhất), nối tài khoản SSO theo mã trước khi xét email; mã khác nhau giữa tài khoản và IdP thì từ chối (`conflict`).
 - `OIDC_GROUP_ROLES`: nhóm WSO2 nâng học viên thành giảng viên, kế toán hoặc quản lý đơn vị; không cấp ADMIN, không hạ vai trò. Có kiểm thử đơn vị; chưa thử với WSO2 thật.
+- Điểm OAI-PMH `GET /oai` cho khóa công khai (`OAI_PUBLISH=on`), `oai_dc`, set theo lĩnh vực, phân trang bằng `resumptionToken`. Kiểm thử đơn vị với Prisma giả (12 bước); chưa thử với PostgreSQL thật hay bộ thu thập thật của UniLib.
