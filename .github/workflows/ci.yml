@@ -104,6 +104,8 @@ jobs:
           OIDC_CLIENT_ID=lms-ci
           OIDC_CLIENT_SECRET=ci-oidc-secret-0123456789
           OIDC_MFA_AMR=totp
+          OIDC_CODE_CLAIM=student_code
+          OIDC_GROUP_ROLES="INSTRUCTOR=gv;ADMIN=root"
           ADMIN_ORIGIN=http://localhost:3001
           LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server
           ENV

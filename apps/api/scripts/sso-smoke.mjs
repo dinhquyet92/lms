@@ -314,6 +314,33 @@ console.log('13. Quản trị gỡ liên kết SSO, xuất dữ liệu cá nhân
   ok((await nonAdmin.api('POST', `/admin/users/${u.id}/sso-unlink`, {})).status === 403, 'kế toán không gỡ được');
 }
 
+console.log('14. Mã sinh viên (OIDC_CODE_CLAIM) và nhóm IdP (OIDC_GROUP_ROLES)');
+if (!process.env.OIDC_CODE_CLAIM) console.log('  (bỏ qua: API chưa đặt OIDC_CODE_CLAIM=student_code, OIDC_GROUP_ROLES="INSTRUCTOR=gv;ADMIN=root")');
+else {
+  const code = `SV${uniq()}`, e1 = `ma${uniq()}@donvi.vn`;
+  const p1 = person({ inIdToken: { email: e1, email_verified: true, student_code: code, groups: ['gv'] } });
+  const b1 = browser(); idp.next = p1; await b1.sso();
+  const m1 = await b1.me();
+  ok(m1.user?.email === e1, 'tự tạo tài khoản kèm mã sinh viên', m1);
+  ok(m1.user?.role === 'INSTRUCTOR', 'nhóm gv nâng học viên mới lên giảng viên', m1.user);
+  const admin = await pwLogin('admin@demo.vn');
+  ok((await admin.api('POST', `/admin/users/${m1.user.id}/sso-unlink`, {})).body.removed === 1, 'gỡ liên kết để thử nối lại');
+  const e2 = `ma2${uniq()}@donvi.vn`;
+  const p2 = person({ inIdToken: { email: e2, email_verified: true, student_code: code } });
+  const b2 = browser(); idp.next = p2; await b2.sso();
+  ok((await b2.me()).user?.id === m1.user.id, 'sub mới, email khác, cùng mã: nối đúng tài khoản theo mã', await b2.me());
+  const p3 = person({ inIdToken: { email: e1, email_verified: true, student_code: `KHAC${uniq()}` } });
+  await admin.api('POST', `/admin/users/${m1.user.id}/sso-unlink`, {});
+  const b3 = browser(); idp.next = p3; const r3 = await b3.sso();
+  ok(r3.final?.startsWith(`${WEB}/login?sso_error=conflict`), 'email khớp nhưng mã khác tài khoản: báo conflict', r3.final);
+  const b4 = browser(); idp.next = person({ inIdToken: { email: `khong-ma${uniq()}@donvi.vn`, email_verified: true } }); await b4.sso();
+  ok(!!(await b4.me()).user, 'IdP không gửi mã: vẫn vào như trước (nối theo email, tự tạo)');
+  const b5 = browser(); idp.next = person({ inIdToken: { email: `root${uniq()}@donvi.vn`, email_verified: true, groups: ['root'] } }); await b5.sso();
+  ok((await b5.me()).user?.role === 'LEARNER', 'nhóm ánh xạ tới ADMIN bị bỏ qua, vẫn là học viên', (await b5.me()).user);
+  const b6 = browser(); idp.next = person({ inIdToken: { email: `mm${uniq()}@donvi.vn`, email_verified: true, student_code: 'bad code!' } }); await b6.sso();
+  ok(!!(await b6.me()).user, 'mã sai dạng bị bỏ qua, không làm hỏng đăng nhập');
+}
+
 server.close();
 console.log(`\nKết quả SSO: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);
