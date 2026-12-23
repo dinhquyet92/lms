@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { amrIsMfa, oidcConfig, oidcConfigProblems, pkceChallenge, safeRelative } from './oidc.js';
+import { amrIsMfa, codeFromClaims, roleFromGroups, oidcConfig, oidcConfigProblems, pkceChallenge, safeRelative } from './oidc.js';
 
 const KEYS = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_SCOPES', 'OIDC_MFA_AMR', 'OIDC_JIT', 'ADMIN_ORIGIN'];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
@@ -41,5 +41,30 @@ describe('oidc', () => {
   it('chỉ quay về đường dẫn trong cùng trang', () => {
     expect(safeRelative('/courses/a?b=1#c')).toBe('/courses/a?b=1#c');
     for (const bad of ['//trang-la.vn', '/\\trang-la.vn', 'https://trang-la.vn', 'courses', '', null, 5]) expect(safeRelative(bad)).toBeNull();
+  });
+});
+
+describe('nối theo mã và nhóm', () => {
+  const base = { OIDC_ISSUER: 'https://is/x', OIDC_CODE_CLAIM: 'student_code', OIDC_GROUP_ROLES: 'INSTRUCTOR=gv,giangvien;ACCOUNTANT=ketoan;ADMIN=root;LEARNER=x' };
+  it('đọc mã sinh viên đúng dạng, bỏ dạng lạ', () => {
+    Object.assign(process.env, base);
+    const c = oidcConfig()!;
+    expect(codeFromClaims(c, { student_code: ' 20210001 ' })).toBe('20210001');
+    expect(codeFromClaims(c, { student_code: 'a b' })).toBeNull();
+    expect(codeFromClaims(c, { student_code: 123 })).toBeNull();
+    expect(codeFromClaims(c, {})).toBeNull();
+    process.env.OIDC_CODE_CLAIM = '';
+    expect(codeFromClaims(oidcConfig()!, { student_code: '1' })).toBeNull();
+  });
+  it('ánh xạ nhóm sang vai trò, không bao giờ ADMIN', () => {
+    Object.assign(process.env, base);
+    const c = oidcConfig()!;
+    expect(Object.values(c.groupRoles)).not.toContain('ADMIN');
+    expect(Object.values(c.groupRoles)).not.toContain('LEARNER');
+    expect(roleFromGroups(c, { groups: ['GV'] })).toBe('INSTRUCTOR');
+    expect(roleFromGroups(c, { groups: ['gv', 'ketoan'] })).toBe('ACCOUNTANT');
+    expect(roleFromGroups(c, { groups: 'giangvien, khac' })).toBe('INSTRUCTOR');
+    expect(roleFromGroups(c, { groups: ['root'] })).toBeNull();
+    expect(roleFromGroups(c, {})).toBeNull();
   });
 });

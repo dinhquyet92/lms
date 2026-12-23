@@ -4,7 +4,7 @@ import { RedisService } from '../../common/redis.service.js';
 import { AuditService } from '../../common/audit.service.js';
 import { newId, randomToken, sha256 } from '../../common/ids.js';
 import {
-  amrIsMfa, oidcConfig, oidcMetadata, pkceChallenge, safeRelative, verifyIdToken, verifyLogoutToken,
+  amrIsMfa, codeFromClaims, roleFromGroups, oidcConfig, oidcMetadata, pkceChallenge, safeRelative, verifyIdToken, verifyLogoutToken,
   type OidcConfig,
 } from './oidc.js';
 
@@ -97,11 +97,17 @@ export class SsoService {
       if (ui && ui.sub === claims.sub) info = { ...ui, ...claims };
       if (ui && ui.sub === claims.sub) for (const k of ['email', 'email_verified', 'name', 'given_name', 'family_name', 'preferred_username']) if (info[k] === undefined && ui[k] !== undefined) info[k] = ui[k];
     }
-    const user = await this.resolveUser(c, String(claims.sub), info).catch((e) => {
+    let user = await this.resolveUser(c, String(claims.sub), info).catch((e) => {
       // Ghi tên các claim nhận được (không ghi giá trị) để quản trị biết cần bật thêm thuộc tính nào bên WSO2
       if (e instanceof SsoError && e.code === 'no_email') this.log.warn(`Không dùng được email từ IdP (${e.message}). Claim nhận được: ${Object.keys(info).join(', ')}; email_verified=${JSON.stringify(info.email_verified)}`);
       throw e;
     });
+    // Nhóm bên IdP -> vai trò nhân viên: chỉ nâng học viên lên, không hạ ai, không bao giờ cấp ADMIN (vai trò quản trị vẫn cấp trong LMS)
+    const mapped = roleFromGroups(c, info);
+    if (mapped && user.role === 'LEARNER') {
+      user = await this.prisma.user.update({ where: { id: user.id }, data: { role: mapped } });
+      await this.audit.log(this.actor(user), 'auth.sso_role_grant', 'User', user.id, { role: mapped });
+    }
     if (st.app === 'admin' && user.role === 'LEARNER') throw new SsoError('learner');
     return {
       app: st.app, next: st.next, user, idpMfa: amrIsMfa(c, claims.amr),
@@ -121,11 +127,26 @@ export class SsoService {
     const parts = process.env.OIDC_NAME_ORDER === 'given-first' ? [info.given_name, info.family_name] : [info.family_name, info.given_name];
     const fullName = String(info.name || parts.filter(Boolean).join(' ') || info.preferred_username || email?.split('@')[0] || 'Người học').trim().slice(0, 100);
 
+    const code = codeFromClaims(c, info);
     const linked = await this.prisma.externalIdentity.findUnique({ where: { issuer_subject: { issuer, subject: sub } }, include: { user: true } });
     if (linked) {
       if (linked.user.deletedAt) throw new SsoError('disabled');
       await this.prisma.externalIdentity.update({ where: { id: linked.id }, data: { lastLoginAt: new Date(), email } });
+      // Bổ sung mã sinh viên cho tài khoản đã gắn từ trước, nếu chưa có và mã chưa thuộc người khác
+      if (code && !linked.user.studentCode && !(await this.prisma.user.findFirst({ where: { studentCode: code }, select: { id: true } }))) {
+        return this.prisma.user.update({ where: { id: linked.user.id }, data: { studentCode: code } });
+      }
       return linked.user;
+    }
+    // Mã do nhà trường cấp và người dùng không tự sửa được: tin hơn email. Chỉ gắn khi tài khoản chưa gắn người khác ở IdP này.
+    if (code) {
+      const byCode = await this.prisma.user.findFirst({ where: { studentCode: code, deletedAt: null } });
+      if (byCode) {
+        if (await this.prisma.externalIdentity.findFirst({ where: { userId: byCode.id, issuer } })) throw new SsoError('conflict');
+        await this.prisma.externalIdentity.create({ data: { id: newId(), provider: 'oidc', issuer, subject: sub, userId: byCode.id, email } });
+        await this.audit.log(this.actor(byCode), 'auth.sso_link', 'User', byCode.id, { issuer, by: 'student_code' });
+        return byCode;
+      }
     }
     if (!email) throw new SsoError('no_email', 'IdP không gửi claim email');
     const existing = await this.prisma.user.findFirst({ where: { email, deletedAt: null } });
@@ -135,8 +156,12 @@ export class SsoService {
       // Tài khoản này đã gắn một người khác ở cùng IdP (email bên IdP được đổi sang người khác): không tự gắn
       const other = await this.prisma.externalIdentity.findFirst({ where: { userId: existing.id, issuer } });
       if (other) throw new SsoError('conflict');
+      // Tài khoản đã có mã sinh viên khác với mã IdP gửi: không phải cùng một người
+      if (code && existing.studentCode && existing.studentCode !== code) throw new SsoError('conflict');
+      const setCode = code && !existing.studentCode && !(await this.prisma.user.findFirst({ where: { studentCode: code }, select: { id: true } })) ? code : null;
       const user = await this.prisma.$transaction(async (tx) => {
         await tx.externalIdentity.create({ data: { id: newId(), provider: 'oidc', issuer, subject: sub, userId: existing.id, email } });
+        if (setCode) await tx.user.update({ where: { id: existing.id }, data: { studentCode: setCode } });
         if (existing.emailVerifiedAt) return existing;
         // Tài khoản tự đăng ký mà chưa xác minh email: có thể do người khác tạo trước bằng email này. Bỏ mật khẩu đó, đăng xuất mọi nơi.
         await tx.session.deleteMany({ where: { userId: existing.id } });
@@ -148,7 +173,7 @@ export class SsoService {
     if (!c.jit) throw new SsoError('no_account');
     if (!emailOk) throw new SsoError('no_email', 'IdP không xác nhận email (email_verified)');
     const user = await this.prisma.$transaction(async (tx) => {
-      const u = await tx.user.create({ data: { id: newId(), email, fullName, emailVerifiedAt: new Date() } });
+      const u = await tx.user.create({ data: { id: newId(), email, fullName, emailVerifiedAt: new Date(), studentCode: code && !(await tx.user.findFirst({ where: { studentCode: code }, select: { id: true } })) ? code : null } });
       await tx.externalIdentity.create({ data: { id: newId(), provider: 'oidc', issuer, subject: sub, userId: u.id, email } });
       return u;
     });

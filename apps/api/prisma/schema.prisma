@@ -143,6 +143,8 @@ model User {
   orgId        String?   @db.Uuid
   org          Organization? @relation(fields: [orgId], references: [id])
   email        String    @unique
+  /// Mã sinh viên/cán bộ do nhà trường cấp, lấy từ claim OIDC_CODE_CLAIM; dùng để nối tài khoản SSO an toàn hơn email
+  studentCode  String?   @unique
   fullName     String
   passwordHash String?
   role         Role      @default(LEARNER)

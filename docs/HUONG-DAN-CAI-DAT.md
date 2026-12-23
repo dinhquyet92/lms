@@ -325,6 +325,9 @@ ADMIN_ORIGIN=https://quantri.example.vn           # địa chỉ trang quản tr
 # OIDC_MFA_AMR=TOTP,EmailOTP coi các cách đăng nhập này bên WSO2 là đã qua xác thực hai lớp
 # OIDC_SINGLE_LOGOUT=off     đăng xuất LMS không đăng xuất WSO2
 # OIDC_DEBUG=on              ghi tên các claim WSO2 gửi vào log API (không ghi giá trị), để dò cấu hình
+# OIDC_CODE_CLAIM=student_code nối tài khoản theo mã sinh viên/cán bộ (claim bên WSO2, người dùng không được tự sửa); mã gắn vào tài khoản, ưu tiên hơn email. Phải thêm claim vào scope và cấu hình ứng dụng WSO2
+# OIDC_GROUPS_CLAIM=groups    tên claim chứa nhóm của người dùng (mặc định groups)
+# OIDC_GROUP_ROLES="INSTRUCTOR=gv;ACCOUNTANT=ketoan"  nhóm WSO2 -> vai trò LMS. Chỉ nâng học viên lên, không hạ ai, không bao giờ cấp ADMIN
 ```
 
 Rồi `docker compose up -d api` (API đọc cấu hình lúc khởi động). Khi `NODE_ENV=production`, API dừng lúc khởi động nếu `OIDC_ISSUER` không phải https, thiếu Client ID, Client secret quá ngắn hoặc `ADMIN_ORIGIN` không phải https.
