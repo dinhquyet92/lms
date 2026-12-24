@@ -28,7 +28,7 @@ Cập nhật 19/12/2026. Đối chiếu bản demo đầu tiên (commit d980fa0)
 | Đóng gói | Docker image, Nginx | docker-compose chỉ có hạ tầng | Dockerfile cho API, worker, web, back-office; cấu hình Nginx |
 
 Chưa làm trong đợt này, có lý do:
-- Row Level Security của PostgreSQL: cột tổ chức đã có ở mọi bảng; bật RLS cần quyết định về tài khoản cơ sở dữ liệu trên máy Dell, nên làm khi triển khai.
+- Row Level Security của PostgreSQL: chưa bật, lý do và điều kiện bật xem mục 23.
 - CDN, VPN cho back-office, giám sát Prometheus và Grafana, sao lưu: thuộc phần triển khai, bạn đã chốt chưa triển khai.
 - VNPay sandbox thật: cần mã TMN và khóa bí mật do VNPay cấp cho bạn. Mã đã sẵn, chỉ đổi biến môi trường.
 - Nhà cung cấp hóa đơn điện tử thật: cần hợp đồng và tài khoản với VNPT Invoice, Viettel hoặc MISA.
@@ -321,6 +321,7 @@ Phát hiện khi viết: sau khi đơn chuyển PAID, quyền học được c�
 | Soạn | LaTeX trong Markdown: `$...$` (trong dòng), `$$...$$` (khối). Trình soạn có nút Σ và xem trước bằng đúng bộ dựng của máy chủ |
 | Lưu | Giữ nguyên LaTeX trong bài, không lưu HTML đã dựng, nên phiên bản bất biến và xuất dữ liệu không đổi |
 | Dựng | Máy chủ tách công thức ra trước `marked` (marked sẽ phá `_`, `\`, `*`), lọc HTML như cũ, rồi thay bằng KaTeX (`trust: false` nên chặn `\href`, `\url`, `\includegraphics`; giới hạn `maxSize`, `maxExpand`; tối đa 200 công thức mỗi bài, mỗi công thức 2000 ký tự). Kết quả có cả HTML và MathML nên trình đọc màn hình đọc được |
+| Kiểm thử | Test đơn vị (XSS, giới hạn, giá tiền, mã giữ chỗ), mục 32 của smoke, và `apps/e2e/tests/math.spec.ts` (Chromium thật: công thức hiện, phông KaTeX nạp xong, không lỗi JavaScript) |
 | Hiển thị | Trình duyệt chỉ cần CSS và phông KaTeX (`katex/dist/katex.min.css` trong web và admin), không chạy JS dựng công thức |
 | Không nhầm | Giá tiền "$5 và $10", khối mã và mã trong dòng không bị coi là công thức; bài văn bản thuần (PLAIN) không dựng |
 
@@ -338,3 +339,18 @@ Trước đây tài liệu thư viện gắn vào bài **bị bỏ mất lặng 
 | Công thức | Xuất MathML (không kèm HTML KaTeX vì gói không mang CSS). Khi nhập, MathML có chú thích LaTeX (KaTeX, MathJax) đổi lại thành `$...$`; MathML khác mất thẻ, chỉ còn chữ |
 
 Chưa làm: xuất liên kết LTI cho tài liệu (cần UniLib có điểm LTI launch và thử với Moodle thật), nhập liên kết web trùng địa chỉ thư viện thành tài liệu thư viện, công thức trong câu hỏi QTI.
+
+## 23. Row Level Security: quyết định và lưới an toàn (24/12/2026)
+
+Mô tả cũ ("cột tổ chức đã có ở mọi bảng") không đúng: `orgId` chỉ có ở 6 bảng (Course, MediaAsset, Bundle, Order, Project, Enrollment). Bảng của người học (Attempt, Submission, Note, Certificate, LearningEvent...) chỉ có `userId`.
+
+**Hiện trạng:** cách ly nằm hoàn toàn ở tầng ứng dụng (`userId` của phiên, `Course.ownerId`, `Enrollment`, `AccessMode.PRIVATE`, `ORG_MANAGER` so `orgId` với dự án). Tài khoản `lms` là chủ cơ sở dữ liệu nên RLS không áp cho nó nếu không `FORCE`. Đã rà các truy vấn thô: `reports.service.ts` chỉ chạy cho kế toán và tổng hợp toàn nền tảng; `library.service.ts` dùng tham số hóa, số trang ép nguyên và chặn ở 99; phần còn lại là khóa dòng (`FOR UPDATE`) theo mã đã kiểm tra quyền.
+
+**Quyết định:** chưa bật RLS. Với Prisma, RLS đúng nghĩa phải bọc mọi truy vấn vào giao dịch có `set_config('app.user_id', ...)` và tách tài khoản API, worker, migrate; công lớn mà LMS chỉ có đơn vị khách hàng mua suất học, không phải nhiều trường dùng chung cơ sở dữ liệu như UniLib.
+
+| Bước | Việc | Khi nào |
+|---|---|---|
+| A (đã làm) | Mục 31 của `smoke.mjs`: thử trực tiếp từng đường đọc, sửa, xóa dữ liệu của người khác (lượt làm bài, ghi chú, đơn hàng, nhật ký học tập, dự án của đơn vị khác, quản lý chưa gắn đơn vị, khóa của giảng viên khác). Thêm đường mới có dữ liệu riêng thì thêm một dòng ở đây | Xong |
+| B | Tách tài khoản cơ sở dữ liệu: `lms_app` (không phải chủ, không BYPASSRLS), `lms_worker`, `lms_migrate`; thu hẹp quyền (API không cần DELETE hay TRUNCATE nhật ký) | Khi triển khai máy Dell |
+| C | Bật RLS cho nhóm bảng theo đơn vị (Project, Enrollment, Order, Course PRIVATE) theo `app.org_id`, qua Prisma extension | Khi có nhiều đơn vị thật dùng chung và hợp đồng đòi cách ly ở tầng cơ sở dữ liệu, hoặc khi dùng chung cơ sở dữ liệu với hệ thống khác |
+| D | RLS theo `userId` cho mọi bảng người học | Không làm: công rất lớn, lợi ích thấp so với B và C |

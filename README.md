@@ -98,7 +98,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   src/adapters/            thanh toán, email, kho file, hóa đơn điện tử, VietQR
   src/worker.ts            tiến trình nền: outbox, chuyển mã, chứng chỉ, hóa đơn, tiến độ, hết hạn, đối soát
   prisma/                  schema, migration, dữ liệu mẫu
-  scripts/smoke.mjs        kiểm thử đầu-cuối 474 bước qua HTTP
+  scripts/smoke.mjs        kiểm thử đầu-cuối 616 bước qua HTTP
   scripts/sso-smoke.mjs    kiểm thử đăng nhập một lần (OIDC) với IdP giả lập thay WSO2
 apps/e2e       Playwright: kiểm thử giao diện trên trình duyệt thật (trang công khai, học viên, back-office, phân quyền, mua qua VNPay giả lập)
 apps/web       Next.js 16: trang học viên (cổng 3000)
