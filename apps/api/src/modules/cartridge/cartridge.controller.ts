@@ -14,7 +14,8 @@ import { normalizeQuestion } from '../assessment/grade.js';
 import { RESOURCE_TYPES, slugify } from '../catalog/authoring.controller.js';
 import { sendDownload } from '../learning/learning.controller.js';
 import { webOrigin } from '../packages/token.js';
-import { exportCc, importCc } from './cc.js';
+import { exportCc, importCc, isPrivateHost } from './cc.js';
+import { libraryConfig, publicUrls } from '../library/dspace.js';
 import { withImportSlot } from '../../common/zip-limits.js';
 
 @Roles('INSTRUCTOR') @Controller('admin')
@@ -25,13 +26,18 @@ export class CartridgeController {
     await courseForEdit(this.prisma, u, id);
     return this.prisma.course.findUniqueOrThrow({
       where: { id },
-      include: { sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { where: { deletedAt: null }, orderBy: { position: 'asc' } } } }, assignment: true } } } } },
+      include: { sections: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { lessons: { where: { deletedAt: null }, orderBy: { position: 'asc' }, include: { resources: { where: { deletedAt: null }, orderBy: { position: 'asc' } }, quiz: { include: { questions: { where: { deletedAt: null }, orderBy: { position: 'asc' } } } }, assignment: true, libraryRefs: { where: { deletedAt: null }, orderBy: { position: 'asc' } } } } } } },
     });
   }
 
   private async build(id: string, u: AuthUser) {
     const c = await this.draft(id, u);
-    return { c, ...(await exportCc({ title: c.title, summary: c.summary, slug: c.slug, sections: c.sections as any }, (k) => storage().getBuffer(k), webOrigin())) };
+    const cfg = libraryConfig();
+    const ui = cfg ? (await publicUrls(cfg).catch(() => null))?.ui ?? null : null;
+    const libraryUi = ui && !isPrivateHost(ui) ? ui : null;
+    const out = await exportCc({ title: c.title, summary: c.summary, slug: c.slug, sections: c.sections as any }, (k) => storage().getBuffer(k), webOrigin(), libraryUi);
+    if (ui && !libraryUi) out.skipped.push('Địa chỉ giao diện thư viện là địa chỉ nội bộ nên không đưa vào gói gửi ra ngoài; đặt LIBRARY_DSPACE_UI_URL thành địa chỉ công khai');
+    return { c, ...out };
   }
 
   /** Xem trước khi xuất: những phần không chuyển được sang Common Cartridge. */

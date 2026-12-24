@@ -325,3 +325,16 @@ Phát hiện khi viết: sau khi đơn chuyển PAID, quyền học được c�
 | Không nhầm | Giá tiền "$5 và $10", khối mã và mã trong dòng không bị coi là công thức; bài văn bản thuần (PLAIN) không dựng |
 
 Chưa làm: công thức trong câu hỏi trắc nghiệm (văn bản câu hỏi và đáp án đang là chữ thuần ở nhiều đường: làm bài, ngân hàng câu hỏi, QTI, Excel; cần đổi cả các đường đó), nhập MathML từ Common Cartridge (mục 22 nêu cách xuất).
+
+## 22. Common Cartridge: tài liệu thư viện số và công thức (24/12/2026)
+
+Trước đây tài liệu thư viện gắn vào bài **bị bỏ mất lặng lẽ** khi xuất `.imscc`, kể cả khỏi danh sách "không mang theo được". Nay:
+
+| Mục | Cách làm |
+|---|---|
+| Tài liệu thư viện | Xuất thành **liên kết web** (`imswl`) tới trang tài liệu, mỗi bài một thư mục "Tài liệu thư viện số: tên bài"; nhãn có nhan đề, tác giả, năm, ghi chú giảng viên và "[Bắt buộc]". **Không bao giờ chép tệp vào gói**: chép là đưa bản sao ra ngoài quyền của thư viện (hạn chế, embargo, bản quyền) và người nhận giữ mãi. Mở liên kết thì thư viện tự quyết quyền theo người mở |
+| Điều kiện | Cần `LIBRARY_DSPACE_UI_URL` (hoặc DSpace tự báo) là địa chỉ **công khai**. Địa chỉ nội bộ (localhost, 10.x, 172.16 đến 31, 192.168.x, tên không có dấu chấm, `.local`) không đưa vào gói gửi ra ngoài; danh sách cảnh báo nói rõ lý do |
+| Cảnh báo | Danh sách "không mang theo được" nêu số tài liệu xuất thành liên kết (tệp không đi theo, người nhận cần quyền thư viện), tài liệu đã mất khỏi thư viện (bỏ), và số tài liệu không xuất được |
+| Công thức | Xuất MathML (không kèm HTML KaTeX vì gói không mang CSS). Khi nhập, MathML có chú thích LaTeX (KaTeX, MathJax) đổi lại thành `$...$`; MathML khác mất thẻ, chỉ còn chữ |
+
+Chưa làm: xuất liên kết LTI cho tài liệu (cần UniLib có điểm LTI launch và thử với Moodle thật), nhập liên kết web trùng địa chỉ thư viện thành tài liệu thư viện, công thức trong câu hỏi QTI.

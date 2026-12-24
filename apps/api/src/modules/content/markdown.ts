@@ -53,9 +53,11 @@ const CODE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/;
 const DISPLAY = /\$\$([\s\S]+?)\$\$/g;
 const INLINE = /(?<![\\$])\$(?![\s$])((?:\\.|[^$\n\\])+?)(?<![\s\\])\$(?!\d)/g;
 
-function renderTex(tex: string, displayMode: boolean): string {
+export type MathOutput = 'htmlAndMathml' | 'mathml';
+
+function renderTex(tex: string, displayMode: boolean, output: MathOutput): string {
   return katex.renderToString(tex, {
-    displayMode, throwOnError: false, trust: false, strict: 'ignore', output: 'htmlAndMathml',
+    displayMode, throwOnError: false, trust: false, strict: 'ignore', output,
     maxSize: 20, maxExpand: 1000, errorColor: '#b42318',
   });
 }
@@ -79,11 +81,12 @@ export function extractMath(body: string) {
   return { text, formulas };
 }
 
-export function renderBody(body: string, format: 'PLAIN' | 'MARKDOWN' | undefined): string {
+/** `mathOutput: 'mathml'` cho gói xuất ra ngoài (Common Cartridge): không có CSS KaTeX đi kèm nên chỉ xuất MathML. */
+export function renderBody(body: string, format: 'PLAIN' | 'MARKDOWN' | undefined, opts: { mathOutput?: MathOutput } = {}): string {
   if (!body) return '';
   if (format !== 'MARKDOWN') return plainToHtml(body);
   const { text, formulas } = extractMath(body);
   let html = sanitizeHtml(md.parse(text, { async: false }) as string, ALLOWED as any).trim();
-  for (const f of formulas) html = html.replace(f.token, () => renderTex(f.tex, f.display));
+  for (const f of formulas) html = html.replace(f.token, () => renderTex(f.tex, f.display, opts.mathOutput ?? 'htmlAndMathml'));
   return html;
 }
