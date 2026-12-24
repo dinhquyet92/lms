@@ -178,3 +178,6 @@ dialog.modal::backdrop { background: rgba(16, 18, 22, .5); }
 /* Đường kẻ "hoặc" giữa nút đăng nhập một lần (SSO) và ô email, mật khẩu */
 .auth-or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--ink-2); font-size: 13px; }
 .auth-or::before, .auth-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+
+/* Công thức toán (KaTeX): khối công thức cuộn ngang thay vì tràn khung trên màn hình hẹp */
+.prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }

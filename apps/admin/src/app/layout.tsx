@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import '@lms/ui/styles.css';
+import 'katex/dist/katex.min.css';
 import './admin.css';
 
 export const dynamic = 'force-dynamic';
