@@ -1,4 +1,4 @@
-# Kiểm thử tự động cho mỗi lần đẩy lên main và mỗi pull request:
+# Kiểm thử tự động cho mỗi lần đẩy lên main hoặc develop và mỗi pull request:
 #  - test: dựng ba ứng dụng, kiểm thử đơn vị, chạy API và worker thật trên PostgreSQL 17 và 18, chạy bộ kiểm thử đầu-cuối;
 #    thêm một lượt với kho file SeaweedFS (kho mặc định khi chạy thật) thay cho thư mục
 #  - images: dựng bốn image Docker (api, worker, web, admin) trên Node 24, mở thử từng image xem có báo khỏe
@@ -6,7 +6,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 
