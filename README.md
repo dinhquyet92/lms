@@ -100,6 +100,7 @@ apps/api       NestJS 12 (ESM), Prisma 7, PostgreSQL, BullMQ
   prisma/                  schema, migration, dữ liệu mẫu
   scripts/smoke.mjs        kiểm thử đầu-cuối 474 bước qua HTTP
   scripts/sso-smoke.mjs    kiểm thử đăng nhập một lần (OIDC) với IdP giả lập thay WSO2
+apps/e2e       Playwright: kiểm thử giao diện trên trình duyệt thật (trang công khai, học viên, back-office, phân quyền, mua qua VNPay giả lập)
 apps/web       Next.js 16: trang học viên (cổng 3000)
 apps/admin     Next.js 16: back-office (cổng 3001)
 packages/ui    giao diện dùng chung: màu, phông Be Vietnam Pro, nút, bảng, ảnh bìa khóa học
@@ -138,6 +139,8 @@ pnpm smoke                               # kiểm thử đầu-cuối (cần API
 # LTI_GRADE_SYNC_MS=3000, LTI_ALLOW_INSECURE=on (nền tảng LTI và LRS giả lập chạy ở 127.0.0.1) và JOB_ATTEMPTS=2
 # (để thử hàng chờ lỗi nhanh), LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server (thư viện DSpace giả lập).
 # Máy chạy kiểm thử cần lệnh psql.
+
+pnpm e2e                                 # kiểm thử giao diện bằng Playwright (cần cả bốn tiến trình và dữ liệu mẫu vừa nạp)
 # Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 
