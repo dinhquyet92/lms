@@ -308,4 +308,5 @@ select.input.wrong { border-color: var(--bad); background: var(--bad-soft); }
 /* Tài liệu thư viện số (DSpace) */
 .lib-list li.lib-item { align-items: flex-start; }
 .lib-list li.lib-item > svg { margin-top: 2px; color: var(--brand); }
+.lib-fmeta { font-weight: 400; opacity: .8; margin-left: 2px; }
 .lib-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

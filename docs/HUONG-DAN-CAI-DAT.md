@@ -405,7 +405,7 @@ LIBRARY_REFRESH_HOURS=24                   # worker đọc lại thông tin và 
 
 Đặt cho cả `api` và `worker`, rồi `docker compose up -d api worker`. Không cần tài khoản DSpace: LMS chỉ đọc, như người chưa đăng nhập. Vì vậy LMS chỉ thấy tài liệu thư viện cho công khai thông tin; với từng tệp, LMS hỏi DSpace người chưa đăng nhập có tải được không (tính năng `canDownload`), nên tệp hạn chế, tệp nhúng thời hạn (embargo) đều theo đúng quyền đặt ở thư viện:
 
-- **Mở công khai**: học viên bấm **Mở PDF** là đọc ngay (địa chỉ `.../server/api/core/bitstreams/<mã>/content`).
+- **Mở công khai**: học viên bấm **Mở tài liệu** là đọc ngay (địa chỉ `.../server/api/core/bitstreams/<mã>/content`).
 - **Cần đăng nhập thư viện**: nút mở dẫn tới trang đăng nhập của thư viện. Học viên cần tài khoản thư viện; nếu DSpace và LMS cùng dùng một hệ thống đăng nhập (ví dụ WSO2), học viên không phải đăng nhập lại.
 - **Chỉ có thông tin**: tài liệu không có tệp số hóa (bản in), học viên xem trang tài liệu để biết chỗ mượn.
 
@@ -551,7 +551,7 @@ Trước khi mở bán, thử tải bằng k6 trên máy Dell với số ngườ
 15. Grafana, bảng **LMS: vận hành**: bốn ô **Chạy** xanh, ô **Sao lưu gần nhất** báo vài phút. Gửi thử một cảnh báo (`deploy/monitoring/README.md`) và thấy nó tới email hoặc Telegram.
 16. Tạo một mã giảm giá và một combo ở trang quản trị; trang khóa học hiện gợi ý combo; thêm hai khóa vào giỏ, thanh toán cả giỏ với mã giảm. **Báo cáo doanh thu** hiện đơn đó, tổng theo khóa bằng tổng theo ngày.
 17. Từ một máy ngoài mạng nội bộ, `https://kho.example.vn/lms/` không có chữ ký trả 403 (nếu đã bật tên miền kho). Trong mạng nội bộ, tải một video từ Thư viện video: nút báo phần trăm tải lên, trạng thái sang **Sẵn sàng**.
-18. Nếu nối thư viện số: mục **Thư viện số** báo **Đang hoạt động**; giảng viên gắn một tài liệu vào bài, xuất bản; học viên bấm **Mở** thì tài liệu mở trên thư viện (mục 11a).
+18. Nếu nối thư viện số: mục **Thư viện số** báo **Đang hoạt động**; giảng viên gắn một tài liệu vào bài, xuất bản; học viên bấm **Mở tài liệu** thì tài liệu mở trên thư viện (mục 11a).
 19. Nếu bật đăng nhập một lần: làm các bước Kiểm tra ở mục 9a.
 
 ## 15. Chưa có trong mã

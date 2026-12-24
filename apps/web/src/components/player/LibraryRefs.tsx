@@ -35,8 +35,8 @@ export function LibraryItem({ r, headingLevel = 4 }: { r: Ref; headingLevel?: 3 
         {r.abstract && <details className="small"><summary style={{ cursor: 'pointer' }}>Tóm tắt</summary><p className="muted" style={{ margin: '6px 0 0' }}>{r.abstract}</p></details>}
         <div className="row-sm" style={{ flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
           {r.files.filter((f) => f.url).map((f) => (
-            <a key={f.id} className={`btn btn-sm ${f.open ? '' : 'btn-ghost'}`} href={f.url!} target="_blank" rel="noopener noreferrer" aria-label={`${f.open ? 'Mở' : 'Đăng nhập thư viện để mở'} ${f.name}`}>
-              {f.open ? <FileText size={15} /> : <Lock size={15} />}{f.open ? 'Mở' : 'Đăng nhập để mở'} {ext(f.name)}{f.sizeBytes ? `, ${size(f.sizeBytes)}` : ''}
+            <a key={f.id} className={`btn btn-sm ${f.open ? '' : 'btn-ghost'}`} href={f.url!} target="_blank" rel="noopener noreferrer" aria-label={`${f.open ? 'Mở tài liệu' : 'Đăng nhập thư viện để mở tài liệu'} ${f.name}`}>
+              {f.open ? <FileText size={15} /> : <Lock size={15} />}{f.open ? 'Mở tài liệu' : 'Đăng nhập để mở tài liệu'}<span className="lib-fmeta">({ext(f.name)}{f.sizeBytes ? `, ${size(f.sizeBytes)}` : ''})</span>
             </a>
           ))}
           {r.itemUrl && <a className="btn btn-sm btn-text" href={r.itemUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} />Xem trên thư viện</a>}
