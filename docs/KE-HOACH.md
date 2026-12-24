@@ -296,3 +296,20 @@ Chưa thử: SeaweedFS trên máy Dell thật, dung lượng lớn (hàng trăm 
 Kiểm thử: `scripts/sso-smoke.mjs` 56 bước với IdP giả lập (CI), 6 kiểm thử đơn vị (`oidc.spec.ts`), bộ đầu-cuối cũ 552/552 khi bật SSO. Đã chạy với WSO2 Identity Server 7.1.0 thật (Docker) qua Chromium: 21/21 bước (tự tạo tài khoản, gắn tài khoản có sẵn, một lần đăng nhập vào cả hai trang, chặn học viên ở trang quản trị, đăng xuất chung hai chiều, nhập mã TOTP sau SSO). Ghi nhận khi thử: WSO2 chỉ gửi `email_verified` và họ tên khi bỏ hỏi đồng ý (Skip login consent) hoặc người dùng đã đồng ý các thuộc tính đó; chứng chỉ mặc định của WSO2 7.1.0 hết hạn 08/01/2026.
 
 Chưa làm: SAML (WSO2 có OIDC nên không cần), đồng bộ vai trò nhân viên từ nhóm WSO2 (vai trò vẫn cấp trong LMS), đăng xuất qua kênh trước (front-channel). Chưa thử: WSO2 sau proxy của đơn vị, nhiều tổ chức (tenant) WSO2, WSO2 bản 5.x, 6.x.
+
+## 20. Kiểm thử giao diện bằng Playwright (24/12/2026)
+
+Trước đây không có kiểm thử giao diện trong repo; các lần chạy Chromium ở các mục trên là làm tay. Thêm `apps/e2e` (`pnpm e2e`, 14 bài):
+
+| Nhóm | Kiểm tra |
+|---|---|
+| Trang công khai | Trang chủ, tìm không dấu, trang khóa, sitemap, robots, chứng chỉ sai mã, chưa đăng nhập bị chuyển về trang đăng nhập, sai mật khẩu |
+| Học viên | Khóa đã mua, trang học có mục lục, khóa chưa mua không lộ bài, trang tài khoản, học viên không vào được back-office |
+| Back-office | Quản trị mở 21 trang không lỗi JavaScript và không hiện `undefined`, `NaN`; trình soạn khóa; kế toán và quản lý đơn vị chỉ thấy phần của mình |
+| Mua hàng | Mua khóa qua cổng VNPay giả lập, đơn thành công, khóa vào Học của tôi, kế toán thấy đơn |
+
+Cách chạy: nạp dữ liệu mẫu mới, bật API, worker, web, admin, rồi `CHROMIUM_PATH=<đường dẫn Chromium> pnpm e2e` (không đặt thì Playwright dùng trình duyệt của nó, cần `playwright install chromium`). Bài mua hàng ghi dữ liệu nên chạy lại phải nạp lại dữ liệu mẫu. Phiên đăng nhập được lưu một lần ở `global-setup.ts` vì API chặn đăng nhập dồn dập (429).
+
+Kiểm thử: 14/14 trên PostgreSQL 16, đồng thời 97 kiểm thử đơn vị, bộ đầu-cuối 589 bước và SSO 64 bước đạt trước đó. Chưa thêm vào `ci.yml`: bộ đầu-cuối cũ cũng ghi dữ liệu mẫu nên cần chốt thứ tự chạy hoặc dùng CSDL riêng, và chưa chạy thử được vì GitHub Actions đang ngưng.
+
+Phát hiện khi viết: sau khi đơn chuyển PAID, quyền học được cấp bởi worker chậm vài trăm mili giây, nên mở Học của tôi ngay lúc đó có thể chưa thấy khóa vừa mua.
