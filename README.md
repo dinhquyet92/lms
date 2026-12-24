@@ -144,7 +144,7 @@ pnpm e2e                                 # kiểm thử giao diện bằng Playw
 # Nạp lại dữ liệu mẫu thì xóa thư mục storage/ trước: khóa giải mã video chỉ nằm trong cơ sở dữ liệu.
 ```
 
-Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`. Mỗi lần đẩy lên `main`, GitHub Actions chạy lại toàn bộ kiểm thử và dựng bốn image (tab **Actions** của repo).
+Chạy đủ bộ bằng Docker (có Nginx phía trước): xem hướng dẫn ở đầu `docker-compose.yml`. Mỗi lần đẩy lên `main` hoặc `develop` và mỗi pull request, GitHub Actions chạy lại toàn bộ kiểm thử và dựng bốn image (tab **Actions** của repo).
 
 API có `GET /health` (còn sống), `GET /health/ready` (cơ sở dữ liệu, Valkey, kho file, worker) và `GET /metrics` (Prometheus); ba đường này chỉ mở trong mạng nội bộ.
 
