@@ -11,6 +11,7 @@
     "@fontsource/be-vietnam-pro": "5.3.1",
     "@lms/ui": "workspace:*",
     "hls.js": "^1.7.5",
+    "katex": "^0.19.1",
     "lucide-react": "1.94.0",
     "next": "16.5.3",
     "react": "19.3.1",

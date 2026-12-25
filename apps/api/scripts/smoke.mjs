@@ -1720,5 +1720,77 @@ console.log('30. Thư viện số DSpace: tìm, gắn vào bài, xuất bản, h
   }
 }
 
+console.log('31. Cách ly dữ liệu: giữa người học, giữa đơn vị khách hàng, giữa giảng viên');
+{
+  // LMS chưa bật Row Level Security của PostgreSQL: cách ly nằm ở tầng ứng dụng. Mục này là lưới an toàn,
+  // thử trực tiếp từng đường đọc, sửa, xóa dữ liệu của người khác. Thêm đường mới có dữ liệu riêng thì thêm một dòng ở đây.
+  const dbUrl31 = process.env.DATABASE_URL.split('?')[0];
+  const psql31 = (sql) => execFileSync('psql', [dbUrl31, '-qtA', '-c', sql]).toString().trim();
+  const notOpen = (r) => r.status === 403 || r.status === 404; // không đọc, không sửa được; không được trả 200 hay 201
+  const A = await newLearner('Học viên A'); const B = await newLearner('Học viên B');
+  for (const x of [A, B]) await x.post(`/courses/${SEC}/enroll-free`);
+  const ls = (await A.get(`/learn/${SEC}`)).body.sections.flatMap((s) => s.lessons);
+  const quiz = ls.find((l) => l.kind === 'QUIZ'); const vid = ls.find((l) => l.kind === 'VIDEO');
+  const aAt = await A.post(`/learn/${SEC}/lessons/${quiz.id}/attempts`);
+  const aNote = await A.post(`/learn/${SEC}/lessons/${vid.id}/notes`, { body: 'Ghi chú riêng của A', positionSec: 3 });
+  ok(aAt.status === 201 && aNote.status === 201, 'A có lượt làm bài và ghi chú');
+
+  ok(notOpen(await B.get(`/learn/attempts/${aAt.body.id}`)), 'B không xem được lượt làm bài của A');
+  ok(notOpen(await B.patch(`/learn/attempts/${aAt.body.id}`, { answers: {} })), 'B không sửa được câu trả lời của A');
+  ok(notOpen(await B.post(`/learn/attempts/${aAt.body.id}/submit`, {})), 'B không nộp bài thay A');
+  ok(notOpen(await B.del(`/learn/notes/${aNote.body.id}`)), 'B không xóa được ghi chú của A');
+  ok((await B.get(`/learn/${SEC}/lessons/${vid.id}/notes`)).body.every((n) => n.id !== aNote.body.id), 'danh sách ghi chú của B không có ghi chú của A');
+  ok((await A.get(`/learn/attempts/${aAt.body.id}`)).status === 200 && (await A.get(`/learn/${SEC}/lessons/${vid.id}/notes`)).body.length === 1, 'A vẫn đọc được dữ liệu của chính mình');
+
+  // Đơn hàng và hóa đơn
+  const aOrder = await A.post('/orders', { courseSlug: 'lap-trinh-nestjs-thuc-chien', method: 'VNPAY' });
+  ok(aOrder.status === 201, 'A tạo đơn hàng', aOrder.body);
+  ok(notOpen(await B.get(`/orders/${aOrder.body.code}`)), 'B không xem được đơn hàng của A');
+  ok(notOpen(await B.post(`/orders/${aOrder.body.code}/repay`, {})), 'B không thanh toán lại đơn của A');
+  ok(!(await B.get('/me/orders')).body.some((o) => o.code === aOrder.body.code), 'danh sách đơn của B không có đơn của A');
+  ok(notOpen(await B.get('/admin/orders')) && notOpen(await B.get('/admin/users')) && notOpen(await B.get('/admin/projects')), 'người học không vào được các trang quản trị');
+
+  // Nhật ký học tập: mỗi người chỉ có của mình, định danh bằng mã tài khoản, không kèm email
+  const recA = (await A.get('/me/learning-records')).body; const recB = (await B.get('/me/learning-records')).body;
+  ok(!JSON.stringify(recA).includes(B.email) && !JSON.stringify(recB).includes(A.email), 'nhật ký học tập không chứa email của người khác');
+
+  // Đơn vị khách hàng: hai đơn vị, mỗi bên chỉ thấy dự án của mình
+  const proj = (name, org) => admin.post('/admin/projects', { orgName: org, name, contractNo: `HD-${name}`, seats: 3, startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 30 * 86400_000).toISOString(), courseIds: [psql31(`SELECT id FROM "Course" WHERE slug = '${SEC}'`)] });
+  const px = await proj('Cách ly X', 'Công ty Cách Ly X'); const py = await proj('Cách ly Y', 'Công ty Cách Ly Y');
+  ok(px.status === 201 && py.status === 201, 'tạo hai dự án của hai đơn vị khác nhau', [px.body, py.body]);
+  const mgrY = await newLearner('Quản lý đơn vị Y');
+  const orgY = psql31(`SELECT "orgId" FROM "Project" WHERE id = '${py.body.id}'`);
+  psql31(`UPDATE "User" SET role = 'ORG_MANAGER', "orgId" = '${orgY}' WHERE email = '${mgrY.email}'`);
+  const mgrY2 = await login(mgrY.email, 'HocTot#2026');
+  ok((await mgrY2.get(`/admin/projects/${py.body.id}/report`)).status === 200, 'quản lý đơn vị Y xem được dự án của mình');
+  for (const [tên, path] of [['báo cáo', 'report'], ['chi tiết', ''], ['báo cáo Excel', 'report.xlsx']]) {
+    ok(notOpen(await mgrY2.get(`/admin/projects/${px.body.id}${path ? '/' + path : ''}`, { raw: true }).then((r) => ({ status: r.status }))), `quản lý đơn vị Y không xem được ${tên} dự án của đơn vị X`);
+  }
+  ok(notOpen(await mgrY2.post(`/admin/projects/${px.body.id}/invite`, { emails: ['x@khac.vn'] })) && notOpen(await mgrY2.post(`/admin/projects/${px.body.id}/codes`, { count: 1 })), 'quản lý đơn vị Y không mời người hay sinh mã cho dự án của X');
+  const listY = (await mgrY2.get('/admin/projects')).body;
+  ok(listY.length === 1 && listY[0].id === py.body.id, 'danh sách dự án của quản lý Y chỉ có dự án của Y', listY.map((p) => p.name));
+  const mgrNoOrg = await newLearner('Quản lý không đơn vị');
+  psql31(`UPDATE "User" SET role = 'ORG_MANAGER' WHERE email = '${mgrNoOrg.email}'`);
+  const mgrNoOrg2 = await login(mgrNoOrg.email, 'HocTot#2026');
+  ok((await mgrNoOrg2.get('/admin/projects')).body.length === 0 && notOpen(await mgrNoOrg2.get(`/admin/projects/${px.body.id}/report`)), 'quản lý chưa gắn đơn vị không thấy dự án nào');
+
+  // Giảng viên: chỉ sửa khóa mình phụ trách
+  const inst2 = await newLearner('Giảng viên hai');
+  psql31(`UPDATE "User" SET role = 'INSTRUCTOR' WHERE email = '${inst2.email}'`);
+  const inst = await login(inst2.email, 'HocTot#2026');
+  const secId = psql31(`SELECT id FROM "Course" WHERE slug = '${SEC}'`);
+  ok(notOpen(await inst.patch(`/admin/courses/${secId}`, { title: "Bị chiếm" })) && notOpen(await inst.post(`/admin/courses/${secId}/publish`)), 'giảng viên khác không sửa hay xuất bản khóa của người khác');
+  ok(notOpen(await inst.get(`/admin/courses/${secId}/export.imscc`, { raw: true }).then((r) => ({ status: r.status }))), 'giảng viên khác không xuất Common Cartridge khóa của người khác');
+  ok(!(await inst.get('/admin/courses')).body.some((c) => c.id === secId), 'danh sách khóa của giảng viên khác không có khóa này');
+}
+
+console.log('32. Công thức toán trong bài đọc');
+{
+  const pv = (await gv.post('/admin/markdown/preview', { body: 'Nghiệm $x_1 = \\frac{-b}{2a}$.\n\n$$\\int_0^1 x\\,dx = \\tfrac12$$\n\nGiá $5 và $10. $\\href{javascript:alert(1)}{x}$' })).body.html ?? '';
+  ok(pv.includes('class="katex"') && pv.includes('katex-display') && pv.includes('<math'), 'xem trước dựng công thức trong dòng và khối, có MathML cho trình đọc màn hình');
+  ok(pv.includes('$5 và $10'), 'giá tiền không bị coi là công thức');
+  ok(!/<a[\s>]|\shref=|<script|<img/i.test(pv), 'công thức không chèn được liên kết hay thẻ nguy hiểm');
+}
+
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
 process.exit(fail ? 1 : 0);

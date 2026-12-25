@@ -7,6 +7,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { posix } from 'node:path';
 import { renderBody } from '../content/markdown.js';
 import { safePath } from '../packages/manifest.js';
+import { itemLink } from '../library/dspace.js';
 
 /**
  * IMS Common Cartridge 1.3: đóng gói khóa học để chuyển sang Moodle, Canvas, Blackboard... và nhận khóa từ đó.
@@ -19,15 +20,33 @@ const X = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 const page = (title: string, body: string) => `<!DOCTYPE html>\n<html lang="vi"><head><meta charset="utf-8"><title>${X(title)}</title></head><body><h1>${X(title)}</h1>\n${body}\n</body></html>`;
 const fileName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'tep';
 
+export interface CcLibraryRef { title: string; authors: string[]; year: string | null; source: string; itemId: string; handle: string | null; note: string; required: boolean; missing: boolean }
 export interface CcCourse {
   title: string; summary: string; slug: string;
-  sections: { title: string; lessons: { id: string; title: string; kind: string; body: string; bodyFormat: string; quiz?: any; assignment?: any; resources: { title: string; filename: string; storageKey: string }[] }[] }[];
+  sections: { title: string; lessons: { id: string; title: string; kind: string; body: string; bodyFormat: string; quiz?: any; assignment?: any; resources: { title: string; filename: string; storageKey: string }[]; libraryRefs?: CcLibraryRef[] }[] }[];
 }
 
-export async function exportCc(c: CcCourse, readFile: (key: string) => Promise<Buffer>, webOrigin: string) {
+/** Địa chỉ chỉ dùng trong mạng nội bộ: đưa vào gói gửi ra ngoài sẽ thành liên kết chết và lộ cấu trúc mạng. */
+export function isPrivateHost(url: string): boolean {
+  let h: string;
+  try { h = new URL(url).hostname.toLowerCase(); } catch { return true; }
+  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.lan') || !h.includes('.')) return true;
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (!m) return h === '[::1]' || h.startsWith('[fc') || h.startsWith('[fd') || h.startsWith('[fe80');
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/**
+ * Tài liệu thư viện số (DSpace) chỉ xuất thành liên kết web tới trang tài liệu, không bao giờ chép tệp vào gói:
+ * chép tệp là đưa bản sao ra ngoài tầm quyền của thư viện (hạn chế, embargo, bản quyền) và người nhận giữ mãi.
+ * Mở liên kết thì thư viện tự quyết quyền theo người mở. `libraryUi` là địa chỉ giao diện thư viện mà người ngoài mở được.
+ */
+export async function exportCc(c: CcCourse, readFile: (key: string) => Promise<Buffer>, webOrigin: string, libraryUi: string | null = null) {
   const zip = new JSZip();
   const items: string[] = [], res: string[] = [];
   const skipped: string[] = [];
+  let libExported = 0, libSkipped = 0;
   let n = 0;
   const rid = () => `R${(++n).toString().padStart(4, '0')}`;
   for (const [si, s] of c.sections.entries()) {
@@ -43,7 +62,7 @@ export async function exportCc(c: CcCourse, readFile: (key: string) => Promise<B
         deps.push(fr);
       }
       const links = l.resources.map((f) => `<li><a href="tep/${X(encodeURIComponent(fileName(f.filename)))}">${X(f.title || f.filename)}</a></li>`).join('');
-      const html = renderBody(l.body, l.bodyFormat as any) + (links ? `\n<h2>Tài liệu</h2><ul>${links}</ul>` : '');
+      const html = renderBody(l.body, l.bodyFormat as any, { mathOutput: 'mathml' }) + (links ? `\n<h2>Tài liệu</h2><ul>${links}</ul>` : '');
       if (l.kind === 'QUIZ' && l.quiz) {
         const { xml, dropped } = qtiAssessment(r, l.title, l.quiz);
         if (dropped) skipped.push(`Bài kiểm tra "${l.title}": bỏ ${dropped} câu ghép đôi hoặc sắp xếp (hồ sơ CC không hỗ trợ)`);
@@ -60,9 +79,27 @@ export async function exportCc(c: CcCourse, readFile: (key: string) => Promise<B
         res.push(`<resource identifier="${r}" type="webcontent" href="${r}/bai.html"><file href="${r}/bai.html"/>${deps.map((d) => `<dependency identifierref="${d}"/>`).join('')}</resource>`);
       }
       sub.push(`<item identifier="I${r}" identifierref="${r}"><title>${X(l.title)}</title></item>`);
+      const refs = l.libraryRefs ?? [];
+      if (refs.length) {
+        const kids: string[] = [];
+        for (const ref of refs) {
+          if (ref.missing) { skipped.push(`Bài "${l.title}": tài liệu thư viện "${ref.title}" không còn trên thư viện, không xuất`); continue; }
+          const href = itemLink(libraryUi, { source: ref.source, itemId: ref.itemId, handle: ref.handle });
+          if (!href) { libSkipped++; continue; }
+          const lr = rid();
+          const label = `${ref.required ? '[Bắt buộc] ' : ''}${ref.title}${ref.authors.length ? ` - ${ref.authors.slice(0, 3).join(', ')}` : ''}${ref.year ? ` (${ref.year})` : ''}${ref.note ? `. ${ref.note}` : ''}`.slice(0, 500);
+          zip.file(`${lr}/lien-ket.xml`, `<?xml version="1.0" encoding="UTF-8"?>\n<webLink xmlns="http://www.imsglobal.org/xsd/imsccv1p3/imswl_v1p3"><title>${X(label)}</title><url href="${X(href)}" target="_blank" windowFeatures=""/></webLink>`);
+          res.push(`<resource identifier="${lr}" type="imswl_xmlv1p3"><file href="${lr}/lien-ket.xml"/></resource>`);
+          kids.push(`<item identifier="I${lr}" identifierref="${lr}"><title>${X(label)}</title></item>`);
+          libExported++;
+        }
+        if (kids.length) sub.push(`<item identifier="L${r}"><title>${X(`Tài liệu thư viện số: ${l.title}`)}</title>${kids.join('')}</item>`);
+      }
     }
     items.push(`<item identifier="S${si + 1}"><title>${X(s.title)}</title>${sub.join('')}</item>`);
   }
+  if (libSkipped) skipped.push(libraryUi ? `${libSkipped} tài liệu thư viện số không có địa chỉ trang để xuất liên kết` : `${libSkipped} tài liệu thư viện số không xuất được: chưa có địa chỉ giao diện thư viện mở được từ bên ngoài (LIBRARY_DSPACE_UI_URL)`);
+  if (libExported) skipped.push(`${libExported} tài liệu thư viện số được xuất thành liên kết tới trang tài liệu; tệp không đi theo gói, người nhận cần quyền truy cập thư viện để mở`);
   const manifest = `<?xml version="1.0" encoding="UTF-8"?>
 <manifest identifier="M_${X(c.slug)}" xmlns="http://www.imsglobal.org/xsd/imsccv1p3/imscp_v1p1" xmlns:lomimscc="http://ltsc.ieee.org/xsd/imsccv1p3/LOM/manifest" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <metadata><schema>IMS Common Cartridge</schema><schemaversion>1.3.0</schemaversion>
@@ -115,7 +152,18 @@ export interface CcImport {
 }
 
 /** Chuyển HTML đơn giản sang văn bản Markdown giữ đoạn, tiêu đề, danh sách, liên kết; phần còn lại giữ nguyên HTML (bộ lọc sẽ làm sạch). */
+const unescapeXml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+/** MathML có chú thích LaTeX (do KaTeX hay MathJax sinh): trả về `$...$` để dựng lại bằng KaTeX. MathML khác bị bộ lọc bỏ thẻ, chỉ còn chữ. */
+export function mathmlToTex(html: string) {
+  return html.replace(/<math\b([^>]*)>[\s\S]*?<annotation\s+encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/math>/gi, (m, attrs: string, tex: string) => {
+    const t = unescapeXml(tex).trim();
+    if (!t || t.includes('$') || t.length > 2000) return m;
+    return /display\s*=\s*"block"/i.test(attrs) ? `\n$$${t}$$\n` : `$${t}$`;
+  });
+}
+
 function htmlBody(html: string) {
+  html = mathmlToTex(html);
   const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
   return body.replace(/<h1[^>]*>[\s\S]*?<\/h1>/i, '').replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '').trim();
 }
