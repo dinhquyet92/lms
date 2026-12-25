@@ -223,6 +223,8 @@ model Course {
   sequential  Boolean      @default(false)
   /// Điểm tổng (trung bình có trọng số các bài chấm điểm) tối thiểu để được cấp chứng chỉ; null = chỉ cần đạt từng bài
   minGradePercent Int?
+  /// Mã học phần bên thư viện số (UniLib): nhận gợi ý tài liệu khi danh mục học liệu của học phần đổi (webhook readinglist.updated)
+  libraryCourseCode  String?
   questionBank Question[]
   publishedVersionId String? @db.Uuid
   ownerId     String?      @db.Uuid // giảng viên phụ trách: chỉ người này (và quản trị) được sửa khóa
@@ -236,6 +238,8 @@ model Course {
   enrollments Enrollment[]
   projects    ProjectCourse[]
   versions    CourseVersion[]
+
+  @@index([libraryCourseCode])
 }
 
 /// Phiên bản bất biến tạo khi xuất bản. Người học đọc phiên bản đang bán;
@@ -1117,4 +1121,25 @@ model ToolKey {
   /// Đã thay bằng khóa mới: không ký nữa, vẫn công bố trong JWKS để kiểm tra chữ ký cũ
   retiredAt  DateTime? @db.Timestamptz
   createdAt  DateTime @default(now()) @db.Timestamptz
+}
+
+/// Sự kiện webhook của thư viện số đã nhận (id của CloudEvent), để khử trùng: UniLib giao ít nhất một lần, không bảo đảm thứ tự.
+model LibraryWebhookEvent {
+  id         String   @id
+  type       String
+  receivedAt DateTime @default(now()) @db.Timestamptz
+}
+
+/// Gợi ý tài liệu cho một học phần của thư viện, từ sự kiện readinglist.updated. Mỗi mã học phần một dòng, giữ sự kiện mới nhất.
+/// Giảng viên xem và tự gắn vào bài: không bao giờ tự gắn.
+model ReadingListSuggestion {
+  id          String   @id @db.Uuid
+  courseCode  String   @unique
+  /// Mã tài liệu (uuid DSpace) đã công bố trong danh mục học liệu lúc phát
+  instanceIds String[]
+  /// OPEN: chờ giảng viên xem; DISMISSED: đã bỏ qua (sự kiện mới đổi danh mục thì mở lại)
+  status      String   @default("OPEN")
+  eventId     String
+  eventTime   DateTime @db.Timestamptz
+  receivedAt  DateTime @default(now()) @db.Timestamptz
 }

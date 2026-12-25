@@ -6,7 +6,7 @@ import { open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
 import { storage } from '../../adapters/storage.js';
-import { renderBody } from '../content/markdown.js';
+import { renderBody, renderInline } from '../content/markdown.js';
 import { toStatement } from '../../common/learning-record.js';
 import { Type } from 'class-transformer';
 import {
@@ -40,6 +40,8 @@ class UpdateCourseDto {
   @IsOptional() @IsBoolean() sequential?: boolean;
   /** Điểm tổng tối thiểu để được chứng chỉ; null để bỏ. */
   @IsOptional() @IsInt() @Min(0) @Max(100) minGradePercent?: number | null;
+  /** Mã học phần ở thư viện số (UniLib) để nhận gợi ý tài liệu; null để bỏ. */
+  @IsOptional() @IsString() @MaxLength(60) libraryCourseCode?: string | null;
 }
 class SectionDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
@@ -416,6 +418,12 @@ export class AuthoringController {
   @Post('markdown/preview')
   preview(@Body() dto: PreviewDto) {
     return { html: renderBody(dto.body, 'MARKDOWN') };
+  }
+
+  /** Xem trước chữ có công thức của câu hỏi, đáp án, giải thích: cùng bộ dựng với trang làm bài. `html` null là không có công thức. */
+  @Post('markdown/preview-inline')
+  previewInline(@Body() dto: PreviewDto) {
+    return { html: renderInline(dto.body) };
   }
 
   @Post('content-images')

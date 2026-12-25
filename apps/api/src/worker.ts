@@ -14,7 +14,7 @@ import { syncLtiGrades } from './modules/lti/services.js';
 import { cleanStaleUploads, expireProjects, flushHeartbeats, handleEvent, migrateLegacyMediaKeys } from './worker/handlers.js';
 import { WORKER_BEAT_KEY } from './common/redis.service.js';
 import { LibraryService } from './modules/library/library.service.js';
-import { libraryConfig } from './modules/library/dspace.js';
+import { discoverLibrary, libraryConfig } from './modules/library/dspace.js';
 
 assertRuntimeConfig();
 
@@ -132,6 +132,7 @@ every(Number(process.env.LTI_GRADE_SYNC_MS ?? 60_000), () => syncLtiGrades(prism
 // Thư viện số: chế độ oai thu thập bản ghi mới, rồi cập nhật thông tin và quyền tải của tài liệu đã gắn vào bài
 const library = new LibraryService(prisma);
 every(Number(process.env.LIBRARY_SYNC_MS ?? 30 * 60_000), async () => {
+  await discoverLibrary(true);
   const cfg = libraryConfig();
   if (!cfg) return;
   if (cfg.mode === 'oai') {

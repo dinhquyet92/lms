@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { renderBody } from './markdown.js';
+import { renderBody, renderInline } from './markdown.js';
+import { stripAnswers } from '../assessment/grade.js';
 
 describe('công thức toán', () => {
   it('dựng công thức trong dòng và khối, giữ nguyên _ và \\ trong công thức', () => {
@@ -32,5 +33,31 @@ describe('công thức toán', () => {
   it('không giả được mã giữ chỗ; bài văn bản thuần không dựng công thức', () => {
     expect(renderBody('zqmath0123456789abn0z $x$', 'MARKDOWN')).toContain('zqmath0123456789abn0z');
     expect(renderBody('$x^2$', 'PLAIN')).toBe('<p>$x^2$</p>');
+  });
+});
+
+describe('công thức trong bài kiểm tra', () => {
+  it('chữ không có công thức trả null, chữ có công thức dựng KaTeX và thoát ký tự lạ', () => {
+    expect(renderInline('Giá $5 và $10')).toBeNull();
+    expect(renderInline('Không có')).toBeNull();
+    const h = renderInline('Cho <b>x</b> và $x^2$\nxuống dòng')!;
+    expect(h).toContain('class="katex"');
+    expect(h).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(h).not.toContain('<b>');
+    expect(h).not.toContain('zqmath');
+  });
+  it('không lọt \\href hay thẻ nguy hiểm', () => {
+    const h = renderInline('$\\href{javascript:alert(1)}{x}$ <img src=x onerror=alert(1)>')!;
+    expect(h).not.toMatch(/<(a|img|script|iframe)[\s>]/i);
+  });
+  it('stripAnswers thêm html cho câu, đáp án, vế ghép chỉ khi có công thức, và không lộ đáp án đúng', () => {
+    const [q] = stripAnswers([{ id: 'q1', kind: 'MATCHING', text: 'Ghép $a^2$', options: [{ id: 'r1', text: 'bình phương' }, { id: 'r2', text: '$\\sqrt{2}$' }], correct: [], data: { lefts: [{ id: 'l1', text: '$x_1$' }] }, points: 1 } as any]) as any[];
+    expect(q.textHtml).toContain('katex');
+    expect(q.options[0].html).toBeUndefined();
+    expect(q.options[1].html).toContain('katex');
+    expect(q.lefts[0].html).toContain('katex');
+    expect(q.correct).toBeUndefined();
+    const [p] = stripAnswers([{ id: 'q2', kind: 'SINGLE', text: 'Thường', options: [{ id: 'a', text: 'A' }], correct: ['a'], data: {}, points: 1 } as any]) as any[];
+    expect(p.textHtml).toBeUndefined();
   });
 });

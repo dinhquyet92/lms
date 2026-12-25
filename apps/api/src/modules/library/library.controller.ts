@@ -1,11 +1,13 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, Patch, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
+import type { Request } from 'express';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { AuditService } from '../../common/audit.service.js';
-import { CurrentUser, Roles, type AuthUser } from '../../common/auth.js';
+import { CurrentUser, NoCsrf, Public, Roles, type AuthUser } from '../../common/auth.js';
 import { courseForEdit } from '../../common/ownership.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import { LibraryService } from './library.service.js';
+import { parseCloudEvent, verifySignature, webhookSecrets } from './webhook.js';
 
 class AttachDto {
   /** UUID của tài liệu DSpace 7+, hoặc định danh OAI ở chế độ oai */
@@ -106,6 +108,21 @@ export class LibraryController {
     return { ok: true };
   }
 
+  /** Gợi ý tài liệu từ thư viện cho khóa (webhook readinglist.updated), cần khóa đã khai mã học phần thư viện. */
+  @Get('courses/:id/library/suggestions')
+  async suggestions(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
+    return this.lib.suggestionsForCourse(id);
+  }
+
+  @Post('courses/:id/library/suggestions/dismiss')
+  async dismissSuggestions(@Param('id') id: string, @CurrentUser() u: AuthUser) {
+    await courseForEdit(this.prisma, u, id);
+    const r = await this.lib.dismissSuggestion(id);
+    await this.audit.log(u, 'course.library.suggestions.dismiss', 'Course', id);
+    return r;
+  }
+
   /** Đọc lại thông tin và quyền tải mọi tài liệu thư viện của khóa (không cần xuất bản lại). */
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('courses/:id/library/refresh')
@@ -122,5 +139,36 @@ export class LibraryController {
     const r = await this.lib.harvest({ full: full === '1' });
     await this.audit.log(u, 'library.harvest', 'Library', 'dspace', r);
     return r;
+  }
+}
+
+/** Đọc thân yêu cầu nguyên văn để kiểm chữ ký: UniLib gửi application/cloudevents+json nên bộ đọc JSON mặc định không đụng tới. */
+async function bodyBytes(req: Request): Promise<Buffer> {
+  const raw = (req as any).rawBody;
+  if (Buffer.isBuffer(raw)) return raw;
+  const chunks: Buffer[] = []; let n = 0;
+  for await (const c of req as any) { n += c.length; if (n > 256 * 1024) throw new BadRequestException('Sự kiện quá lớn'); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Webhook UniLib: `POST /api/library/webhook/unilib`. Không có phiên đăng nhập, xác thực bằng chữ ký HMAC (LIBRARY_WEBHOOK_SECRET).
+ * Không đặt khóa thì đường này không có. Mã 2xx cho mọi sự kiện đã xác thực (kể cả loại không dùng) để UniLib không thử lại.
+ */
+@Controller('library')
+export class LibraryWebhookController {
+  constructor(private lib: LibraryService) {}
+
+  @Public() @NoCsrf() @SkipThrottle() @Post('webhook/unilib') @HttpCode(200)
+  async receive(@Req() req: Request, @Headers('x-unilib-signature') sig: string | undefined) {
+    const secrets = webhookSecrets();
+    if (!secrets.length) throw new NotFoundException();
+    const body = await bodyBytes(req);
+    if (!verifySignature(sig, body, secrets)) throw new UnauthorizedException('Sai chữ ký webhook');
+    let json: unknown;
+    try { json = JSON.parse(body.toString('utf8')); } catch { throw new BadRequestException('Thân không phải JSON'); }
+    const ev = parseCloudEvent(json);
+    if (!ev) throw new BadRequestException('Không phải sự kiện CloudEvents 1.0');
+    return this.lib.receiveEvent(ev);
   }
 }

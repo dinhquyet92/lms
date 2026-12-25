@@ -1,4 +1,5 @@
 import type { VQuestion } from '../catalog/version.js';
+import { renderInline } from '../content/markdown.js';
 
 /**
  * Chấm bài kiểm tra ở máy chủ, theo từng loại câu.
@@ -81,12 +82,18 @@ export function grade(questions: VQuestion[], answers: Answers, passPercent: num
   return { perQuestion, right, total: questions.length, scorePercent: g.scorePercent ?? 0, passed: !!g.passed };
 }
 
+/** Thêm `html` (công thức đã dựng) vào một mục có `text`, chỉ khi văn bản có công thức. */
+const withHtml = <T extends { text: string }>(x: T) => { const html = renderInline(x.text); return html ? { ...x, html } : x; };
+
 /** Câu hỏi gửi cho người làm bài: không có đáp án đúng, không có giải thích, không có bài mẫu. */
-export const stripAnswers = (qs: VQuestion[]) => qs.map((q) => ({
-  id: q.id, kind: q.kind, text: q.text, points: pts(q),
-  options: q.kind === 'FILL_BLANK' || q.kind === 'SHORT_ANSWER' ? [] : q.options,
-  ...(q.kind === 'MATCHING' ? { lefts: q.data?.lefts ?? [] } : {}),
-}));
+export const stripAnswers = (qs: VQuestion[]) => qs.map((q) => {
+  const textHtml = renderInline(q.text);
+  return {
+    id: q.id, kind: q.kind, text: q.text, ...(textHtml ? { textHtml } : {}), points: pts(q),
+    options: q.kind === 'FILL_BLANK' || q.kind === 'SHORT_ANSWER' ? [] : q.options.map(withHtml),
+    ...(q.kind === 'MATCHING' ? { lefts: (q.data?.lefts ?? []).map(withHtml) } : {}),
+  };
+});
 
 /** Kiểm tra và chuẩn hóa một câu hỏi do giảng viên gửi lên. Trả về thông báo lỗi hoặc câu đã chuẩn hóa. */
 export function normalizeQuestion(q: any): { error: string } | { q: Omit<VQuestion, 'id'> & { id?: string } } {

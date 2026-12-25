@@ -25,6 +25,8 @@ import { deriveStatus, initialValues, parseDuration, persistent, sanitize, type 
 import { contentOrigin, issueTicket, readTicket, webOrigin, type PkgTicket } from './token.js';
 import { wrapperPage } from './page.js';
 import { withImportSlot } from '../../common/zip-limits.js';
+import { LibraryError } from '../library/dspace.js';
+import { LibraryService } from '../library/library.service.js';
 
 const MAX_UPLOAD = 500 * 1024 * 1024;
 
@@ -40,7 +42,7 @@ function contentHeaders(res: Response, extraCsp = '') {
 
 @Controller()
 export class PackagesController {
-  constructor(private prisma: PrismaService, private audit: AuditService, private outbox: OutboxService, private redis: RedisService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private outbox: OutboxService, private redis: RedisService, private library: LibraryService) {}
 
   // ─── Giảng viên: tải gói lên bài ───
 
@@ -50,33 +52,56 @@ export class PackagesController {
   async upload(@Param('id') id: string, @UploadedFile() file: { path: string; originalname: string; size: number } | undefined, @CurrentUser() u: AuthUser) {
     try {
       if (!file) throw new BadRequestException('Chưa chọn tệp .zip');
-      const l = await this.prisma.lesson.findUnique({ where: { id }, include: { section: true } });
-      if (!l || l.deletedAt) throw new NotFoundException('Không tìm thấy bài học');
-      await courseForEdit(this.prisma, u, l.section.courseId);
-      if (l.kind !== 'PACKAGE') throw new BadRequestException('Bài này không phải bài gói nội dung');
-      const pkgId = newId();
-      // Mỗi tiến trình chỉ giải nén một gói một lúc; dung lượng giải nén thật đã được đếm trong parsePackage
-      const p = await withImportSlot(async () => {
-        let parsed;
-        try { parsed = await parsePackage(await readFile(file.path)); } catch (e) { if (e instanceof PackageError) throw new BadRequestException(e.message); throw e; }
-        for (const f of parsed.files) await storage().put(`packages/${pkgId}/${f.path}`, await f.entry.async('nodebuffer'), contentType(f.path));
-        return parsed;
-      });
-      const name = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const pkg = await this.prisma.contentPackage.create({
-        data: {
-          id: pkgId, courseId: l.section.courseId, standard: p.standard, title: p.title.slice(0, 300), launch: p.launch.slice(0, 1000),
-          auId: p.auId ?? null, moveOn: p.moveOn ?? null, masteryScore: p.masteryScore ?? null, filename: name.slice(0, 255),
-          fileCount: p.files.length, sizeBytes: BigInt(p.sizeBytes), createdById: u.id,
-        },
-      });
-      await this.prisma.lesson.update({ where: { id }, data: { packageId: pkg.id } });
-      await this.prisma.course.update({ where: { id: l.section.courseId }, data: { hasDraftChanges: true } });
-      await this.audit.log(u, 'package.upload', 'ContentPackage', pkg.id, { lessonId: id, standard: p.standard, files: p.files.length });
-      return { ...this.packageView(pkg), warnings: p.warnings };
+      return await this.importZip(id, file.path, Buffer.from(file.originalname, 'latin1').toString('utf8'), u, 'package.upload');
     } finally {
       if (file) await rm(file.path, { force: true });
     }
+  }
+
+  /**
+   * Nhập gói từ thư viện số: thư viện chỉ lưu gói (.zip), LMS chạy. Máy chủ tự tìm tệp .zip mở công khai của tài liệu
+   * (không nhận địa chỉ từ trình duyệt), tải về từ máy chủ thư viện đã cấu hình rồi đi qua đúng đường nhập như tải lên.
+   */
+  @Roles('INSTRUCTOR') @Throttle({ default: { limit: 6, ttl: 60_000 } }) @Post('admin/lessons/:id/package-from-library')
+  async fromLibrary(@Param('id') id: string, @Body() body: { itemId?: string }, @CurrentUser() u: AuthUser) {
+    const itemId = String(body?.itemId ?? '').trim();
+    if (!itemId || itemId.length > 300) throw new BadRequestException('Thiếu mã tài liệu');
+    const l = await this.prisma.lesson.findUnique({ where: { id }, include: { section: true } });
+    if (!l || l.deletedAt) throw new NotFoundException('Không tìm thấy bài học');
+    await courseForEdit(this.prisma, u, l.section.courseId);
+    if (l.kind !== 'PACKAGE') throw new BadRequestException('Bài này không phải bài gói nội dung');
+    const dl = await this.library.downloadPackage(itemId, MAX_UPLOAD).catch((e) => { if (e instanceof LibraryError) throw new BadRequestException(e.message); throw e; });
+    try {
+      return await this.importZip(id, dl.path, dl.name, u, 'package.import_library', { itemId });
+    } finally {
+      await rm(dl.path, { force: true });
+    }
+  }
+
+  private async importZip(id: string, path: string, name: string, u: AuthUser, action: string, extra: Record<string, unknown> = {}) {
+    const l = await this.prisma.lesson.findUnique({ where: { id }, include: { section: true } });
+    if (!l || l.deletedAt) throw new NotFoundException('Không tìm thấy bài học');
+    await courseForEdit(this.prisma, u, l.section.courseId);
+    if (l.kind !== 'PACKAGE') throw new BadRequestException('Bài này không phải bài gói nội dung');
+    const pkgId = newId();
+    // Mỗi tiến trình chỉ giải nén một gói một lúc; dung lượng giải nén thật đã được đếm trong parsePackage
+    const p = await withImportSlot(async () => {
+      let parsed;
+      try { parsed = await parsePackage(await readFile(path)); } catch (e) { if (e instanceof PackageError) throw new BadRequestException(e.message); throw e; }
+      for (const f of parsed.files) await storage().put(`packages/${pkgId}/${f.path}`, await f.entry.async('nodebuffer'), contentType(f.path));
+      return parsed;
+    });
+    const pkg = await this.prisma.contentPackage.create({
+      data: {
+        id: pkgId, courseId: l.section.courseId, standard: p.standard, title: p.title.slice(0, 300), launch: p.launch.slice(0, 1000),
+        auId: p.auId ?? null, moveOn: p.moveOn ?? null, masteryScore: p.masteryScore ?? null, filename: name.slice(0, 255),
+        fileCount: p.files.length, sizeBytes: BigInt(p.sizeBytes), createdById: u.id,
+      },
+    });
+    await this.prisma.lesson.update({ where: { id }, data: { packageId: pkg.id } });
+    await this.prisma.course.update({ where: { id: l.section.courseId }, data: { hasDraftChanges: true } });
+    await this.audit.log(u, action, 'ContentPackage', pkg.id, { lessonId: id, standard: p.standard, files: p.files.length, ...extra });
+    return { ...this.packageView(pkg), warnings: p.warnings };
   }
 
   packageView(p: any) {

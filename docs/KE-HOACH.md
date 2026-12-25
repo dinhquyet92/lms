@@ -325,7 +325,7 @@ Phát hiện khi viết: sau khi đơn chuyển PAID, quyền học được c�
 | Hiển thị | Trình duyệt chỉ cần CSS và phông KaTeX (`katex/dist/katex.min.css` trong web và admin), không chạy JS dựng công thức |
 | Không nhầm | Giá tiền "$5 và $10", khối mã và mã trong dòng không bị coi là công thức; bài văn bản thuần (PLAIN) không dựng |
 
-Chưa làm: công thức trong câu hỏi trắc nghiệm (văn bản câu hỏi và đáp án đang là chữ thuần ở nhiều đường: làm bài, ngân hàng câu hỏi, QTI, Excel; cần đổi cả các đường đó), nhập MathML từ Common Cartridge (mục 22 nêu cách xuất).
+Công thức trong câu hỏi trắc nghiệm: xem mục 24.
 
 ## 22. Common Cartridge: tài liệu thư viện số và công thức (24/12/2026)
 
@@ -338,7 +338,7 @@ Trước đây tài liệu thư viện gắn vào bài **bị bỏ mất lặng 
 | Cảnh báo | Danh sách "không mang theo được" nêu số tài liệu xuất thành liên kết (tệp không đi theo, người nhận cần quyền thư viện), tài liệu đã mất khỏi thư viện (bỏ), và số tài liệu không xuất được |
 | Công thức | Xuất MathML (không kèm HTML KaTeX vì gói không mang CSS). Khi nhập, MathML có chú thích LaTeX (KaTeX, MathJax) đổi lại thành `$...$`; MathML khác mất thẻ, chỉ còn chữ |
 
-Chưa làm: xuất liên kết LTI cho tài liệu (cần UniLib có điểm LTI launch và thử với Moodle thật), nhập liên kết web trùng địa chỉ thư viện thành tài liệu thư viện, công thức trong câu hỏi QTI.
+Chưa làm: xuất liên kết LTI cho tài liệu (cần UniLib có điểm LTI launch và thử với Moodle thật), nhập liên kết web trùng địa chỉ thư viện thành tài liệu thư viện. Nhập MathML không có chú thích LaTeX: mục 24.
 
 ## 23. Row Level Security: quyết định và lưới an toàn (24/12/2026)
 
@@ -354,3 +354,21 @@ Mô tả cũ ("cột tổ chức đã có ở mọi bảng") không đúng: `org
 | B | Tách tài khoản cơ sở dữ liệu: `lms_app` (không phải chủ, không BYPASSRLS), `lms_worker`, `lms_migrate`; thu hẹp quyền (API không cần DELETE hay TRUNCATE nhật ký) | Khi triển khai máy Dell |
 | C | Bật RLS cho nhóm bảng theo đơn vị (Project, Enrollment, Order, Course PRIVATE) theo `app.org_id`, qua Prisma extension | Khi có nhiều đơn vị thật dùng chung và hợp đồng đòi cách ly ở tầng cơ sở dữ liệu, hoặc khi dùng chung cơ sở dữ liệu với hệ thống khác |
 | D | RLS theo `userId` cho mọi bảng người học | Không làm: công rất lớn, lợi ích thấp so với B và C |
+
+## 24. Công thức trong bài kiểm tra và các điểm liên thông với UniLib (25/12/2026)
+
+**Công thức trong câu hỏi.** Nội dung câu, đáp án, vế ghép và giải thích gõ LaTeX giữa hai dấu `$` như ở bài đọc. Lưu nguyên chữ gốc (ngân hàng câu hỏi, Excel, bản chụp của lượt làm bài không đổi). Máy chủ thêm `textHtml`, `html` (đáp án, vế ghép), `explanationHtml` chỉ khi chữ có công thức, trình duyệt dựng bằng `dangerouslySetInnerHTML` phần đó. Chữ thường được thoát ký tự, không có Markdown hay HTML của người soạn, nên không có bộ lọc riêng; phần HTML duy nhất do KaTeX dựng với `trust: false`. Đề chưa nộp vẫn không có đáp án đúng và giải thích. Ô chọn vế ghép (`<select>`) chỉ hiện chữ gốc vì thẻ `<option>` không chứa HTML. Back-office có nút xem trước công thức của câu hỏi và giải thích (`/admin/markdown/preview-inline`). QTI và Excel mang công thức dạng chữ `$...$` nên khứ hồi trong LMS không mất; nền tảng khác đọc gói QTI sẽ thấy chữ `$...$`, chưa xuất MathML trong QTI.
+
+| Việc liên thông | Cách làm | Thử bằng |
+|---|---|---|
+| Tự điền cấu hình | `LIBRARY_UNILIB_URL` rồi đọc `/.well-known/unilib` (mục 11a hướng dẫn cài đặt) | Test đơn vị với đúng thân UniLib trả |
+| Webhook `readinglist.updated` | `POST /api/library/webhook/unilib`, kiểm chữ ký `X-UniLib-Signature` (HMAC-SHA256 trên `t.thân`, lệch quá 5 phút bị từ chối, hai khóa lúc xoay), khử trùng theo `id`, bỏ sự kiện cũ hơn, chỉ ghi gợi ý theo mã học phần. Khóa có cột `libraryCourseCode`; giảng viên thấy tài liệu mới chưa gắn của khóa và chọn bài để gắn, hoặc bỏ qua. Cùng danh mục thì không mở lại gợi ý đã bỏ qua | Test đơn vị, smoke phần thư viện số (webhook ký thật, cloudevents+json) |
+| Nhập gói từ thư viện | `POST /admin/lessons/:id/package-from-library`: máy chủ tự chọn tệp `.zip` mở công khai (đúng một tệp), tải từ máy chủ thư viện đã cấu hình, không theo chuyển hướng, chặn quá 500 MB, rồi đi đúng đường nhập như tải lên | Test đơn vị với bản giả của DSpace; chưa thử với UniLib thật |
+| MathML không chú thích | Đổi phân số, mũ, chỉ số, căn, tổng, ngoặc, bảng, chữ Hy Lạp sang LaTeX khi nhập Common Cartridge; công thức quá lớn hoặc không hiểu thì giữ nguyên | Test đơn vị |
+| Hợp đồng UniLib | `unilib.contract.spec.ts` chạy bộ đọc của LMS trên đúng ví dụ trong tài liệu hợp đồng DSpace của UniLib | Chạy cùng test đơn vị trong CI |
+
+Thay đổi cơ sở dữ liệu: cột `Course.libraryCourseCode`, bảng `LibraryWebhookEvent`, `ReadingListSuggestion` (migration `20261225100000_library_reading_suggestions`). API khởi động với `rawBody` để đọc nguyên văn thân webhook.
+
+Kiểm thử: 125 test đơn vị, smoke 642 bước (thêm mục 33 công thức trong bài kiểm tra và các bước webhook), sso-smoke 64, e2e Playwright 16 (thêm `quiz-math.spec.ts`).
+
+Chưa làm: chạy bộ đọc của LMS với UniLib bản `staging` thật (bài hợp đồng mới dùng ví dụ trong tài liệu), xuất MathML trong QTI, gợi ý theo nhiều mã học phần cho một khóa, kiểm thử webhook với UniLib thật qua HTTPS.
