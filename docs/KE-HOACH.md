@@ -369,6 +369,6 @@ Mô tả cũ ("cột tổ chức đã có ở mọi bảng") không đúng: `org
 
 Thay đổi cơ sở dữ liệu: cột `Course.libraryCourseCode`, bảng `LibraryWebhookEvent`, `ReadingListSuggestion` (migration `20261225100000_library_reading_suggestions`). API khởi động với `rawBody` để đọc nguyên văn thân webhook.
 
-Kiểm thử: 125 test đơn vị, smoke 642 bước (thêm mục 33 công thức trong bài kiểm tra và các bước webhook), sso-smoke 64, e2e Playwright 16 (thêm `quiz-math.spec.ts`).
+Kiểm thử: 125 test đơn vị, smoke 642 bước (thêm mục 33 công thức trong bài kiểm tra và các bước webhook), sso-smoke 64, e2e Playwright 17 (thêm `quiz-math.spec.ts` và `library-suggest.spec.ts`: bấm hết luồng gợi ý tài liệu và nhập gói, cần API có `LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server` và `LIBRARY_WEBHOOK_SECRET` như ci.yml).
 
 Chưa làm: chạy bộ đọc của LMS với UniLib bản `staging` thật (bài hợp đồng mới dùng ví dụ trong tài liệu), xuất MathML trong QTI, gợi ý theo nhiều mã học phần cho một khóa, kiểm thử webhook với UniLib thật qua HTTPS.

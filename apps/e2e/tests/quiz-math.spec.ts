@@ -18,6 +18,16 @@ test('công thức trong bài kiểm tra hiện đúng, đáp án thường gi�
     expect((await admin.request.post(`${ADMIN}/api/admin/courses/${course.id}/publish`, { headers })).status()).toBe(201);
     expect((await learner.request.post(`${WEB}/api/courses/${course.slug}/enroll-free`, { headers })).status()).toBe(201);
 
+    // Back-office: xem trước công thức của câu hỏi
+    const ap = await admin.newPage();
+    const adminErrors = collectPageErrors(ap);
+    await ap.goto(`${ADMIN}/courses/${course.id}?tab=content&lesson=${lesson.id}`);
+    await ap.getByRole('button', { name: 'Xem trước công thức: câu hỏi' }).click();
+    await expect(ap.locator('.md-preview .katex').first()).toBeVisible();
+    await ap.getByRole('button', { name: 'Xem trước công thức: giải thích' }).click();
+    await expect(ap.locator('.md-preview .katex')).toHaveCount(2);
+    expect(adminErrors).toEqual([]);
+
     const page = await learner.newPage();
     const errors = collectPageErrors(page);
     await page.goto(`${WEB}/learn/${course.slug}`);

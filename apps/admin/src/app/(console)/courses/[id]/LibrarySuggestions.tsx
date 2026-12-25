@@ -8,11 +8,16 @@ import { ACCESS, meta } from './LessonLibrary';
  * Học phần ở thư viện số và gợi ý tài liệu. Thư viện (UniLib) báo khi danh mục học liệu của học phần đổi;
  * LMS chỉ gợi ý, giảng viên chọn bài rồi mới gắn.
  */
-export function LibrarySuggestions({ course, call, busy }: { course: any; call: (path: string, method: string, body?: unknown, done?: string) => Promise<any>; busy: boolean }) {
+export function LibrarySuggestions({ course, call: callApi, busy }: { course: any; call: (path: string, method: string, body?: unknown, done?: string) => Promise<any>; busy: boolean }) {
   const [code, setCode] = useState<string>(course.libraryCourseCode ?? '');
   const [sug, setSug] = useState<any>(null);
+  // Mỗi thao tác xong thì tải lại gợi ý (bỏ qua hay gắn đều không đổi dữ liệu khóa ở phía trang)
+  const [tick, setTick] = useState(0);
+  const call = async (...a: Parameters<typeof callApi>) => { const r = await callApi(...a); setTick((t) => t + 1); return r; };
   const [target, setTarget] = useState<Record<string, string>>({});
   const lessons = course.sections.flatMap((s: any) => s.lessons.map((l: any) => ({ id: l.id, label: `${s.title} › ${l.title}` })));
+  // Gắn hay gỡ tài liệu đổi số tài liệu đã gắn: tải lại gợi ý
+  const refCount = course.sections.reduce((n: number, sec: any) => n + sec.lessons.reduce((m: number, l: any) => m + (l.libraryRefs?.length ?? 0), 0), 0);
   const saved = (course.libraryCourseCode ?? '') === code.trim();
 
   useEffect(() => {
@@ -20,7 +25,7 @@ export function LibrarySuggestions({ course, call, busy }: { course: any; call: 
     let live = true;
     api(`/admin/courses/${course.id}/library/suggestions`).then((r) => live && setSug(r)).catch(() => live && setSug(null));
     return () => { live = false; };
-  }, [course.id, course.libraryCourseCode, course.hasDraftChanges]);
+  }, [course.id, course.libraryCourseCode, refCount, tick]);
 
   return (
     <div className="card card-pad">
