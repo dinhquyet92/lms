@@ -90,3 +90,17 @@ export function renderBody(body: string, format: 'PLAIN' | 'MARKDOWN' | undefine
   for (const f of formulas) html = html.replace(f.token, () => renderTex(f.tex, f.display, opts.mathOutput ?? 'htmlAndMathml'));
   return html;
 }
+
+/**
+ * Văn bản ngắn có công thức (câu hỏi, đáp án, giải thích của bài kiểm tra): chữ thường được thoát ký tự, chỉ `$...$` và `$$...$$`
+ * thành công thức KaTeX. Trả null khi không có công thức, để nơi gọi giữ nguyên chữ thuần.
+ * Không có Markdown, không có HTML của người soạn nên không cần bộ lọc; phần HTML duy nhất là do KaTeX dựng (trust: false).
+ */
+export function renderInline(text: string | null | undefined): string | null {
+  if (!text || !text.includes('$')) return null;
+  const { text: t, formulas } = extractMath(text);
+  if (!formulas.length) return null;
+  let html = escape(t).replace(/\n/g, '<br>');
+  for (const f of formulas) html = html.replace(f.token, () => renderTex(f.tex, f.display, 'htmlAndMathml'));
+  return html;
+}

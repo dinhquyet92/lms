@@ -46,11 +46,25 @@ describe('Common Cartridge: công thức toán', () => {
     expect(body).toContain('$x^2$');
     expect(body).not.toContain('<math');
   });
-  it('mathmlToTex: khối và dòng; bỏ qua khi không có chú thích LaTeX', () => {
+  it('mathmlToTex: khối và dòng có chú thích LaTeX', () => {
     const m = (d: string) => `<math xmlns="http://www.w3.org/1998/Math/MathML"${d}><semantics><mrow/><annotation encoding="application/x-tex">a &lt; b</annotation></semantics></math>`;
     expect(mathmlToTex(m(''))).toBe('$a < b$');
     expect(mathmlToTex(m(' display="block"'))).toContain('$$a < b$$');
-    const plain = '<math><mi>x</mi></math>';
-    expect(mathmlToTex(plain)).toBe(plain);
+  });
+  it('MathML không có chú thích: đổi phân số, mũ, căn, tổng, ngoặc sang LaTeX', () => {
+    const w = (x: string, d = '') => `<math xmlns="http://www.w3.org/1998/Math/MathML"${d}>${x}</math>`;
+    expect(mathmlToTex(w('<mi>x</mi>'))).toBe('$x$');
+    expect(mathmlToTex(w('<mfrac><mrow><mo>-</mo><mi>b</mi></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac>'))).toBe('$\\frac{- b}{2 a}$');
+    expect(mathmlToTex(w('<msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msub><mi>x</mi><mn>1</mn></msub>'))).toBe('${x}^{2} + {x}_{1}$');
+    expect(mathmlToTex(w('<msqrt><mi>a</mi><mo>+</mo><mi>b</mi></msqrt>'))).toBe('$\\sqrt{a + b}$');
+    expect(mathmlToTex(w('<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><mi>i</mi>', ' display="block"'))).toContain('$${\\sum}_{i = 1}^{n} i$$');
+    expect(mathmlToTex(w('<mi>α</mi><mo>≤</mo><mi>π</mi>'))).toBe('$\\alpha \\le \\pi$');
+    expect(mathmlToTex('<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>y</m:mi></m:math>')).toBe('$y$');
+  });
+  it('MathML quá lớn hoặc có $ thì để nguyên, không treo', () => {
+    const big = `<math>${'<mi>x</mi>'.repeat(3000)}</math>`;
+    expect(mathmlToTex(big)).toBe(big);
+    const dollar = '<math><mtext>giá $5</mtext></math>';
+    expect(mathmlToTex(dollar)).not.toContain('$5$');
   });
 });

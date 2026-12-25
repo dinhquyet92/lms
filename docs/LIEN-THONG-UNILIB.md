@@ -13,11 +13,11 @@ SSO OIDC với WSO2 (PKCE, back-channel logout, TOTP), tìm và gắn tài liệ
 | 1 | **Đã làm.** Tuỳ chọn gắn tài khoản SSO theo claim mã sinh viên (ví dụ `OIDC_LINK_CLAIM=student_code`), không chỉ theo email đã xác minh | UniLib nối theo mã sinh viên; hai bên cùng một cách định danh, tránh lệch khi email đổi | Cao |
 | 2 | **Đã làm.** Ánh xạ nhóm WSO2 (`groups`) sang vai trò LMS | Hiện vai trò cấp tay (mục "Chưa làm" của kế hoạch 18) | Trung bình |
 | 3 | **Đã làm** (mục 11b hướng dẫn cài đặt). Điểm OAI-PMH chỉ cho **khoá công khai** (`oai_dc`, set theo lĩnh vực), tận dụng dữ liệu JSON-LD `Course` sẵn có | UniLib thu thập để tìm chéo khoá học | Trung bình |
-| 4 | Nhận webhook `readinglist.updated` từ UniLib (OAuth client credentials), hiện gợi ý cho giảng viên duyệt, không tự gắn | Danh mục bài đọc đồng bộ với lớp học phần | Thấp |
-| 5 | Nút "Nhập gói từ thư viện": tải `.zip` từ bitstream UniLib rồi dùng đường nhập SCORM/CC sẵn có | UniLib chỉ lưu gói, LMS chạy | Thấp |
+| 4 | **Đã làm** (KE-HOACH mục 24). Nhận webhook `readinglist.updated` từ UniLib (ký HMAC, không dùng OAuth), hiện gợi ý cho giảng viên duyệt, không tự gắn | Danh mục bài đọc đồng bộ với lớp học phần | Thấp |
+| 5 | **Đã làm.** Nút "Nhập gói từ thư viện": tải `.zip` từ bitstream UniLib rồi dùng đường nhập SCORM/CC sẵn có | UniLib chỉ lưu gói, LMS chạy | Thấp |
 | 6 | **Đã làm** (KE-HOACH mục 22). Common Cartridge: xuất tài liệu thư viện thành liên kết web, không chép tệp | Trước đây CC bỏ mất tài liệu thư viện | Thấp |
-| 7 | Đọc `GET /.well-known/unilib` để tự điền cấu hình thư viện | Tránh lỗi thiếu `/server` | Thấp |
-| 8 | Chạy bộ ví dụ hợp đồng của UniLib trong CI | Bắt lệch sớm | Trung bình |
+| 7 | **Đã làm** (`LIBRARY_UNILIB_URL`). Đọc `GET /.well-known/unilib` để tự điền cấu hình thư viện | Tránh lỗi thiếu `/server` | Thấp |
+| 8 | **Đã làm một phần:** `unilib.contract.spec.ts` chạy trên ví dụ trong tài liệu hợp đồng, chưa chạy với UniLib `staging`. Chạy bộ ví dụ hợp đồng của UniLib trong CI | Bắt lệch sớm | Trung bình |
 
 ## Không làm (cố ý)
 

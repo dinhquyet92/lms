@@ -1715,6 +1715,43 @@ console.log('30. Thư viện số DSpace: tìm, gắn vào bài, xuất bản, h
     ok((await lr.get(`/learn/${c.slug}/lessons/${les.id}`)).body.library.length === 2, 'xuất bản lại: tài liệu đã gỡ không còn');
     ok((await gv.post('/admin/library/harvest')).status === 403, 'chỉ quản trị gọi thu thập OAI-PMH');
     ok((await admin.post('/admin/library/harvest')).status === 400, 'chế độ REST không cần thu thập OAI-PMH');
+
+    // Webhook readinglist.updated của UniLib: ký HMAC, khử trùng, chỉ gợi ý (không tự gắn)
+    const WH = process.env.LIBRARY_WEBHOOK_SECRET;
+    if (!WH) console.log('    (đặt LIBRARY_WEBHOOK_SECRET cho API như CI để thử webhook UniLib)');
+    else {
+      const send = async (ev, { secret = WH, t = Math.floor(Date.now() / 1000), type = 'application/cloudevents+json' } = {}) => {
+        const body = JSON.stringify(ev);
+        const sig = createHmac('sha256', secret).update(`${t}.${body}`).digest('hex');
+        const r = await fetch(`${API}/library/webhook/unilib`, { method: 'POST', headers: { 'content-type': type, 'x-unilib-signature': `t=${t},v1=${sig}` }, body });
+        const txt = await r.text(); let j; try { j = JSON.parse(txt); } catch { j = txt; }
+        return { status: r.status, body: j };
+      };
+      const evt = (id, time, ids, code = 'KHMT101') => ({ specversion: '1.0', id, type: 'vn.edu.unilib.readinglist.updated.v1', source: '/unilib/truong-a', tenant: 'truong-a', subject: 'courses/x', time, datacontenttype: 'application/json', data: { courseCode: code, instanceIds: ids } });
+      const tag = Date.now().toString(36);
+      const code = `KHMT-${tag}`;
+      ok((await gv.patch(`/admin/courses/${c.id}`, { libraryCourseCode: code })).status === 200, 'khai mã học phần thư viện cho khóa');
+      ok((await gv.get(`/admin/courses/${c.id}/library/suggestions`)).body.open === false, 'chưa có sự kiện thì chưa có gợi ý');
+      const e1 = evt(`e1-${tag}`, '2026-12-25T02:00:00.000Z', [U.open, U.mixed, U.print, U.priv], code);
+      const r1w = await send(e1);
+      ok(r1w.status === 200 && r1w.body.status === 'applied', 'webhook ký đúng (application/cloudevents+json) được nhận', r1w);
+      ok((await send(e1)).body.status === 'duplicate', 'giao lại cùng id: bị bỏ, không xử lý hai lần');
+      ok((await send(evt(`e0-${tag}`, '2026-12-25T01:00:00.000Z', [U.mixed], code))).body.status === 'stale', 'sự kiện cũ hơn sự kiện đã nhận: bị bỏ');
+      ok((await send(evt(`e9-${tag}`, '2026-12-25T05:00:00.000Z', [U.mixed], code), { secret: 'whsec_sai' })).status === 401, 'sai khóa ký: 401');
+      ok((await send(evt(`e8-${tag}`, '2026-12-25T05:00:00.000Z', [U.mixed], code), { t: Math.floor(Date.now() / 1000) - 3600 })).status === 401, 'chữ ký quá 5 phút: 401');
+      ok((await fetch(`${API}/library/webhook/unilib`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status === 401, 'không có chữ ký: 401');
+      ok((await send({ specversion: '1.0', id: `ping-${tag}`, type: 'vn.edu.unilib.webhook.ping.v1', time: '2026-12-25T02:00:00.000Z', data: {} })).body.status === 'ignored', 'ping được nhận, không làm gì');
+      const sg = (await gv.get(`/admin/courses/${c.id}/library/suggestions`)).body;
+      ok(sg.open === true && sg.items.length === 1 && sg.items[0].itemId === U.print && sg.attached === 2, 'gợi ý: chỉ tài liệu chưa gắn và còn công khai trên thư viện', sg);
+      ok((await gv.get(`/admin/courses/${c.id}`)).body.sections[0].lessons[0].libraryRefs.every((x) => x.itemId !== U.print), 'webhook không tự gắn tài liệu vào bài');
+      ok((await lr.get(`/admin/courses/${c.id}/library/suggestions`)).status === 403, 'học viên không xem gợi ý');
+      ok((await gv.post(`/admin/courses/${c.id}/library/suggestions/dismiss`)).status === 201, 'bỏ qua gợi ý');
+      ok((await gv.get(`/admin/courses/${c.id}/library/suggestions`)).body.open === false, 'đã bỏ qua thì không hiện nữa');
+      await send(evt(`e3-${tag}`, '2026-12-25T06:00:00.000Z', [U.open, U.mixed, U.print, U.priv], code));
+      ok((await gv.get(`/admin/courses/${c.id}/library/suggestions`)).body.open === false, 'sự kiện cùng danh mục không mở lại gợi ý đã bỏ qua');
+      await send(evt(`e4-${tag}`, '2026-12-25T07:00:00.000Z', [U.print, U.open, U.mixed], code));
+      ok((await gv.get(`/admin/courses/${c.id}/library/suggestions`)).body.open === true, 'danh mục đổi thì gợi ý mở lại');
+    }
   } finally {
     ds.close();
   }
@@ -1790,6 +1827,36 @@ console.log('32. Công thức toán trong bài đọc');
   ok(pv.includes('class="katex"') && pv.includes('katex-display') && pv.includes('<math'), 'xem trước dựng công thức trong dòng và khối, có MathML cho trình đọc màn hình');
   ok(pv.includes('$5 và $10'), 'giá tiền không bị coi là công thức');
   ok(!/<a[\s>]|\shref=|<script|<img/i.test(pv), 'công thức không chèn được liên kết hay thẻ nguy hiểm');
+}
+
+console.log('33. Công thức trong bài kiểm tra');
+{
+  const c = (await gv.post('/admin/courses', { title: 'Kiểm tra có công thức' })).body;
+  const sec = (await gv.get(`/admin/courses/${c.id}`)).body.sections[0].id;
+  const ql = (await gv.post(`/admin/sections/${sec}/lessons`, { title: 'Bài kiểm tra toán', kind: 'QUIZ' })).body;
+  const questions = [
+    { kind: 'SINGLE', text: 'Đạo hàm của $x^2$ là gì? <b>Chọn một</b>', options: [{ id: 'a', text: '$2x$' }, { id: 'b', text: 'x' }], correct: ['a'], explanation: 'Theo quy tắc $(x^n)\' = n x^{n-1}$' },
+    { kind: 'SINGLE', text: 'Giá vé $5 hay $10?', options: [{ id: 'a', text: 'Năm' }, { id: 'b', text: 'Mười' }], correct: ['a'] },
+  ];
+  ok((await gv.put(`/admin/lessons/${ql.id}/quiz`, { passPercent: 50, timeLimitSec: 300, maxAttempts: 2, questions })).status === 200, 'lưu bài kiểm tra có công thức');
+  const pi = (await gv.post('/admin/markdown/preview-inline', { body: 'Cho $\\frac{a}{b}$' })).body;
+  ok(pi.html?.includes('class="katex"'), 'xem trước công thức của câu hỏi ở back-office');
+  ok((await gv.post('/admin/markdown/preview-inline', { body: 'Không có' })).body.html === null, 'chữ không có công thức: không dựng');
+  ok((await gv.patch(`/admin/courses/${c.id}`, { accessMode: 'FREE', summary: 'Khóa thử công thức quiz', category: 'Toán' })).status === 200, 'đặt khóa miễn phí');
+  ok((await gv.post(`/admin/courses/${c.id}/publish`)).status === 201, 'xuất bản khóa');
+  const slug = (await gv.get('/admin/courses')).body.find((x) => x.id === c.id).slug;
+  const l = await newLearner('Học viên công thức');
+  await l.post(`/courses/${slug}/enroll-free`);
+  const lessonId = (await l.get(`/learn/${slug}`)).body.sections.flatMap((x) => x.lessons).find((x) => x.kind === 'QUIZ').id;
+  const at = await l.post(`/learn/${slug}/lessons/${lessonId}/attempts`);
+  const [q1, q2] = at.body.questions;
+  ok(q1.textHtml?.includes('class="katex"') && q1.options.find((o) => o.id === 'a').html?.includes('katex') && q1.options.find((o) => o.id === 'b').html === undefined, 'trang làm bài: câu và đáp án có công thức được dựng, đáp án thường giữ chữ', q1);
+  ok(!/<b>/.test(q1.textHtml) && q1.textHtml.includes('&lt;b&gt;'), 'HTML do người soạn gõ trong câu hỏi bị thoát, không chạy được');
+  ok(q2.textHtml === undefined, 'giá tiền "$5 hay $10" không bị coi là công thức');
+  ok(!JSON.stringify(at.body).includes('"correct"') && !JSON.stringify(at.body).includes('explanation'), 'đề chưa nộp không lộ đáp án hay giải thích');
+  const sub = await l.post(`/learn/attempts/${at.body.id}/submit`, { answers: { [q1.id]: ['a'], [q2.id]: ['a'] } });
+  const sq = sub.body.questions.find((x) => x.id === q1.id);
+  ok(sub.body.scorePercent === 100 && sq.explanationHtml?.includes('katex'), 'nộp xong: giải thích có công thức được dựng', sq);
 }
 
 console.log(`\nKết quả: ${pass} đạt, ${fail} lỗi`);
