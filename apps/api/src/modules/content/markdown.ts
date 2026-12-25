@@ -1,5 +1,7 @@
 import { Marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
+import katex from 'katex';
+import { randomBytes } from 'node:crypto';
 
 /**
  * Hiển thị nội dung bài đọc. Giảng viên soạn Markdown (GFM: bảng, khối mã, danh sách); máy chủ chuyển sang HTML
@@ -36,8 +38,55 @@ function plainToHtml(body: string) {
   return body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${escape(p).replace(/\n/g, '<br>')}</p>`).join('\n');
 }
 
-export function renderBody(body: string, format: 'PLAIN' | 'MARKDOWN' | undefined): string {
+/**
+ * Công thức toán: người soạn gõ LaTeX trong Markdown, `$...$` (trong dòng) và `$$...$$` (khối).
+ * Thứ tự xử lý quan trọng: trích công thức ra trước khi `marked` chạy (marked phá `_`, `\`, `*` trong công thức),
+ * để lại mã giữ chỗ, lọc HTML như cũ, rồi mới thay mã giữ chỗ bằng HTML do KaTeX dựng.
+ * Phần KaTeX sinh ra không đi qua bộ lọc nhưng an toàn vì `trust: false` (chặn \href, \url, \includegraphics),
+ * có giới hạn cỡ và số lần mở rộng macro, và chuỗi gốc khi lỗi được KaTeX tự thoát ký tự.
+ * Mã giữ chỗ có nonce ngẫu nhiên mỗi lần nên người soạn không giả được.
+ * Giá tiền như "$5 và $10" không bị coi là công thức: không có khoảng trắng sát dấu $, ký tự đóng không đứng trước chữ số.
+ */
+const MAX_FORMULAS = 200;
+const MAX_FORMULA_LEN = 2000;
+const CODE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/;
+const DISPLAY = /\$\$([\s\S]+?)\$\$/g;
+const INLINE = /(?<![\\$])\$(?![\s$])((?:\\.|[^$\n\\])+?)(?<![\s\\])\$(?!\d)/g;
+
+export type MathOutput = 'htmlAndMathml' | 'mathml';
+
+function renderTex(tex: string, displayMode: boolean, output: MathOutput): string {
+  return katex.renderToString(tex, {
+    displayMode, throwOnError: false, trust: false, strict: 'ignore', output,
+    maxSize: 20, maxExpand: 1000, errorColor: '#b42318',
+  });
+}
+
+export function extractMath(body: string) {
+  const nonce = randomBytes(6).toString('hex');
+  const formulas: { token: string; tex: string; display: boolean }[] = [];
+  const put = (tex: string, display: boolean) => {
+    const t = tex.trim();
+    if (!t || t.length > MAX_FORMULA_LEN || formulas.length >= MAX_FORMULAS) return null;
+    const token = `zqmath${nonce}n${formulas.length}z`;
+    formulas.push({ token, tex: t, display });
+    return token;
+  };
+  const text = body.split(CODE).map((seg, i) => {
+    if (i % 2 === 1) return seg; // khối mã và mã trong dòng: giữ nguyên
+    return seg
+      .replace(DISPLAY, (m, tex: string) => put(tex, true) ?? m)
+      .replace(INLINE, (m, tex: string) => put(tex, false) ?? m);
+  }).join('');
+  return { text, formulas };
+}
+
+/** `mathOutput: 'mathml'` cho gói xuất ra ngoài (Common Cartridge): không có CSS KaTeX đi kèm nên chỉ xuất MathML. */
+export function renderBody(body: string, format: 'PLAIN' | 'MARKDOWN' | undefined, opts: { mathOutput?: MathOutput } = {}): string {
   if (!body) return '';
   if (format !== 'MARKDOWN') return plainToHtml(body);
-  return sanitizeHtml(md.parse(body, { async: false }) as string, ALLOWED as any).trim();
+  const { text, formulas } = extractMath(body);
+  let html = sanitizeHtml(md.parse(text, { async: false }) as string, ALLOWED as any).trim();
+  for (const f of formulas) html = html.replace(f.token, () => renderTex(f.tex, f.display, opts.mathOutput ?? 'htmlAndMathml'));
+  return html;
 }

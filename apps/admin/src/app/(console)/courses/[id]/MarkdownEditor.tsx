@@ -1,6 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
-import { Bold, Code, Heading2, Image as ImageIcon, Italic, Link2, List, ListOrdered, Quote, Table } from 'lucide-react';
+import { Bold, Code, Heading2, Image as ImageIcon, Italic, Link2, List, ListOrdered, Quote, Sigma, Table } from 'lucide-react';
 import { api } from '@/lib/api';
 
 /**
@@ -42,6 +42,7 @@ export function MarkdownEditor({ id, value, onChange, rows = 14, onError }: { id
     ['Trích dẫn', Quote, () => linePrefix('> ', 'Trích dẫn')],
     ['Liên kết', Link2, () => insert('[', '](https://)', 'tên liên kết')],
     ['Khối mã', Code, () => insert('\n```\n', '\n```\n', 'mã nguồn')],
+    ['Công thức toán (LaTeX)', Sigma, () => insert('$', '$', 'x^2 + y^2 = z^2')],
     ['Bảng', Table, () => insert('\n| Cột 1 | Cột 2 |\n|---|---|\n| ', ' | |\n', 'nội dung')],
   ];
   const upload = async (f: File) => {

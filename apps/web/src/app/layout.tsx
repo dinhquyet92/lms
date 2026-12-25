@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import '@lms/ui/styles.css';
+import 'katex/dist/katex.min.css';
 import './app.css';
 
 export const metadata: Metadata = {

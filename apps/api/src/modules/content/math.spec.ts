@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { renderBody } from './markdown.js';
+
+describe('công thức toán', () => {
+  it('dựng công thức trong dòng và khối, giữ nguyên _ và \\ trong công thức', () => {
+    const h = renderBody('Nghiệm $x_1 = \\frac{-b}{2a}$ của phương trình.\n\n$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$', 'MARKDOWN');
+    expect(h).toContain('class="katex"');
+    expect(h).toContain('katex-display');
+    expect(h).toContain('<math');
+    expect(h).not.toContain('zqmath');
+  });
+  it('giá tiền và khối mã không bị coi là công thức', () => {
+    const h = renderBody('Giá $5 và $10 mỗi suất.\n\n`$a_b$` và\n\n```\n$x^2$\n```', 'MARKDOWN');
+    expect(h).not.toContain('katex');
+    expect(h).toContain('$5 và $10');
+    expect(h).toContain('$x^2$');
+  });
+  it('không cho \\href, \\url, \\includegraphics và không lọt thẻ nguy hiểm', () => {
+    const h = renderBody('$\\href{javascript:alert(1)}{x}$ $\\url{https://evil.example}$ $\\includegraphics{https://evil.example/a.png}$ $<img src=x onerror=alert(1)>$', 'MARKDOWN');
+    // Chuỗi gốc có thể còn trong phần chú thích dưới dạng văn bản đã thoát; điều cần chặn là thẻ và thuộc tính thật.
+    expect(h).not.toMatch(/<(a|img|script|iframe|svg)[\s>]|<[a-z][^>]*\s(href|src|on\w+)=/i);
+    expect(h).toContain('&lt;img');
+  });
+  it('giới hạn độ dài, số công thức; macro đệ quy không treo', () => {
+    expect(renderBody(`$${'x+'.repeat(1500)}y$`, 'MARKDOWN')).not.toContain('class="katex"');
+    const t0 = Date.now();
+    expect(typeof renderBody('$\\def\\a{\\a\\a}\\a$', 'MARKDOWN')).toBe('string');
+    expect(Date.now() - t0).toBeLessThan(2000);
+    const many = Array.from({ length: 300 }, (_, i) => `$a_${i}$`).join(' ');
+    expect((renderBody(many, 'MARKDOWN').match(/class="katex"/g) ?? []).length).toBe(200);
+  });
+  it('không giả được mã giữ chỗ; bài văn bản thuần không dựng công thức', () => {
+    expect(renderBody('zqmath0123456789abn0z $x$', 'MARKDOWN')).toContain('zqmath0123456789abn0z');
+    expect(renderBody('$x^2$', 'PLAIN')).toBe('<p>$x^2$</p>');
+  });
+});
