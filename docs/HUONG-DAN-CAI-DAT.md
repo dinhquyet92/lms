@@ -110,7 +110,7 @@ Khi `NODE_ENV=production` (mặc định trong image), API và worker dừng nga
 | `CERT_FONT`, `CERT_FONT_BOLD` | Trống | Đường dẫn phông TTF có tiếng Việt cho chứng chỉ; trống thì dùng DejaVu Sans |
 | `XAPI_FORWARD_ENDPOINT`, `XAPI_FORWARD_KEY`, `XAPI_FORWARD_SECRET` | Trống | Worker chuyển nhật ký học tập sang một LRS bên ngoài (Learning Locker, Veracity, SCORM Cloud...) bằng Basic auth. Trống thì không chuyển |
 | `XAPI_FORWARD_MS`, `LTI_GRADE_SYNC_MS` | 30000, 60000 | Chu kỳ chuyển nhật ký xAPI và gửi điểm về nền tảng LTI |
-| `LIBRARY_DSPACE_URL`, `LIBRARY_MODE` và các biến `LIBRARY_*` | Trống | Nối thư viện số DSpace (mục 11a). Trống thì tắt |
+| `LIBRARY_DSPACE_URL`, `LIBRARY_UNILIB_URL`, `LIBRARY_WEBHOOK_SECRET`, `LIBRARY_MODE` và các biến `LIBRARY_*` | Trống | Nối thư viện số DSpace, UniLib (mục 11a). Trống thì tắt |
 
 ## 4. PostgreSQL
 
@@ -423,6 +423,12 @@ LIBRARY_OAI_SET=                                             # không bắt bu�
 Worker thu thập lần đầu ngay khi chạy, sau đó mỗi `LIBRARY_REFRESH_HOURS` giờ lấy phần mới từ mốc lần trước. Mỗi lần chạy đọc tối đa `LIBRARY_OAI_MAX_PAGES` trang (mặc định 50); kho lớn chưa đọc hết thì LMS lưu `resumptionToken` và đọc tiếp đúng chỗ dở ở lần chạy sau (worker chạy lại sau 30 phút), mốc thời gian chỉ tiến lên khi đọc hết. Quản trị bấm **Thu thập ngay** ở mục **Thư viện số** của trang quản trị để lấy ngay. OAI-PMH không cho biết quyền tải từng tệp, nên học viên mở trang tài liệu trên thư viện rồi tải ở đó. Thư viện DSpace 7 trở lên cũng có OAI-PMH, nhưng nên dùng REST API để có quyền tải từng tệp.
 
 Kiểm tra: trang quản trị, mục **Thư viện số** báo **Đang hoạt động** kèm phiên bản DSpace; gõ một từ khóa ở ô **Tra cứu thư viện** thấy tài liệu. Lỗi thường gặp: `LIBRARY_DSPACE_URL` thiếu phần `/server` (báo "không phải máy chủ REST"), tường lửa chặn máy LMS gọi sang thư viện (báo "Không kết nối được thư viện số").
+
+### Nối UniLib: tự điền địa chỉ, nhận webhook, nhập gói
+
+- **Tự điền địa chỉ.** Đặt `LIBRARY_UNILIB_URL=https://thuvien.truong.edu.vn` (cổng thư viện, không có `/server`). API và worker đọc `GET /.well-known/unilib` lúc khởi động và làm mới mỗi 10 phút, lấy địa chỉ REST và OAI-PMH của kho. `LIBRARY_DSPACE_URL`, `LIBRARY_OAI_URL` đặt tay thì thắng. UniLib chỉ báo giao diện DSpace khi trường đã mở kho; chưa mở thì LMS báo chưa kết nối.
+- **Gợi ý tài liệu khi danh mục học liệu đổi (webhook `readinglist.updated`).** Bên UniLib, quản trị trường tạo nơi nhận (`POST /v1/webhooks`) với địa chỉ `https://<tên miền LMS>/api/library/webhook/unilib`, đăng ký loại sự kiện `vn.edu.unilib.readinglist.updated.v1`, lưu khóa `whsec_...` hiện một lần. Bên LMS đặt `LIBRARY_WEBHOOK_SECRET` bằng khóa đó (hai khóa ngăn bằng dấu phẩy khi đang xoay khóa) rồi khởi động lại API. Không đặt thì đường này trả 404. Máy LMS trong mạng nội bộ của trường thì người vận hành UniLib phải khai tên máy ở `webhook_hosts`. Giảng viên khai **Mã học phần ở thư viện** trong tab **Thông tin và giá** của khóa; tài liệu mới hiện ở đó để chọn bài gắn vào. LMS không tự gắn.
+- **Nhập gói từ thư viện.** Ở bài loại gói SCORM, cmi5, bấm **Nhập gói từ thư viện số**, tìm tài liệu. Chỉ nhận tài liệu có đúng một tệp `.zip` mở công khai (nối bằng REST), tối đa 500 MB; LMS tải về và kiểm tra như gói tải lên. Tệp hạn chế thì tải gói lên tay.
 
 ## 11b. Danh mục khóa học cho thư viện số (OAI-PMH)
 

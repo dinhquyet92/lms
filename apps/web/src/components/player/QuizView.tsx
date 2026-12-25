@@ -11,6 +11,11 @@ const HINT: Record<string, string> = {
   ORDERING: 'Dùng nút mũi tên để xếp đúng thứ tự', SHORT_ANSWER: 'Giảng viên chấm câu này sau khi bạn nộp', TRUE_FALSE: 'Chọn Đúng hoặc Sai',
 };
 
+/** Chữ có thể kèm công thức: máy chủ gửi `html` (do KaTeX dựng, văn bản thường đã thoát ký tự) khi chữ có `$...$`. */
+function Rich({ text, html }: { text: string; html?: string | null }) {
+  return html ? <span dangerouslySetInnerHTML={{ __html: html }} /> : <>{text}</>;
+}
+
 /** Một câu hỏi: ô trả lời theo loại câu; sau khi nộp thì hiện điểm, đáp án và giải thích. */
 function Question({ q, i, value, set, graded, score }: { q: any; i: number; value: string[]; set: (v: string[]) => void; graded: boolean; score?: any }) {
   const opt = (id: string) => q.options.find((o: any) => o.id === id)?.text ?? '';
@@ -21,7 +26,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
   return (
     <fieldset className="quiz-q" aria-labelledby={`${idp}-t`}>
       <div className="spread">
-        <div className="strong" id={`${idp}-t`}>Câu {i + 1}. {q.text}</div>
+        <div className="strong" id={`${idp}-t`}>Câu {i + 1}. <Rich text={q.text} html={q.textHtml} /></div>
         {graded && score && (score.pending ? <span className="tag tag-warn">Chờ chấm</span>
           : <span className={`tag ${score.earned >= score.max ? 'tag-ok' : score.earned > 0 ? 'tag-warn' : 'tag-bad'}`}>{score.earned}/{score.max} điểm</span>)}
       </div>
@@ -34,7 +39,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
         return (
           <label key={o.id} className={`quiz-opt ${cls}`}>
             <input type={multi ? 'checkbox' : 'radio'} name={q.id} checked={sel} disabled={graded} onChange={() => set(multi ? (sel ? value.filter((x) => x !== o.id) : [...value, o.id]) : [o.id])} />
-            <span>{o.text}</span>
+            <span><Rich text={o.text} html={o.html} /></span>
           </label>
         );
       })}
@@ -46,7 +51,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
 
       {q.kind === 'SHORT_ANSWER' && <>
         <textarea className="input textarea" rows={4} style={{ marginTop: 10 }} aria-label={`Bài làm câu ${i + 1}`} value={value[0] ?? ''} disabled={graded} maxLength={5000} onChange={(e) => set([e.target.value])} />
-        {graded && q.sampleAnswer && !score?.pending && <p className="small" style={{ marginTop: 6 }}><span className="muted">Bài mẫu: </span>{q.sampleAnswer}</p>}
+        {graded && q.sampleAnswer && !score?.pending && <p className="small" style={{ marginTop: 6 }}><span className="muted">Bài mẫu: </span><Rich text={q.sampleAnswer} html={q.sampleAnswerHtml} /></p>}
       </>}
 
       {q.kind === 'MATCHING' && (
@@ -56,7 +61,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
             const ok = graded && mine === l.id;
             return (
               <div key={l.id} className="row" style={{ flexWrap: 'wrap' }}>
-                <label htmlFor={`${idp}-m${k}`} style={{ minWidth: 160 }}>{l.text}</label>
+                <label htmlFor={`${idp}-m${k}`} style={{ minWidth: 160 }}><Rich text={l.text} html={l.html} /></label>
                 <select id={`${idp}-m${k}`} className={`input ${graded ? (ok ? 'right' : 'wrong') : ''}`} style={{ maxWidth: 320 }} value={mine} disabled={graded}
                   onChange={(e) => { const m = new Map(pairs); if (e.target.value) m.set(l.id, e.target.value); else m.delete(l.id); set([...m].map(([a, b]) => `${a}:${b}`)); }}>
                   <option value="">Chọn vế ghép</option>
@@ -73,7 +78,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
         <ol className="stack" style={{ gap: 6, marginTop: 10, paddingLeft: 0, listStyle: 'none' }}>
           {order.map((id, k) => (
             <li key={id} className={`quiz-opt ${graded ? (q.correct?.[k] === id ? 'right' : 'wrong') : ''}`} style={{ cursor: 'default' }}>
-              <span className="num muted">{k + 1}.</span><span className="grow">{opt(id)}</span>
+              <span className="num muted">{k + 1}.</span><span className="grow"><Rich text={opt(id)} html={q.options.find((o: any) => o.id === id)?.html} /></span>
               {!graded && <>
                 <button type="button" className="icon-btn" aria-label={`Đưa "${opt(id)}" lên`} disabled={k === 0} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
                 <button type="button" className="icon-btn" aria-label={`Đưa "${opt(id)}" xuống`} disabled={k === order.length - 1} onClick={() => move(k, 1)}><ArrowDown size={16} /></button>
@@ -83,7 +88,7 @@ function Question({ q, i, value, set, graded, score }: { q: any; i: number; valu
           {graded && <li className="small">Thứ tự đúng: {q.correct?.map(opt).join(' → ')}</li>}
         </ol>
       )}
-      {graded && q.explanation && <p className="small sub" style={{ marginTop: 10 }}>{q.explanation}</p>}
+      {graded && q.explanation && <p className="small sub" style={{ marginTop: 10 }}><Rich text={q.explanation} html={q.explanationHtml} /></p>}
     </fieldset>
   );
 }

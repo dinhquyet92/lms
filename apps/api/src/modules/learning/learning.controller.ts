@@ -27,7 +27,7 @@ import { signMedia, verifyMedia } from './media-token.js';
 import { openMediaKey } from '../../common/media-crypto.js';
 import { recordEvent, toStatement } from '../../common/learning-record.js';
 import { completionRule } from '../catalog/version.js';
-import { renderBody } from '../content/markdown.js';
+import { renderBody, renderInline } from '../content/markdown.js';
 import { parseCues, plainCueText } from '../content/captions.js';
 import { LibraryService } from '../library/library.service.js';
 import { fileLink, isUuid, itemLink, libraryConfig, publicUrls } from '../library/dspace.js';
@@ -372,7 +372,7 @@ export class LearningController {
     if (!a.submittedAt) return { ...base, questions: stripAnswers(items) };
     // Đã nộp: mới trả đáp án đúng, giải thích, bài mẫu và điểm từng câu
     return {
-      ...base, questions: items.map((q: any) => ({ ...stripAnswers([q])[0], correct: q.correct, explanation: q.explanation, sampleAnswer: q.data?.sampleAnswer ?? null, ...(q.kind === 'MATCHING' ? { lefts: q.data?.lefts ?? [] } : {}) })),
+      ...base, questions: items.map((q: any) => ({ ...stripAnswers([q])[0], correct: q.correct, explanation: q.explanation, explanationHtml: renderInline(q.explanation), sampleAnswer: q.data?.sampleAnswer ?? null, sampleAnswerHtml: renderInline(q.data?.sampleAnswer), ...(q.kind === 'MATCHING' ? { lefts: q.data?.lefts ?? [] } : {}) })),
       itemScores: a.itemScores ?? null, needsReview: a.needsReview, feedback: a.feedback ?? null,
       scorePercent: a.scorePercent, passed: a.passed, passPercent: a.questions.passPercent,
       appeal: appeal ? { status: appeal.status, reason: appeal.reason, response: appeal.response, newScore: appeal.newScore } : null,

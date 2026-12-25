@@ -35,11 +35,45 @@ const HANDLE = /^\d+(\.\d+)*\/[\w.\-]+$/;
 export const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID.test(s);
 export const isHandle = (s: unknown): s is string => typeof s === 'string' && HANDLE.test(s);
 
+/**
+ * Địa chỉ lấy từ `GET <LIBRARY_UNILIB_URL>/.well-known/unilib` của UniLib: đỡ phải gõ tay `/server` và địa chỉ OAI.
+ * Biến môi trường LIBRARY_* đặt tay luôn thắng. Nạp bất đồng bộ nên `libraryConfig()` vẫn là hàm đồng bộ.
+ */
+export interface Discovered { base: string | null; oai: string | null; name: string | null; at: number }
+let discovered: Discovered | null = null;
+
+const httpUrl = (x: unknown) => (typeof x === 'string' && /^https?:\/\/[^\s]+$/.test(x) ? x.replace(/\/+$/, '') : null);
+
+/** Đọc thân /.well-known/unilib. Chỉ nhận giao diện DSpace (UniLib chỉ báo khi trường đã mở kho). */
+export function parseWellKnown(d: any): Omit<Discovered, 'at'> | null {
+  if (!d || typeof d !== 'object' || d.name !== 'UniLib' || !d.interfaces || typeof d.interfaces !== 'object') return null;
+  const api = httpUrl(d.interfaces.dspace?.url);
+  if (!api || !/\/api$/.test(api)) return null;
+  return { base: api.replace(/\/api$/, ''), oai: httpUrl(d.interfaces.oai?.url), name: typeof d.name === 'string' ? d.name : null };
+}
+
+export function setDiscovered(v: Omit<Discovered, 'at'> | null) { discovered = v ? { ...v, at: Date.now() } : null; }
+
+/** Gọi lại well-known khi đã quá 5 phút (hoặc fresh). Không ném lỗi: thất bại thì giữ kết quả cũ. Trả true nếu có cấu hình dùng được. */
+export async function discoverLibrary(fresh = false): Promise<boolean> {
+  const origin = strip(process.env.LIBRARY_UNILIB_URL);
+  if (!origin) return false;
+  if (!fresh && discovered && Date.now() - discovered.at < 300_000) return true;
+  try {
+    const r = await get(`${origin}/.well-known/unilib`);
+    if (!r.ok) return !!discovered;
+    const v = parseWellKnown(await r.json());
+    if (!v) return !!discovered;
+    setDiscovered(v);
+    return true;
+  } catch { return !!discovered; }
+}
+
 /** null khi chưa cấu hình thư viện. */
 export function libraryConfig(): LibraryConfig | null {
-  const base = strip(process.env.LIBRARY_DSPACE_URL);
+  const base = strip(process.env.LIBRARY_DSPACE_URL) ?? (strip(process.env.LIBRARY_UNILIB_URL) ? discovered?.base ?? null : null);
   const mode: LibraryMode = process.env.LIBRARY_MODE === 'oai' ? 'oai' : 'rest';
-  const oai = strip(process.env.LIBRARY_OAI_URL) ?? (base ? `${base}/oai/request` : null);
+  const oai = strip(process.env.LIBRARY_OAI_URL) ?? (strip(process.env.LIBRARY_DSPACE_URL) ? `${base}/oai/request` : discovered?.oai ?? (base ? `${base}/oai/request` : null));
   if (mode === 'rest' && !base) return null;
   if (mode === 'oai' && !oai) return null;
   const scope = strip(process.env.LIBRARY_DSPACE_SCOPE);

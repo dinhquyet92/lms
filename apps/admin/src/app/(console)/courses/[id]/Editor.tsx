@@ -10,6 +10,7 @@ import { QuizEditor } from './QuizEditor';
 import { MarkdownEditor } from './MarkdownEditor';
 import { LessonResources } from './LessonResources';
 import { LessonLibrary } from './LessonLibrary';
+import { LibrarySuggestions } from './LibrarySuggestions';
 import { LearningRecords } from './LearningRecords';
 import { QuestionBank } from './QuestionBank';
 import { Gradebook } from './Gradebook';
@@ -321,6 +322,7 @@ function InfoForm({ course, call, busy, staff }: any) {
           <div className="row"><button className="btn btn-secondary" disabled={busy} onClick={() => call(`/admin/courses/${course.id}`, 'PATCH', { sequential: rules.sequential, minGradePercent: rules.minGradePercent === '' ? null : Math.min(100, Number(rules.minGradePercent)) }, 'Đã lưu điều kiện học')}>Lưu điều kiện</button>
             <span className="small muted">Có hiệu lực sau khi xuất bản.</span></div>
         </div>
+        <LibrarySuggestions course={course} call={call} busy={busy} />
         <button className="btn btn-lg" disabled={busy} onClick={save}>Lưu thông tin</button>
       </div>
     </div>

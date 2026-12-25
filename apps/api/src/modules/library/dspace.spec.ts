@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { escapeSolr, fileLink, fromRestMetadata, handleFrom, itemLink, libraryConfig, parseListRecords, yearOf } from './dspace.js';
+import { escapeSolr, fileLink, fromRestMetadata, handleFrom, itemLink, libraryConfig, parseWellKnown, setDiscovered, parseListRecords, yearOf } from './dspace.js';
 
 const UI = 'https://thuvien.truong.edu.vn';
 const page = (records: string, token = '') => `<?xml version="1.0" encoding="UTF-8"?>
@@ -84,5 +84,39 @@ describe('thư viện số DSpace', () => {
     expect(itemLink(UI, { source: 'rest', itemId: id, handle: null })).toBe(`${UI}/items/${id}`);
     expect(itemLink(UI, { source: 'oai', itemId: 'oai:x:y', handle: null })).toBeNull();
     expect(itemLink(null, { source: 'rest', itemId: id, handle: '123456789/4' })).toBeNull();
+  });
+});
+
+describe('/.well-known/unilib', () => {
+  // Thân thật do UniLib trả (apps/api/src/modules/integration/integration.module.ts) khi trường đã mở kho
+  const body = {
+    name: 'UniLib', version: '1.0', tenant: 'truong-a',
+    interfaces: {
+      api: { version: 'v1', path: '/v1' }, search: { path: '/v1/search', params: ['q'] },
+      dspace: { version: '7', path: '/server/api', url: 'https://kho.truong.example/server/api' },
+      oai: { version: '2.0', path: '/server/oai/request', url: 'https://kho.truong.example/server/oai/request', metadataPrefixes: ['oai_dc'] },
+    },
+  };
+  afterEach(() => { setDiscovered(null); delete process.env.LIBRARY_UNILIB_URL; delete process.env.LIBRARY_DSPACE_URL; delete process.env.LIBRARY_OAI_URL; });
+
+  it('đọc địa chỉ REST và OAI từ thân thật', () => {
+    expect(parseWellKnown(body)).toEqual({ base: 'https://kho.truong.example/server', oai: 'https://kho.truong.example/server/oai/request', name: 'UniLib' });
+  });
+  it('trường chưa mở kho (không có dspace) hoặc không phải UniLib thì bỏ qua', () => {
+    expect(parseWellKnown({ ...body, interfaces: { api: body.interfaces.api } })).toBeNull();
+    expect(parseWellKnown({ ...body, name: 'Khác' })).toBeNull();
+    expect(parseWellKnown({ ...body, interfaces: { dspace: { url: 'javascript:alert(1)/api' } } })).toBeNull();
+    expect(parseWellKnown(null)).toBeNull();
+  });
+  it('libraryConfig dùng địa chỉ đã phát hiện, biến đặt tay thắng', () => {
+    expect(libraryConfig()).toBeNull();
+    process.env.LIBRARY_UNILIB_URL = 'https://thuvien.truong.example';
+    expect(libraryConfig()).toBeNull(); // chưa phát hiện được
+    setDiscovered(parseWellKnown(body));
+    expect(libraryConfig()?.base).toBe('https://kho.truong.example/server');
+    expect(libraryConfig()?.oai).toBe('https://kho.truong.example/server/oai/request');
+    process.env.LIBRARY_DSPACE_URL = 'http://dspace.noibo:8080/server';
+    expect(libraryConfig()?.base).toBe('http://dspace.noibo:8080/server');
+    expect(libraryConfig()?.oai).toBe('http://dspace.noibo:8080/server/oai/request');
   });
 });

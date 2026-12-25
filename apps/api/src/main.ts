@@ -17,7 +17,7 @@ import { metricsMiddleware } from './common/metrics.js';
 
 async function bootstrap() {
   assertRuntimeConfig();
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback'); // chỉ tin X-Forwarded-For từ proxy nội bộ
   app.use(edgeFilter); // chặn /admin, /pkg, /xapi, /docs khi đi vào qua tên miền không đúng
   app.use(metricsMiddleware); // đếm yêu cầu và thời gian trả lời cho /metrics

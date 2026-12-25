@@ -8,6 +8,7 @@ import { posix } from 'node:path';
 import { renderBody } from '../content/markdown.js';
 import { safePath } from '../packages/manifest.js';
 import { itemLink } from '../library/dspace.js';
+import { mathmlToLatex } from './mathml.js';
 
 /**
  * IMS Common Cartridge 1.3: đóng gói khóa học để chuyển sang Moodle, Canvas, Blackboard... và nhận khóa từ đó.
@@ -153,11 +154,16 @@ export interface CcImport {
 
 /** Chuyển HTML đơn giản sang văn bản Markdown giữ đoạn, tiêu đề, danh sách, liên kết; phần còn lại giữ nguyên HTML (bộ lọc sẽ làm sạch). */
 const unescapeXml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
-/** MathML có chú thích LaTeX (do KaTeX hay MathJax sinh): trả về `$...$` để dựng lại bằng KaTeX. MathML khác bị bộ lọc bỏ thẻ, chỉ còn chữ. */
+/**
+ * MathML thành `$...$` để dựng lại bằng KaTeX. Có chú thích LaTeX (KaTeX, MathJax sinh) thì lấy nguyên văn; không có thì
+ * đổi phần thường gặp (phân số, mũ, chỉ số, căn, tổng...) sang LaTeX. Không đổi được thì để nguyên, bộ lọc sẽ bỏ thẻ và chỉ còn chữ.
+ */
 export function mathmlToTex(html: string) {
-  return html.replace(/<math\b([^>]*)>[\s\S]*?<annotation\s+encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>[\s\S]*?<\/math>/gi, (m, attrs: string, tex: string) => {
-    const t = unescapeXml(tex).trim();
-    if (!t || t.includes('$') || t.length > 2000) return m;
+  return html.replace(/<(?:\w+:)?math\b([^>]*)>[\s\S]*?<\/(?:\w+:)?math>/gi, (m, attrs: string) => {
+    const ann = /<annotation\s+encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/i.exec(m);
+    let t = ann ? unescapeXml(ann[1]).trim() : '';
+    if (ann ? (!t || t.includes('$') || t.length > 2000) : true) t = ann ? '' : (mathmlToLatex(m) ?? '');
+    if (!t) return m;
     return /display\s*=\s*"block"/i.test(attrs) ? `\n$$${t}$$\n` : `$${t}$`;
   });
 }

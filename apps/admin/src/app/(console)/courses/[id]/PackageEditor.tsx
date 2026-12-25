@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Upload } from 'lucide-react';
 import { dateTime } from '@lms/ui/format';
 import { api } from '@/lib/api';
+import { LibrarySearch } from './LessonLibrary';
 
 const STD: Record<string, string> = { SCORM12: 'SCORM 1.2', SCORM2004: 'SCORM 2004', CMI5: 'cmi5' };
 const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
@@ -11,6 +12,7 @@ const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `$
 export function PackageEditor({ lesson, call, busy, toast }: any) {
   const [info, setInfo] = useState<any>(null);
   const [uploading, setUploading] = useState(false);
+  const [fromLib, setFromLib] = useState(false);
   const [graded, setGraded] = useState<boolean>(!!lesson.packageGraded);
   const [pass, setPass] = useState(String(lesson.packagePassPercent ?? 80));
   const show = toast.show;
@@ -46,6 +48,23 @@ export function PackageEditor({ lesson, call, busy, toast }: any) {
           <label className="btn btn-secondary" style={{ cursor: uploading ? 'wait' : 'pointer' }}><Upload size={16} />{uploading ? 'Đang tải và kiểm tra gói…' : p ? 'Thay gói khác' : 'Tải gói .zip'}
             <input type="file" hidden accept=".zip,application/zip" disabled={uploading} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ''; }} /></label>
           <span className="small muted">Nhận SCORM 1.2, SCORM 2004 (có imsmanifest.xml) và cmi5 (có cmi5.xml), tối đa 500 MB. Thay gói chỉ áp dụng từ lần xuất bản sau.</span>
+        </div>
+        <div>
+          <button className="btn btn-text btn-sm" aria-expanded={fromLib} onClick={() => setFromLib(!fromLib)}>{fromLib ? 'Đóng' : 'Nhập gói từ thư viện số'}</button>
+          {fromLib && <div style={{ marginTop: 8 }}>
+            <p className="small muted" style={{ marginBottom: 8 }}>Tìm tài liệu có tệp .zip mở công khai (đúng một tệp .zip). LMS tải về và kiểm tra như gói tải lên.</p>
+            <LibrarySearch busy={uploading} pickLabel="Nhập làm gói của bài" onPick={async (itemId) => {
+              setUploading(true);
+              try {
+                const r: any = await api(`/admin/lessons/${lesson.id}/package-from-library`, { body: { itemId } });
+                show(`Đã nhập gói ${STD[r.standard]}: ${r.title}${r.warnings?.length ? `. Lưu ý: ${r.warnings.join('; ')}` : ''}`);
+                setInfo(await api(`/admin/lessons/${lesson.id}/package`));
+                await call(`/admin/lessons/${lesson.id}`, 'PATCH', {}, 'Đã gắn gói vào bài');
+                setFromLib(false);
+                return true;
+              } catch (e: any) { show(e.message); return false; } finally { setUploading(false); }
+            }} />
+          </div>}
         </div>
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' }} />
         <label className="check"><input type="checkbox" checked={graded} onChange={(e) => setGraded(e.target.checked)} /> Tính điểm bài này vào sổ điểm</label>

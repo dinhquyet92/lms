@@ -108,6 +108,7 @@ jobs:
           OIDC_GROUP_ROLES="INSTRUCTOR=gv;ADMIN=root"
           ADMIN_ORIGIN=http://localhost:3001
           LIBRARY_DSPACE_URL=http://127.0.0.1:4970/server
+          LIBRARY_WEBHOOK_SECRET=whsec_ci-0123456789abcdef0123456789abcdef
           ENV
           if [ "${{ matrix.storage }}" = seaweedfs ]; then
             sed -i 's/^STORAGE_DRIVER=local$/STORAGE_DRIVER=s3/' .env

@@ -1,10 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleInit, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { createWriteStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { newId } from '../../common/ids.js';
 import { PrismaService } from '../../common/prisma.service.js';
 import {
-  fileLink, fromOaiRecord, itemLink, libraryConfig, LibraryError, oaiPage, publicUrls, restItem, restSearch, rootInfo,
+  discoverLibrary, fileLink, fromOaiRecord, isUuid, itemLink, libraryConfig, LibraryError, oaiPage, publicUrls, restItem, restSearch, rootInfo,
   type LibItem, type LibraryConfig,
 } from './dspace.js';
+import { READINGLIST_UPDATED, WEBHOOK_PING, type CloudEvent } from './webhook.js';
 
 const SYNC_ID = 'dspace';
 const PAGE = 10;
@@ -37,10 +44,18 @@ const toRefData = (it: LibItem) => ({
 });
 
 @Injectable()
-export class LibraryService {
+export class LibraryService implements OnModuleInit {
   constructor(private prisma: PrismaService) {}
 
+  /** Có LIBRARY_UNILIB_URL thì đọc /.well-known/unilib lúc khởi động và làm mới mỗi 10 phút. */
+  onModuleInit() {
+    if (!process.env.LIBRARY_UNILIB_URL) return;
+    void discoverLibrary(true);
+    setInterval(() => void discoverLibrary(true), 10 * 60_000).unref();
+  }
+
   async status() {
+    await discoverLibrary();
     const cfg = libraryConfig();
     if (!cfg) return { enabled: false };
     const sync = await this.prisma.librarySync.findUnique({ where: { id: SYNC_ID } });
@@ -58,6 +73,63 @@ export class LibraryService {
       ui: urls.ui, scope: cfg.scope, oaiSet: cfg.oaiSet, records, refs, refreshHours: cfg.refreshHours,
       sync: sync ? { lastRunAt: sync.lastRunAt, lastOkAt: sync.lastOkAt, lastError: sync.lastError, records: sync.records, pending: !!sync.resumeToken } : null,
     };
+  }
+
+  /**
+   * Nhận một sự kiện webhook của UniLib. Khử trùng theo id; sự kiện cũ hơn sự kiện đã nhận cho cùng học phần thì bỏ.
+   * readinglist.updated chỉ ghi gợi ý (mở lại nếu danh mục đổi): không tự gắn gì vào khóa.
+   */
+  async receiveEvent(ev: CloudEvent): Promise<{ status: 'applied' | 'duplicate' | 'stale' | 'ignored' }> {
+    if (ev.type === WEBHOOK_PING) return { status: 'ignored' };
+    if (ev.type !== READINGLIST_UPDATED) return { status: 'ignored' };
+    const code = typeof ev.data.courseCode === 'string' ? ev.data.courseCode.trim().slice(0, 60) : '';
+    const ids = Array.isArray(ev.data.instanceIds) ? [...new Set<string>(ev.data.instanceIds.filter((x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 300))].slice(0, 500) : null;
+    if (!code || !ids) return { status: 'ignored' };
+    return this.prisma.$transaction(async (tx) => {
+      const seen = await tx.libraryWebhookEvent.createMany({ data: [{ id: ev.id, type: ev.type }], skipDuplicates: true });
+      if (seen.count === 0) return { status: 'duplicate' as const };
+      const cur = await tx.readingListSuggestion.findUnique({ where: { courseCode: code } });
+      if (cur && cur.eventTime >= ev.time) return { status: 'stale' as const };
+      const same = cur && cur.instanceIds.length === ids.length && cur.instanceIds.every((x, i) => x === ids[i]);
+      await tx.readingListSuggestion.upsert({
+        where: { courseCode: code },
+        create: { id: newId(), courseCode: code, instanceIds: ids, eventId: ev.id, eventTime: ev.time },
+        update: { instanceIds: ids, eventId: ev.id, eventTime: ev.time, receivedAt: new Date(), ...(same ? {} : { status: 'OPEN' }) },
+      });
+      // Giữ bảng khử trùng gọn: UniLib thử lại tối đa 24 giờ
+      await tx.libraryWebhookEvent.deleteMany({ where: { receivedAt: { lt: new Date(Date.now() - 7 * 86_400_000) } } });
+      return { status: 'applied' as const };
+    });
+  }
+
+  /** Gợi ý cho một khóa: tài liệu mới trong danh mục học liệu của học phần mà khóa chưa gắn vào bài nào. */
+  async suggestionsForCourse(courseId: string) {
+    const course = await this.prisma.course.findUnique({ where: { id: courseId }, select: { libraryCourseCode: true } });
+    const code = course?.libraryCourseCode?.trim();
+    if (!code) return { code: null, open: false, items: [], total: 0, attached: 0 };
+    const sug = await this.prisma.readingListSuggestion.findUnique({ where: { courseCode: code } });
+    if (!sug || sug.status !== 'OPEN') return { code, open: false, items: [], total: sug?.instanceIds.length ?? 0, attached: 0, eventTime: sug?.eventTime ?? null };
+    const refs = await this.prisma.libraryRef.findMany({ where: { deletedAt: null, lesson: { deletedAt: null, section: { courseId, deletedAt: null } } }, select: { itemId: true } });
+    const have = new Set(refs.map((r) => r.itemId));
+    const fresh = sug.instanceIds.filter((id) => !have.has(id));
+    const cfg = libraryConfig();
+    const urls = cfg ? await publicUrls(cfg) : { ui: null, server: null };
+    const items: any[] = [];
+    for (const id of fresh.slice(0, 20)) {
+      try {
+        const it = await this.fetchItem(id);
+        items.push({ itemId: it.itemId, title: it.title, authors: it.authors, year: it.year, itemType: it.itemType, access: it.access, itemUrl: itemLink(urls.ui, it) });
+      } catch { /* tài liệu đã rút hoặc không công khai: bỏ qua */ }
+    }
+    return { code, open: items.length > 0, items, total: sug.instanceIds.length, attached: sug.instanceIds.length - fresh.length, more: Math.max(0, fresh.length - 20), eventTime: sug.eventTime };
+  }
+
+  async dismissSuggestion(courseId: string) {
+    const course = await this.prisma.course.findUnique({ where: { id: courseId }, select: { libraryCourseCode: true } });
+    const code = course?.libraryCourseCode?.trim();
+    if (!code) throw new BadRequestException('Khóa chưa khai mã học phần thư viện');
+    await this.prisma.readingListSuggestion.updateMany({ where: { courseCode: code }, data: { status: 'DISMISSED' } });
+    return { ok: true };
   }
 
   /** Tên thư viện hiện cho học viên: LIBRARY_NAME, không thì tên DSpace tự báo. */
@@ -96,6 +168,35 @@ export class LibraryService {
     const r = await this.prisma.libraryRecord.findUnique({ where: { identifier: itemId } });
     if (!r || r.deleted) throw new NotFoundException('Không tìm thấy tài liệu trong bản thu thập của thư viện');
     return fromOaiRecord(r);
+  }
+
+  /**
+   * Tải tệp .zip mở công khai của một tài liệu về thư mục tạm, để nhập thành gói SCORM, cmi5. Chỉ chế độ REST; chỉ tệp mà thư viện
+   * báo mở cho người ẩn danh; địa chỉ lấy từ cấu hình chứ không từ trình duyệt; không theo chuyển hướng; chặn quá `maxBytes`.
+   * Người gọi xóa tệp tạm.
+   */
+  async downloadPackage(itemId: string, maxBytes: number): Promise<{ path: string; name: string }> {
+    const cfg = requireConfig();
+    if (cfg.mode !== 'rest' || !cfg.base) throw new BadRequestException('Chỉ nhập được gói từ thư viện nối bằng REST (DSpace 7 trở lên, UniLib)');
+    const it = await this.fetchItem(itemId);
+    const zips = it.files.filter((f) => /\.zip$/i.test(f.name) && isUuid(f.id));
+    const open = zips.filter((f) => f.open);
+    if (!zips.length) throw new BadRequestException('Tài liệu này không có tệp .zip');
+    if (!open.length) throw new BadRequestException('Tệp .zip của tài liệu không mở công khai, LMS không tải được. Nhờ thư viện mở tệp hoặc tải gói lên tay');
+    if (open.length > 1) throw new BadRequestException(`Tài liệu có ${open.length} tệp .zip (${open.map((f) => f.name).join(', ')}). Chỉ nhập được khi có đúng một tệp`);
+    const f = open[0];
+    if (f.sizeBytes > maxBytes) throw new BadRequestException('Gói lớn hơn giới hạn 500 MB');
+    let r: Response;
+    try {
+      r = await fetch(`${cfg.base}/api/core/bitstreams/${f.id}/content`, { redirect: 'manual', headers: { 'user-agent': 'LMS-DSpace/1.0', accept: '*/*' }, signal: AbortSignal.timeout(Number(process.env.LIBRARY_DOWNLOAD_TIMEOUT_MS ?? 120_000)) });
+    } catch { throw new LibraryError('Không tải được tệp từ thư viện số'); }
+    if (!r.ok || !r.body) throw new LibraryError(r.status === 401 || r.status === 403 ? 'Thư viện không cho tải tệp này' : `Thư viện số báo lỗi ${r.status} khi tải tệp`);
+    const path = join(tmpdir(), `lms-lib-${newId()}.zip`);
+    let n = 0;
+    const limit = async function* (src: AsyncIterable<Uint8Array>) { for await (const c of src) { n += c.length; if (n > maxBytes) throw new BadRequestException('Gói lớn hơn giới hạn 500 MB'); yield c; } };
+    try { await pipeline(Readable.fromWeb(r.body as any), limit as any, createWriteStream(path)); }
+    catch (e) { await rm(path, { force: true }); throw e; }
+    return { path, name: f.name };
   }
 
   async detail(itemId: string) {

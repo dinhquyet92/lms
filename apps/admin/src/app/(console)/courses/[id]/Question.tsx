@@ -1,5 +1,7 @@
 'use client';
+import { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { api } from '@/lib/api';
 
 export type Opt = { id: string; text: string };
 export type Q = { id?: string; kind: string; text: string; options: Opt[]; correct: string[]; data: any; explanation: string; points: number; tags: string[]; difficulty: number };
@@ -36,6 +38,20 @@ export function toServer(q: Q) {
   return { ...q, options: q.options.filter((o) => o.text.trim()) };
 }
 
+/** Xem trước công thức `$...$` trong câu hỏi và giải thích, bằng đúng bộ dựng của trang làm bài. */
+function FormulaPreview({ text, label }: { text: string; label: string }) {
+  const [html, setHtml] = useState<string | null | undefined>(undefined);
+  if (!text.includes('$')) return null;
+  const show = async () => { try { setHtml((await api<{ html: string | null }>('/admin/markdown/preview-inline', { body: { body: text } })).html); } catch { setHtml(null); } };
+  return (
+    <div className="hint" style={{ marginTop: 4 }}>
+      <button type="button" className="btn btn-text btn-sm" onClick={() => void show()}>Xem trước công thức: {label}</button>
+      {html === null && <span> Không có công thức hợp lệ.</span>}
+      {html && <div className="prose md-preview" aria-live="polite" dangerouslySetInnerHTML={{ __html: html }} />}
+    </div>
+  );
+}
+
 /** Phần soạn một câu hỏi. n là số thứ tự để đặt tên nhóm nút chọn. */
 export function QuestionFields({ q, n, onChange, onRemove, showMeta = true }: { q: Q; n: string; onChange: (q: Q) => void; onRemove?: () => void; showMeta?: boolean }) {
   const set = (p: Partial<Q>) => onChange({ ...q, ...p });
@@ -56,6 +72,8 @@ export function QuestionFields({ q, n, onChange, onRemove, showMeta = true }: { 
         </div>
       </div>
       <textarea className="input textarea" rows={2} style={{ marginTop: 10 }} aria-label={`Nội dung câu ${n}`} placeholder={q.kind === 'FILL_BLANK' ? 'Ví dụ: Lệnh ___ tạo kho Git mới' : 'Nội dung câu hỏi'} value={q.text} onChange={(e) => set({ text: e.target.value })} />
+      <FormulaPreview text={q.text} label="câu hỏi" />
+      {!q.text.includes('$') && <div className="hint" style={{ marginTop: 4 }}>Công thức toán: gõ LaTeX giữa hai dấu $, ví dụ $x^2 + 1$. Áp dụng cho nội dung, đáp án và giải thích.</div>}
 
       {(q.kind === 'SINGLE' || q.kind === 'MULTIPLE') && <>
         <div className="hint" style={{ marginTop: 6 }}>Đánh dấu {q.kind === 'SINGLE' ? 'một đáp án đúng' : 'mọi đáp án đúng'} ở ô bên trái.</div>
@@ -122,6 +140,7 @@ export function QuestionFields({ q, n, onChange, onRemove, showMeta = true }: { 
       )}
 
       <input className="input input-sm" style={{ marginTop: 8 }} aria-label={`Giải thích câu ${n}`} placeholder="Giải thích hiện sau khi nộp bài (không bắt buộc)" value={q.explanation} onChange={(e) => set({ explanation: e.target.value })} />
+      <FormulaPreview text={q.explanation} label="giải thích" />
       {showMeta && (
         <div className="row" style={{ marginTop: 8 }}>
           <input className="input input-sm grow" aria-label={`Nhãn câu ${n}`} placeholder="Nhãn, cách nhau bởi dấu phẩy (dùng để rút đề)" value={q.tags.join(', ')} onChange={(e) => set({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })} />
