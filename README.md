@@ -18,12 +18,13 @@ Bản này để xem tính năng, chưa dùng cho người học thật. Những
 - Tài khoản: quản lý thiết bị đăng nhập (tối đa 3), tải dữ liệu cá nhân, yêu cầu xóa tài khoản.
 - Tiếp cận theo WCAG 2.2 AA: dùng được hoàn toàn bằng bàn phím, có liên kết bỏ qua tới nội dung, dàn lại ở màn hình 320px, bài kiểm tra tính giờ có thể được cộng thêm thời gian cho người cần hỗ trợ (kiểm tra bằng axe-core trên 40 trang).
 - Bài dạng gói SCORM 1.2, SCORM 2004 hoặc cmi5 chạy trong khung, giữ vị trí học lần sau.
+- Công thức toán trong bài đọc: viết LaTeX (`$...$`, `$$...$$`) trong Markdown, máy chủ dựng bằng KaTeX (có MathML cho trình đọc màn hình), trình soạn có nút chèn và xem trước. Chưa áp dụng cho câu hỏi kiểm tra.
 - Tra cứu chứng chỉ công khai bằng mã hoặc mã QR in trên PDF; mỗi chứng chỉ có huy hiệu số Open Badges 3.0 đã ký, tải về được.
 
 **Back-office** (ứng dụng riêng, cổng 3001, khi chạy thật đặt sau VPN)
 - Tổng quan: doanh thu 30 ngày, việc cần làm (chuyển khoản chờ xác nhận, giao dịch lệch, câu hỏi chưa trả lời, yêu cầu xóa dữ liệu).
 - Khóa học: trình soạn chương, bài video, bài đọc (Markdown có thanh công cụ, chèn ảnh, xem trước), bài kiểm tra, tài liệu đính kèm; đổi thứ tự chương, chuyển bài giữa các chương; điều kiện hoàn thành từng bài; bài kiểm tra 7 loại câu, xáo đề, điểm từng phần, rút đề từ ngân hàng câu hỏi theo nhãn và độ khó; ngân hàng câu hỏi nhập, xuất QTI 3.0 (nhận cả QTI 2.1) và Excel, thống kê tỉ lệ làm đúng; bài tập chấm theo tiêu chí; trọng số điểm, bài tiên quyết, học tuần tự, hẹn ngày mở chương, điểm tổng tối thiểu để nhận chứng chỉ; sổ điểm tải Excel; đặt giá và chế độ truy cập; xuất bản thành phiên bản không đổi, xem lịch sử phiên bản; nhật ký học tập của khóa, tải statement xAPI.
-- Học liệu theo chuẩn: tải gói SCORM 1.2, 2004, cmi5 vào bài; xuất, nhập khóa dạng Common Cartridge 1.3 (.imscc).
+- Học liệu theo chuẩn: tải gói SCORM 1.2, 2004, cmi5 vào bài; xuất, nhập khóa dạng Common Cartridge 1.3 (.imscc); tài liệu thư viện số đi theo gói dưới dạng liên kết web (không chép tệp), công thức đi theo dạng MathML.
 - Liên thông thư viện số DSpace: giảng viên tìm tài liệu trên thư viện (REST API của DSpace 7 trở lên, hoặc OAI-PMH với DSpace 5, 6) và gắn vào bài kèm ghi chú, bắt buộc đọc; học viên xem Dublin Core, mở tài liệu trên thư viện theo đúng quyền thư viện đặt, có danh mục tài liệu cả khóa; nhật ký xAPI ghi lượt xem tài liệu.
 - Kết nối LTI 1.3 Advantage: Moodle, Canvas, Blackboard nhúng khóa của LMS, giáo viên chọn khóa bằng Deep Linking, điểm tự gửi về sổ điểm của nền tảng, danh sách lớp đồng bộ.
 - Kho xAPI (LRS) 1.0.3 có khóa truy cập cho hệ thống bên ngoài; tùy chọn chuyển nhật ký học tập sang LRS khác.

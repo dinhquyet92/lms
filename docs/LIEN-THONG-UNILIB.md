@@ -15,7 +15,7 @@ SSO OIDC với WSO2 (PKCE, back-channel logout, TOTP), tìm và gắn tài liệ
 | 3 | **Đã làm** (mục 11b hướng dẫn cài đặt). Điểm OAI-PMH chỉ cho **khoá công khai** (`oai_dc`, set theo lĩnh vực), tận dụng dữ liệu JSON-LD `Course` sẵn có | UniLib thu thập để tìm chéo khoá học | Trung bình |
 | 4 | Nhận webhook `readinglist.updated` từ UniLib (OAuth client credentials), hiện gợi ý cho giảng viên duyệt, không tự gắn | Danh mục bài đọc đồng bộ với lớp học phần | Thấp |
 | 5 | Nút "Nhập gói từ thư viện": tải `.zip` từ bitstream UniLib rồi dùng đường nhập SCORM/CC sẵn có | UniLib chỉ lưu gói, LMS chạy | Thấp |
-| 6 | Common Cartridge: xuất tài liệu thư viện thành `webLink` tới `/handle/...`, không chép tệp | Hiện CC chưa mang tài liệu thư viện | Thấp |
+| 6 | **Đã làm** (KE-HOACH mục 22). Common Cartridge: xuất tài liệu thư viện thành liên kết web, không chép tệp | Trước đây CC bỏ mất tài liệu thư viện | Thấp |
 | 7 | Đọc `GET /.well-known/unilib` để tự điền cấu hình thư viện | Tránh lỗi thiếu `/server` | Thấp |
 | 8 | Chạy bộ ví dụ hợp đồng của UniLib trong CI | Bắt lệch sớm | Trung bình |
 
